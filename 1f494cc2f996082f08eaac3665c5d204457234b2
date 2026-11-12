@@ -1,0 +1,20 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "1f494cc2f996082f08eaac3665c5d204457234b2",
+  "head": "35cb2f35d21009895399d38ed7b7989c19cfdebb",
+  "base": "d87d5de1d576526699cff773d0004301bb9c6067",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/lessons.rs:486: `home::write_file` follows symlinks without checking containment, so an `AGENTS.md` linked outside the selected working copy modifies that external file, violating the repository’s write boundary."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1794445287,
+  "overruled": null
+}
