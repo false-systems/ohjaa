@@ -1,0 +1,20 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "d8d6d5f4c1dcd9c6893cce42b2e44af22a703778",
+  "head": "e0c0bd1f52af9563fdd8d0e4ff5923feb976910d",
+  "base": "d87d5de1d576526699cff773d0004301bb9c6067",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/perimeter.rs:44: The new identity command fails with the installed toimija 0.2.0 (c07745b), which rejects `enter --identity` while `context --identity --json` succeeds, so previously working briefings lose repository roles and exit 4."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1794445651,
+  "overruled": null
+}
