@@ -1,0 +1,20 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "a33ce7f6be2e2d7a836357dcb85b7b99b225e660",
+  "head": "7ec789c45692dcbbcd22ac595d16e00a5df5d577",
+  "base": "d87d5de1d576526699cff773d0004301bb9c6067",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/lessons.rs:435: The new writer copies node IDs and bodies into AGENTS.md without the removed tool-name check, so a lesson naming `ohjaa` now violates the retained AGENTS.md boundary that repository output names no tool."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1794445179,
+  "overruled": null
+}
