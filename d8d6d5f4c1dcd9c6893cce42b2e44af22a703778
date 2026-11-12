@@ -16,5 +16,8 @@
   ],
   "independent": "yes",
   "at": 1794445651,
-  "overruled": null
+  "overruled": {
+    "why": "finding was the old installed toimija; toimija 804cba6 has enter --identity and brief shows roles again",
+    "at": 1794477140
+  }
 }
