@@ -494,8 +494,8 @@ fn source_line(
     }
 }
 
-/// This repository's and the person's knowledge once, plus the knowledge of each named repo,
-/// then where mine and machine come from for `agent` (see
+/// This repository's and the person's knowledge once, plus the knowledge of
+/// each named repo, then where mine and machine come from for `agent` (see
 /// [`knowledge_briefing_for`]). No keyword filter is allowed to hide a
 /// binding decision. The launch repository's lessons its AGENTS.md holds
 /// are left to it, which the agent reads; a scoped repository's are
