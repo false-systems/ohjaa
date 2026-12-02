@@ -307,6 +307,27 @@ pub fn read_or_empty(path: &Path) -> Result<String> {
     }
 }
 
+/// The outermost folder above `file` that is not there, which writing it
+/// makes (with every folder below it); `None` when its folder is there.
+fn outermost_missing(file: &Path) -> Option<PathBuf> {
+    file.ancestors()
+        .skip(1)
+        .take_while(|folder| !folder.as_os_str().is_empty() && !folder.exists())
+        .last()
+        .map(Path::to_path_buf)
+}
+
+/// The folders above `file`, up to `made` (one apply made), each taken out
+/// once it is empty: a folder that holds anything else stays, and so does
+/// every folder above it.
+fn remove_made_folders(file: &Path, made: &Path) {
+    for folder in file.ancestors().skip(1) {
+        if !folder.starts_with(made) || std::fs::remove_dir(folder).is_err() {
+            break;
+        }
+    }
+}
+
 /// Write `contents`, or remove the file when it is empty and `remove_empty`.
 fn write_or_remove(path: &Path, contents: &str, remove_empty: bool) -> Result<()> {
     if remove_empty && contents.is_empty() {
@@ -385,7 +406,7 @@ pub fn apply(dry_run: bool) -> Result<i32> {
     let (ignore_new, blank) = ignore_with_block(&ignore_now)
         .map_err(|why| anyhow::anyhow!("{}: {why}", ignore.display()))?;
     if ignore_new != ignore_now {
-        let record = vec![
+        let mut record = vec![
             (
                 "ignore_file".to_owned(),
                 ignore.to_string_lossy().into_owned(),
@@ -397,6 +418,14 @@ pub fn apply(dry_run: bool) -> Result<i32> {
                 flag(!lacks_final_newline(&ignore_now)),
             ),
         ];
+        // The folder writing the file makes, when its own is not there:
+        // undo takes it out again, once nothing else is in it.
+        if let Some(made) = outermost_missing(&ignore) {
+            record.push((
+                "ignore_folder".to_owned(),
+                made.to_string_lossy().into_owned(),
+            ));
+        }
         let target = ignore.clone();
         steps.push(step(
             ("add", "added"),
@@ -686,12 +715,19 @@ pub fn undo(dry_run: bool) -> Result<i32> {
     {
         let without = as_it_was(without, newline("ignore_newline"));
         let remove_empty = yes("ignore_created");
+        let made = recorded("ignore_folder").map(PathBuf::from);
         let target = ignore.clone();
         steps.push(step(
             ("remove", "removed"),
             format!("the \"ohjaa apply\" block from {}", ignore.display()),
             Vec::new(),
-            move || write_or_remove(&target, &without, remove_empty),
+            move || {
+                write_or_remove(&target, &without, remove_empty)?;
+                if let Some(made) = made.filter(|_| remove_empty && !target.exists()) {
+                    remove_made_folders(&target, &made);
+                }
+                Ok(())
+            },
         ));
     }
 

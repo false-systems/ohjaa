@@ -233,7 +233,8 @@ ohjaa doctor              # read-only; exits 4 on drift
 Every change is planned before any is made, and each is recorded in
 `applied.toml` before it is made. So `--undo` puts back exactly what was
 there, a missing final newline included, even after an apply that failed
-midway. What the record holds that `--undo` cannot take back stays in it,
+midway. A folder apply made for git's excludes file goes with the file,
+once nothing else is in it. What the record holds that `--undo` cannot take back stays in it,
 and undo exits 4.
 
 **The terminal's line, taken out.** An earlier ohjaa wrote one line into

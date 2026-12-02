@@ -612,6 +612,32 @@ fn undo_removes_the_files_apply_created() {
         [".git"],
         "only the home's history is kept"
     );
+    assert_eq!(
+        names_in(&sandbox.dir.join("config")),
+        ["ohjaa"],
+        "the folder apply made for git's excludes goes with them"
+    );
+}
+
+/// A folder of git's that was there before apply, or that holds anything
+/// else by the time of undo, stays.
+#[test]
+fn undo_keeps_a_git_folder_apply_did_not_make_or_that_holds_more() {
+    for (before, after) in [(true, false), (false, true)] {
+        let sandbox = Sandbox::new("undo-folder");
+        let git = sandbox.dir.join("config/git");
+        if before {
+            fs::create_dir_all(&git).unwrap();
+        }
+        sandbox.apply();
+        if after {
+            fs::write(git.join("attributes"), "*.md text\n").unwrap();
+        }
+        let output = sandbox.ohjaa(&["apply", "--undo"]);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output).1);
+        assert!(!git.join("ignore").exists());
+        assert!(git.is_dir(), "before {before}, after {after}");
+    }
 }
 
 /// What the record holds that this undo does not take back (an earlier
