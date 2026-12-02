@@ -7,9 +7,10 @@
 //! a person decides it. What HEAD holds is read from HEAD itself, never from
 //! the index, so nothing the index says (an edit staged, or one git is told
 //! to look past with `assume-unchanged` or `skip-worktree`) passes for
-//! committed: one `git cat-file --batch` reads each folder's tree and each
-//! file in it, and a second, only when HEAD holds a file the folder no
-//! longer does, reads that one.
+//! committed: one `git cat-file --batch` reads HEAD, each folder's tree and
+//! each file in it, and a second, only when HEAD holds a file the folder no
+//! longer does, reads that one. A HEAD that does not resolve is a history
+//! that cannot be read, unless its first commit never came.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -67,6 +68,46 @@ impl Repository<'_> {
     fn born(&self) -> bool {
         let dot_git = self.0.join(".git");
         dot_git.is_file() || dot_git.join("HEAD").exists()
+    }
+
+    /// The home's git directory: `.git`, or the one a `.git` file names.
+    fn git_dir(&self) -> Option<PathBuf> {
+        let dot_git = self.0.join(".git");
+        if dot_git.is_dir() {
+            return Some(dot_git);
+        }
+        let text = std::fs::read_to_string(&dot_git).ok()?;
+        Some(self.0.join(text.trim().strip_prefix("gitdir:")?.trim()))
+    }
+
+    /// Whether HEAD names a branch that has never had a commit, as a home
+    /// whose first commit failed: HEAD names a ref that is in neither the
+    /// ref files nor `packed-refs`, and HEAD's reflog is empty, as it never
+    /// moved. A branch gone after commits leaves its reflog: that history is
+    /// one that cannot be read, never one that holds nothing. What cannot be
+    /// told (a detached HEAD that does not resolve, refs in a reftable) is
+    /// not unborn either.
+    fn unborn(&self) -> bool {
+        let Some(git_dir) = self.git_dir() else {
+            return false;
+        };
+        let common = std::fs::read_to_string(git_dir.join("commondir"))
+            .map(|common| git_dir.join(common.trim()))
+            .unwrap_or_else(|_| git_dir.clone());
+        let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD")) else {
+            return false;
+        };
+        let Some(name) = head.trim().strip_prefix("ref: ") else {
+            return false;
+        };
+        let in_files = common.join(name).exists() || git_dir.join(name).exists();
+        let packed = std::fs::read_to_string(common.join("packed-refs"))
+            .unwrap_or_default()
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some(name));
+        let moved =
+            std::fs::metadata(git_dir.join("logs").join("HEAD")).is_ok_and(|log| log.len() > 0);
+        !in_files && !packed && !moved && !common.join("reftable").exists()
     }
 
     fn cat_file(&self, requests: &[String]) -> Result<Vec<Option<Object>>> {
@@ -142,21 +183,10 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
         Err(error) => Some(Err(error.to_string())),
     };
     if !repository.born() {
-        let files = folders
-            .iter()
-            .zip(&on_disk)
-            .flat_map(|(dir, names)| {
-                names.iter().map(|name| {
-                    let path = dir.join(name);
-                    File {
-                        now: now(&path),
-                        path,
-                        head: None,
-                    }
-                })
-            })
-            .collect();
-        return Ok(Snapshot { files, unreadable });
+        return Ok(Snapshot {
+            files: unborn(folders, &on_disk, now),
+            unreadable,
+        });
     }
     let relative = |path: &Path| -> String {
         path.strip_prefix(root)
@@ -164,8 +194,10 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
             .to_string_lossy()
             .into_owned()
     };
-    // Each folder's tree, then each file the folder holds now.
-    let mut requests: Vec<String> = Vec::new();
+    // HEAD itself, then each folder's tree, then each file the folder holds
+    // now. A HEAD that does not resolve answers every one `missing`: it is
+    // asked first, so that is never read as a history that holds nothing.
+    let mut requests: Vec<String> = vec!["HEAD^{commit}".to_owned()];
     for (dir, names) in folders.iter().zip(&on_disk) {
         requests.push(format!("HEAD:{}", relative(dir)));
         for name in names {
@@ -178,6 +210,15 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
             .map(|object| object.bytes)
     };
     let mut answers = repository.cat_file(&requests)?.into_iter();
+    if answers.next().flatten().is_none() {
+        if repository.unborn() {
+            return Ok(Snapshot {
+                files: unborn(folders, &on_disk, now),
+                unreadable,
+            });
+        }
+        bail!("its HEAD does not resolve to a commit");
+    }
     let mut files: Vec<File> = Vec::new();
     for (dir, names) in folders.iter().zip(&on_disk) {
         let tree = answers
@@ -231,6 +272,29 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
         files.retain(|file| file.head.is_some() || file.now.is_some());
     }
     Ok(Snapshot { files, unreadable })
+}
+
+/// The files of `folders` as a home with no history holds them: each one
+/// the folder holds is new.
+fn unborn(
+    folders: &[PathBuf],
+    on_disk: &[Vec<String>],
+    now: impl Fn(&Path) -> Option<std::result::Result<Vec<u8>, String>>,
+) -> Vec<File> {
+    folders
+        .iter()
+        .zip(on_disk)
+        .flat_map(|(dir, names)| {
+            names.iter().map(|name| {
+                let path = dir.join(name);
+                File {
+                    now: now(&path),
+                    path,
+                    head: None,
+                }
+            })
+        })
+        .collect()
 }
 
 /// The node file names of the folder `dir`, sorted; none when there is no

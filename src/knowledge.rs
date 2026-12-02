@@ -2387,6 +2387,37 @@ mod tests {
         assert!(!sandbox.dirs.lessons.exists());
     }
 
+    /// A HEAD that no longer resolves (its branch gone, its history there)
+    /// is a history that cannot be read, never one that holds nothing. A
+    /// home whose first commit never came has no history yet.
+    #[test]
+    fn a_head_that_no_longer_resolves_is_unread_and_an_unborn_one_holds_nothing() {
+        let sandbox = Sandbox::new("head-gone");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "rust"))
+            .unwrap();
+        sandbox.accept("rust", date("2026-09-24")).unwrap();
+        let home = &sandbox.dirs.home;
+        let head = std::fs::read_to_string(home.join(".git/HEAD")).unwrap();
+        let branch = head.trim().strip_prefix("ref: ").unwrap().to_owned();
+        std::fs::remove_file(home.join(".git").join(&branch)).unwrap();
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert!(loaded.unread.is_some(), "{loaded:?}");
+        assert!(loaded.nodes.is_empty() && loaded.unreviewed.is_empty());
+
+        let unborn = Sandbox::new("head-unborn");
+        std::fs::create_dir_all(&unborn.dirs.mine).unwrap();
+        git(&unborn.dirs.home, &["init", "-q"]);
+        let text = std::fs::read_to_string(home.join("mine/rust.md")).unwrap();
+        std::fs::write(unborn.dirs.mine.join("rust.md"), text).unwrap();
+        git(&unborn.dirs.home, &["add", "mine/rust.md"]);
+        let loaded = load(&unborn.dirs).unwrap();
+        assert_eq!(loaded.unread, None);
+        assert!(loaded.nodes.is_empty());
+        assert_eq!(loaded.unreviewed.len(), 1);
+        assert_eq!(loaded.unreviewed[0].change, Change::New);
+    }
+
     #[test]
     fn retire_keeps_the_node_and_its_why() {
         let sandbox = Sandbox::new("retire");
