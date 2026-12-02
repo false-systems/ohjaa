@@ -252,7 +252,7 @@ impl Unreviewed {
             Change::Deleted => format!(
                 "deleted, but not by a decision, so agents still get it as {whose} holds it: \
                  put it back (`{git} restore --source=HEAD --staged --worktree -- {}`), or \
-                 retire it (`ohjaa retire`)",
+                 decide it (`ohjaa retire` for knowledge, `ohjaa review` for a proposal)",
                 relative.display()
             ),
         }
@@ -1215,7 +1215,14 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
         }
     }
     let repo_of = |scope: Scope| (scope == Scope::Repo).then(|| dirs.repo_clone()).flatten();
-    let edited = |file: &Path| loaded.unreviewed.iter().any(|edit| edit.path == file);
+    // A proposed node whose file was deleted by hand still waits: its
+    // history holds it, and a decision commits what becomes of it.
+    let edited = |file: &Path| {
+        loaded
+            .unreviewed
+            .iter()
+            .any(|edit| edit.path == file && edit.change != Change::Deleted)
+    };
     for (located, file) in loaded.nodes.iter().zip(&loaded.files) {
         if located.node.status == Status::Proposed && !edited(file) {
             found.push(Pending {
@@ -1619,7 +1626,14 @@ pub fn reject(dirs: &Dirs, id: &str) -> Result<Outcome> {
             outcome.written.push(pending.path.clone());
         }
         edit => {
-            std::fs::remove_file(&pending.path)?;
+            match std::fs::remove_file(&pending.path) {
+                // Gone already: a rejection whose commit failed, or a
+                // deletion by hand, which this decision now commits.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                done => {
+                    done.with_context(|| format!("cannot remove {}", pending.path.display()))?
+                }
+            }
             outcome.removed.push(pending.path.clone());
             // A proposed node the home's history holds: its removal is the
             // decision's to commit.
@@ -2290,6 +2304,47 @@ mod tests {
             format!("{refused:#}").contains("unexplained-supersession (old-way)"),
             "{refused:#}"
         );
+    }
+
+    /// A committed proposal rejected, its commit failed: the file is gone,
+    /// the history still holds it. It still waits, and rejecting it again
+    /// commits its removal.
+    #[test]
+    fn a_rejected_proposal_whose_commit_failed_can_be_rejected_again() {
+        let sandbox = Sandbox::new("reject-again");
+        std::fs::create_dir_all(&sandbox.dirs.mine).unwrap();
+        let file = sandbox.dirs.mine.join("waiting.md");
+        let mut node = load(&sandbox.dirs).unwrap().nodes;
+        assert!(node.is_empty());
+        node.push(Located {
+            scope: Scope::Mine,
+            node: Node {
+                id: "waiting".to_owned(),
+                kind: Kind::Lesson,
+                status: Status::Proposed,
+                as_of: date("2026-09-20"),
+                origin: vec!["a test".to_owned()],
+                supersedes: Vec::new(),
+                refines: None,
+                holds_while: Vec::new(),
+                body: "Waiting.".to_owned(),
+            },
+        });
+        std::fs::write(&file, fk::to_text(&node[0].node)).unwrap();
+        sandbox.commit(Outcome {
+            committed: vec![file.clone()],
+            ..Outcome::default()
+        });
+        // Rejected, never committed.
+        reject(&sandbox.dirs, "waiting").unwrap();
+        assert!(!file.exists());
+        let loaded = load(&sandbox.dirs).unwrap();
+        let (waiting, _) = pending(&sandbox.dirs, &loaded).unwrap();
+        assert_eq!(waiting.len(), 1, "it still waits");
+        let outcome = sandbox.reject("waiting").unwrap();
+        assert_eq!(outcome.committed, std::slice::from_ref(&file));
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert!(loaded.nodes.is_empty() && loaded.unreviewed.is_empty());
     }
 
     #[test]
