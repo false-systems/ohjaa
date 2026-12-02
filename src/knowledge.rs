@@ -110,15 +110,22 @@ impl Dirs {
         }
     }
 
-    /// Where a proposal for `scope` waits. Repo proposals wait per repository.
+    /// Where a proposal for `scope` waits. Repo proposals wait per clone
+    /// ([`clone_key`]), never per worktree: a worktree removed before the
+    /// proposal is decided takes nothing with it.
     pub fn proposal_dir(&self, scope: Scope, repo: Option<&Path>) -> Result<PathBuf> {
         let dir = self.proposals.join(scope.name());
         Ok(match scope {
-            Scope::Repo => dir.join(encode_repo(
+            Scope::Repo => dir.join(encode_repo(&clone_key(
                 repo.context("a repo proposal needs the repository it belongs to")?,
-            )),
+            ))),
             _ => dir,
         })
+    }
+
+    /// The clone the command runs in, when it runs in a repository.
+    pub fn repo_clone(&self) -> Option<PathBuf> {
+        self.repo_root.as_deref().map(clone_key)
     }
 }
 
@@ -149,6 +156,16 @@ pub fn clone_key(repo: &Path) -> PathBuf {
         .and_then(crate::gitconfig::common_dir_in);
     let key = common.unwrap_or_else(|| repo.to_path_buf());
     std::fs::canonicalize(&key).unwrap_or(key)
+}
+
+/// A working copy of the clone `clone` names ([`clone_key`]): its main
+/// checkout, when its common git directory is that checkout's `.git`; else
+/// `clone` itself.
+pub fn clone_checkout(clone: &Path) -> PathBuf {
+    match (clone.file_name(), clone.parent()) {
+        (Some(name), Some(main)) if name == ".git" => main.to_path_buf(),
+        _ => clone.to_path_buf(),
+    }
 }
 
 /// Where ohjaa keeps the repo knowledge accepted for `repo`'s clone, each
@@ -959,7 +976,13 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            take(Scope::Repo, Some(decode_repo(&name)), &dir, &mut found)?;
+            // Filed by clone; one filed by a worktree, by the clone it is of.
+            take(
+                Scope::Repo,
+                Some(clone_key(&decode_repo(&name))),
+                &dir,
+                &mut found,
+            )?;
         }
     }
     for (located, file) in loaded.nodes.iter().zip(&loaded.files) {
@@ -967,7 +990,7 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
             found.push(Pending {
                 scope: located.scope,
                 repo: (located.scope == Scope::Repo)
-                    .then(|| dirs.repo_root.clone())
+                    .then(|| dirs.repo_clone())
                     .flatten(),
                 path: file.clone(),
                 node: located.node.clone(),
@@ -1014,22 +1037,23 @@ pub fn propose(dirs: &Dirs, loaded: &Loaded, proposal: Proposal, today: Date) ->
     let text = fk::to_text(&node);
     let node = fk::parse_node(&node.id, &text).map_err(|error| anyhow::anyhow!("{error}"))?;
 
+    // The clone a repo proposal is for: every worktree of it shares it.
     let repo = match proposal.scope {
-        Scope::Repo => Some(
-            proposal
+        Scope::Repo => Some(clone_key(
+            &proposal
                 .repo
                 .or_else(|| dirs.repo_root.clone())
                 .context("a repo proposal must be made inside the repository, or name it")?,
-        ),
+        )),
         _ => None,
     };
     // A proposal for another repository must hold together with *that*
     // repository's Knowledge, not with the one this command runs in.
     let elsewhere;
     let loaded = match &repo {
-        Some(repo) if Some(repo) != dirs.repo_root.as_ref() => {
+        Some(repo) if Some(repo) != dirs.repo_clone().as_ref() => {
             let mut there = dirs.clone();
-            there.repo_root = Some(repo.clone());
+            there.repo_root = Some(clone_checkout(repo));
             elsewhere = load(&there)?;
             &elsewhere
         }
@@ -1210,11 +1234,22 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
     let loaded = load(dirs)?;
     let pending = one_pending(dirs, &loaded, id)?;
 
-    // A repo proposal for another repository is decided against that one.
+    // A repo proposal is for a clone that is still here, and one for
+    // another repository is decided against that one.
+    if let (Some(clone), Scope::Repo) = (&pending.repo, pending.scope) {
+        if !clone.exists() {
+            return refuse(format!(
+                "`{id}` waits for {}, which is no repository here now: reject it, or move \
+                 {} among the proposals of the clone it is for",
+                clone_checkout(clone).display(),
+                pending.path.display()
+            ));
+        }
+    }
     let loaded = match (&pending.repo, pending.scope) {
-        (Some(repo), Scope::Repo) if Some(repo) != dirs.repo_root.as_ref() => {
+        (Some(repo), Scope::Repo) if Some(repo) != dirs.repo_clone().as_ref() => {
             let mut there = dirs.clone();
-            there.repo_root = Some(repo.clone());
+            there.repo_root = Some(clone_checkout(repo));
             load(&there)?
         }
         _ => loaded,
@@ -1372,7 +1407,8 @@ mod tests {
         fn new(name: &str) -> Sandbox {
             let root = std::env::temp_dir().join(format!("ohjaa-k-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
-            std::fs::create_dir_all(&root).unwrap();
+            // The repository's layout: a clone is known by its `.git`.
+            std::fs::create_dir_all(root.join("repo/.git")).unwrap();
             let dirs = Dirs {
                 repo_root: Some(root.join("repo")),
                 mine: root.join("config/mine"),
@@ -1578,11 +1614,12 @@ mod tests {
     fn repo_proposals_wait_per_repository_and_land_in_ohjaas_state_not_in_it() {
         let sandbox = Sandbox::new("repo");
         let elsewhere = sandbox.root.join("other repo%x");
+        std::fs::create_dir_all(elsewhere.join(".git")).unwrap();
         let mut proposal = sandbox.proposal(Scope::Repo, "uploader-owner");
         proposal.repo = Some(elsewhere.clone());
         sandbox.propose(proposal).unwrap();
         let (waiting, _) = pending(&sandbox.dirs, &load(&sandbox.dirs).unwrap()).unwrap();
-        assert_eq!(waiting[0].repo.as_deref(), Some(elsewhere.as_path()));
+        assert_eq!(waiting[0].repo, Some(clone_key(&elsewhere)), "by its clone");
 
         let outcome = accept(&sandbox.dirs, "uploader-owner", date("2026-09-24")).unwrap();
         assert_eq!(outcome.written.len(), 1, "{:?}", outcome.written);
@@ -1594,7 +1631,7 @@ mod tests {
         );
         assert!(written.ends_with("uploader-owner.md"));
         assert!(
-            !repo_knowledge(&elsewhere).exists() && !elsewhere.exists(),
+            !repo_knowledge(&elsewhere).exists(),
             "nothing is written into the repository"
         );
         // That repository's knowledge has it, current.
@@ -1605,6 +1642,27 @@ mod tests {
             loaded.get("uploader-owner").unwrap().node.status,
             Status::Current
         );
+    }
+
+    /// A proposal for a clone that is no longer here is refused, never
+    /// accepted into a folder no repository reads.
+    #[test]
+    fn a_proposal_for_a_clone_that_is_gone_is_refused() {
+        let sandbox = Sandbox::new("clone-gone");
+        let gone = sandbox.root.join("gone");
+        std::fs::create_dir_all(gone.join(".git")).unwrap();
+        let mut proposal = sandbox.proposal(Scope::Repo, "a-lesson");
+        proposal.repo = Some(gone.clone());
+        let path = sandbox.propose(proposal).unwrap();
+        std::fs::remove_dir_all(&gone).unwrap();
+        let error = accept(&sandbox.dirs, "a-lesson", date("2026-09-25")).unwrap_err();
+        assert!(error.downcast_ref::<Refused>().is_some(), "{error:#}");
+        assert!(
+            format!("{error:#}").contains("which is no repository here now"),
+            "{error:#}"
+        );
+        assert!(path.is_file(), "it still waits");
+        assert!(!sandbox.dirs.state.join("lessons").exists());
     }
 
     #[test]
@@ -1685,7 +1743,7 @@ mod tests {
             Status::Superseded
         );
         assert_eq!(loaded.get("new-way").unwrap().node.status, Status::Current);
-        assert_eq!(outcome.repo.as_deref(), Some(root.as_path()));
+        assert_eq!(outcome.repo, Some(clone_key(&root)));
     }
 
     #[test]

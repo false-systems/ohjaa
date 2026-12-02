@@ -933,7 +933,7 @@ fn say_lessons(outcome: &Outcome) {
             &format!(
                 "Run `ohjaa lessons` in a working copy of {} to bring its AGENTS.md in line, \
                  then commit and push it like any change.",
-                repo.display()
+                knowledge::clone_checkout(repo).display()
             ),
         );
     }
@@ -1008,7 +1008,11 @@ fn show_pending(
 ) {
     let node = &pending.node;
     let place = match &pending.repo {
-        Some(repo) => format!("{} · {}", pending.scope.name(), repo.display()),
+        Some(repo) => format!(
+            "{} · {}",
+            pending.scope.name(),
+            knowledge::clone_checkout(repo).display()
+        ),
         None => pending.scope.name().to_owned(),
     };
     println!("\n{}  [{} · {}]", node.id, node.kind.name(), place);
@@ -1128,7 +1132,10 @@ fn show_review_card(pending: &knowledge::Pending, index: usize, total: usize) {
     println!();
     review_text("  ", effect);
     if let Some(repo) = &pending.repo {
-        review_text("  Repository: ", &repo.display().to_string());
+        review_text(
+            "  Repository: ",
+            &knowledge::clone_checkout(repo).display().to_string(),
+        );
     }
 }
 
@@ -1137,7 +1144,7 @@ fn cmd_review(list: bool) -> Result<i32> {
     let loaded = knowledge::load(&dirs)?;
     let (waiting, broken) = knowledge::pending(&dirs, &loaded)?;
     // What each may repeat, derived now, and each right after that one.
-    let marks = duplicates::possible_duplicates(&loaded, &waiting, dirs.repo_root.as_deref());
+    let marks = duplicates::possible_duplicates(&loaded, &waiting, dirs.repo_clone().as_deref());
     let reviewed = duplicates::review_order(waiting.iter().cloned().zip(marks).collect());
     for broken in &broken {
         eprintln!(

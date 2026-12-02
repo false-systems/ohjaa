@@ -559,7 +559,7 @@ Everything is under `$XDG_STATE_HOME/ohjaa`:
 
 | Path | Holds | If deleted |
 |---|---|---|
-| `proposals/` | proposals waiting for a person | the proposals are lost |
+| `proposals/` | proposals waiting for a person: `mine/`, `machine/`, and `repo/<clone>/`, by the clone's common git directory, so a worktree removed before its proposal is decided takes nothing with it | the proposals are lost |
 | `lessons/<clone>/` | each accepted repo node with its why | the nodes are lost; their lines in `AGENTS.md` stay, as lines of ids ohjaa does not know |
 
 ### Few git processes

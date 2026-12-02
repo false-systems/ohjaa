@@ -840,3 +840,53 @@ fn eight_decisions_at_once_are_eight_commits_each_its_own() {
         );
     }
 }
+
+/// A repo proposal is filed by the clone it is made in, not by the worktree:
+/// a worktree removed before the proposal is decided takes nothing with it,
+/// and the lesson a person accepts is the clone's, read in its every
+/// worktree.
+#[test]
+fn a_lesson_proposed_in_a_worktree_removed_before_it_is_accepted_is_the_clones() {
+    let Some(mut tty) = Terminal::new("worktree-gone") else {
+        return;
+    };
+    let home = tty.dir.join("home");
+    fs::write(
+        home.join("gitconfig"),
+        "[user]\n\tname = A Person\n\temail = person@example.invalid\n",
+    )
+    .unwrap();
+    let work = tty.dir.join("work");
+    let linked = tty.dir.join("wt-e");
+    git(
+        &work,
+        &["worktree", "add", "-q", "-b", "e", linked.to_str().unwrap()],
+        &home,
+    );
+    let (code, said) = tty.run(&format!(
+        "(cd {} && ohjaa propose --scope repo --id builds-in-lima --kind lesson \
+         --origin 'a correction' Builds run in Lima.)",
+        linked.display()
+    ));
+    assert_eq!(code, Some(0), "{said}");
+    git(
+        &work,
+        &["worktree", "remove", linked.to_str().unwrap()],
+        &home,
+    );
+    let (code, said) = tty.run("ohjaa accept builds-in-lima");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains(&format!(
+            "Run `ohjaa lessons` in a working copy of {}",
+            work.display()
+        )),
+        "{said}"
+    );
+    let (code, said) = tty.run("ohjaa list");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("repo     current    lesson    builds-in-lima"),
+        "the clone's own lesson: {said}"
+    );
+}
