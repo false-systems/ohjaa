@@ -211,11 +211,15 @@ pub fn common_dir_in(cwd: &Path) -> Option<PathBuf> {
         let text = std::fs::read_to_string(&dot_git).ok()?;
         cwd.join(text.strip_prefix("gitdir:")?.trim())
     };
-    match std::fs::read_to_string(git_dir.join("commondir")) {
-        Ok(common) => Some(git_dir.join(common.trim())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(git_dir),
-        Err(_) => None,
-    }
+    let common = match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(common) => git_dir.join(common.trim()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => git_dir,
+        Err(_) => return None,
+    };
+    // Canonical, so a linked worktree's `.git/worktrees/<name>/../..` is the
+    // main checkout's `.git` by name. A folder the layout names that is not
+    // there says nothing: git is asked.
+    std::fs::canonicalize(common).ok()
 }
 
 /// The Git repository `path` lies in, canonical. A path not created yet (a
@@ -258,8 +262,16 @@ mod tests {
         let common = canonical(main.join(".git"));
         let found = |cwd: &Path| common_dir_in(cwd).map(canonical);
         assert_eq!(found(&main), Some(common.clone()), "the main checkout");
-        assert_eq!(found(&linked), Some(common), "a linked worktree");
+        assert_eq!(found(&linked), Some(common.clone()), "a linked worktree");
         assert_eq!(found(&root), None, "no layout here: ask git");
+        // As it is, not only once resolved: a linked worktree's `commondir`
+        // (`../..`) never stays in the path, so the folder it names is the
+        // main checkout's `.git` by its own name.
+        for cwd in [&main, &linked] {
+            let common_dir = common_dir_in(cwd).unwrap();
+            assert_eq!(common_dir, common, "{}", cwd.display());
+            assert_eq!(common_dir.file_name().unwrap(), ".git");
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
