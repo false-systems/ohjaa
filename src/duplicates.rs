@@ -310,13 +310,12 @@ mod tests {
                 as_of: parse_date(day).unwrap(),
                 ..lesson(id, Status::Proposed, "Waiting.")
             },
-            staged: true,
         }
     }
 
     #[test]
     fn a_waiting_proposal_is_shown_as_a_possible_duplicate_of_what_came_before_it() {
-        use Scope::{Mine, Ours, Repo};
+        use Scope::{Machine, Mine, Repo};
         let loaded = Loaded {
             nodes: [
                 ("rust-elixir-only", Status::Current),
@@ -332,12 +331,17 @@ mod tests {
         };
         let all = vec![
             waiting(
-                Ours,
+                Machine,
                 None,
                 "read-back-briefing-and-leave-handover",
                 "2026-10-27",
             ),
-            waiting(Ours, None, "read-briefing-and-leave-handover", "2026-10-26"),
+            waiting(
+                Machine,
+                None,
+                "read-briefing-and-leave-handover",
+                "2026-10-26",
+            ),
             waiting(Mine, None, "code-is-rust-or-elixir", "2026-10-27"),
             waiting(Mine, None, "always-leave-a-handover", "2026-10-27"),
             waiting(Repo, Some("/r/quarry"), "quarry-linux-only", "2026-10-27"),
@@ -349,8 +353,18 @@ mod tests {
                 "2026-10-27",
             ),
             // As old as each other: the one stored first came before.
-            waiting(Ours, None, "start-sessions-through-ohjaa-run", "2026-10-27"),
-            waiting(Ours, None, "start-agents-through-ohjaa-run", "2026-10-27"),
+            waiting(
+                Machine,
+                None,
+                "start-sessions-through-ohjaa-run",
+                "2026-10-27",
+            ),
+            waiting(
+                Machine,
+                None,
+                "start-agents-through-ohjaa-run",
+                "2026-10-27",
+            ),
         ];
         let marks = possible_duplicates(&loaded, &all, None);
         let of = |id: &str| Some(id.to_owned());

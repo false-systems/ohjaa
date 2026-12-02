@@ -2,7 +2,7 @@
 //! bash) on a pseudo-terminal of its own, driven as a person would.
 //!
 //! Sandboxed like the CLI tests: HOME, XDG_CONFIG_HOME, XDG_STATE_HOME,
-//! OHJAA_OURS, GIT_CONFIG_GLOBAL and PATH; no real toimija or ohjaa
+//! GIT_CONFIG_GLOBAL and PATH; no real toimija or ohjaa
 //! state. Skipped, and said so, where there is no shell, pty or git; in CI
 //! (`CI` set) that fails instead, so an image without them cannot go green.
 
@@ -140,7 +140,7 @@ impl Terminal {
                 .unwrap()
                 .as_nanos()
         ));
-        for sub in ["home", "config", "state/ohjaa", "bin", "ours", "work"] {
+        for sub in ["home", "config", "state/ohjaa", "bin", "work"] {
             fs::create_dir_all(dir.join(sub)).unwrap();
         }
         let dir = fs::canonicalize(&dir).unwrap();
@@ -183,7 +183,6 @@ impl Terminal {
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", dir.join("config"))
             .env("XDG_STATE_HOME", dir.join("state"))
-            .env("OHJAA_OURS", dir.join("ours"))
             .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("TERM", "dumb")
@@ -547,8 +546,7 @@ impl Terminal {
 /// the history (`git init`), each costs two git processes (`add -A`,
 /// `commit`). The agents' own instruction files get their block rewritten
 /// where it is, and one without a block gets none. A commit that fails is
-/// said, and the decision stands; the next commit takes it in. A decision on
-/// shared knowledge is no commit here: it is reviewed where it lives.
+/// said, and the decision stands; the next commit takes it in.
 #[test]
 fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
     let Some(mut tty) = Terminal::new("decide") else {
@@ -568,8 +566,8 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
         format!(
             "<!-- ohjaa:knowledge begin: mine and machine, written by `ohjaa apply` and after \
              each decision, removed by `ohjaa apply --undo`; edit the nodes (`ohjaa list`), not \
-             this block -->\nKnowledge (ohjaa): what your team and the person you work for \
-             have decided and know. Follow it; if an entry looks wrong or stale, say so instead \
+             this block -->\nKnowledge (ohjaa): what the person you work for has decided and \
+             knows. Follow it; if an entry looks wrong or stale, say so instead \
              of quietly working around it. Propose changes with `ohjaa propose`; only a person \
              makes them current.\n{body}<!-- ohjaa:knowledge end -->\n"
         )
@@ -597,7 +595,6 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
         ("machine", "lima", "fact", "Lima is here."),
         ("mine", "short-answers", "taste", "Short answers."),
         ("mine", "be-brief", "taste", "Be brief."),
-        ("ours", "team-rule", "decision", "The team decides."),
     ] {
         let (code, said) = tty.run(&format!(
             "ohjaa propose --scope {scope} --id {id} --kind {kind} \
@@ -742,12 +739,6 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
         .contains("- taste: Short answers.\n"));
     assert_eq!(tty.history().len(), 5);
     fs::remove_file(&lock).unwrap();
-
-    // Shared knowledge is reviewed where it lives: no commit in the home.
-    let (code, said) = tty.run("ohjaa accept team-rule");
-    assert_eq!(code, Some(0), "{said}");
-    assert!(tty.dir.join("ours/knowledge/team-rule.md").is_file());
-    assert_eq!(tty.history().len(), 5, "no commit for shared knowledge");
 
     // `review`'s decisions are commits too; the next one takes in what the
     // failed one left.

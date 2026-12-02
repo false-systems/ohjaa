@@ -38,7 +38,6 @@ ohjaa: ~/.local/state/ohjaa/proposals/mine/ask-before-adding-a-dependency.md
 
 $ ohjaa check
 flag     containers-run-in-podman: may no longer hold: command:podman is false
-scope    ours     (no home here)
 scope    repo     (no home here)
 scope    mine     ~/.config/ohjaa/mine
 scope    machine  ~/.config/ohjaa/machine

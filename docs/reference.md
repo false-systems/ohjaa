@@ -49,7 +49,6 @@ A node's scope, meaning whose it is, is the directory it lives in:
 
 | Scope | Lives in | Changes by |
 |---|---|---|
-| ours | `<shared checkout>/knowledge/`, set by `OHJAA_OURS` or the `ours` file in the home | pull request |
 | repo | `<repo>/AGENTS.md`, its `## Lessons` section; ohjaa keeps each node, with its why, in its state folder | `ohjaa lessons` in a working copy, then a commit |
 | mine | `mine/` in the home | you |
 | machine | `machine/` in the home | you |
@@ -57,9 +56,11 @@ A node's scope, meaning whose it is, is the directory it lives in:
 The home is `$XDG_CONFIG_HOME/ohjaa`, by default `~/.config/ohjaa`. The state
 folder is `$XDG_STATE_HOME/ohjaa`, by default `~/.local/state/ohjaa`.
 
-Knowledge is ordered **ours → repo → mine → machine**, then **decision → fact
-→ taste → lesson**. A personal node never supersedes a shared one, and shared
-knowledge never builds on personal knowledge. Ohjaa defines the format and those rules in
+Knowledge is ordered **repo → mine → machine**, then **decision → fact →
+taste → lesson**. A personal node never supersedes a shared one, and shared
+knowledge never builds on personal knowledge. The format also defines a
+fourth scope, `ours`, for a team's knowledge; ohjaa keeps none, and reads and
+writes only the three above. Ohjaa defines the format and those rules in
 [knowledge-node-v1.md](knowledge-node-v1.md). The reference implementation
 is the crate `crates/knowledge-node` (package `ohjaa-knowledge-node`), and the golden fixtures are in
 `fixtures/knowledge-node.v1/`. [ontology.md](ontology.md) says what the
@@ -89,7 +90,7 @@ result.
 ## Agents propose, a person decides
 
 ```bash
-ohjaa propose --scope ours --id code-is-rust --kind decision \
+ohjaa propose --scope mine --id code-is-rust --kind decision \
       --origin "said three times in one week: 'we do not use Python here'" \
       "Code is Rust."
 ohjaa review
@@ -105,10 +106,9 @@ ohjaa review
   in the same step, and refuses outright if the result would not hold
   together. Nothing is deleted: retired and superseded knowledge keeps its
   time and its why.
-- Shared knowledge is then reviewed in a pull request, like code. For shared
-  scopes that review is the real gate. The person commits ours in its
-  checkout. Repo knowledge goes into the repository's own `AGENTS.md` with
-  `ohjaa lessons`, and the person commits and pushes it like any change.
+- Repo knowledge then goes into the repository's own `AGENTS.md` with
+  `ohjaa lessons`, and the person commits and pushes it like any change,
+  through the repository's own review.
 
 **How strong the person-only guard is.** It stops a careless agent. It does
 not stop a determined one. A program can fake a terminal, so for personal
@@ -181,8 +181,8 @@ and so does apply. Decisions made at once become one commit each, in turn.
   git's config defines by name (`hook.<name>.command`) still runs under git
   2.54, which has no switch for all of them. Git gives it `/dev/null` for
   stdin, so it cannot hold the lock either.
-- Only what ohjaa keeps there is committed: `mine/`, `machine/`,
-  `applied.toml` and `ours`, by an allowlist in the repository's own
+- Only what ohjaa keeps there is committed: `mine/`, `machine/` and
+  `applied.toml`, by an allowlist in the repository's own
   `.git/info/exclude`. The home holds no `.gitignore`. A `.DS_Store`, an
   editor's swap file or a file of your own beside them is never committed.
 
@@ -201,7 +201,7 @@ Nothing is installed on a repository or written into a checkout.
 
 ```
 ~/.config/ohjaa/                    the home ($XDG_CONFIG_HOME/ohjaa)
-  mine/ machine/ ours               knowledge and settings
+  mine/ machine/                    knowledge
   applied.toml                      what apply changed outside the home, for --undo
   .git/                             the home's history; never pushed
 ~/.config/git/ignore                git's global excludes (or core.excludesFile):
@@ -218,7 +218,7 @@ ohjaa doctor              # read-only; exits 4 on drift
 
 `apply` makes two changes outside the home, and nothing else:
 
-- **The knowledge block.** Ours, mine and machine go into each agent's own
+- **The knowledge block.** Mine and machine go into each agent's own
   global instruction file, from one source, the nodes.
 - **The ignore block.** A marked block in git's global excludes file ignores
   `.sykli/` (sykli's receipts) and `.ohjaa/` (lessons accepted before ohjaa
@@ -266,7 +266,7 @@ without origins:
 
 ```
 <!-- ohjaa:knowledge begin: mine and machine, written by `ohjaa apply` and after each decision, … -->
-Knowledge (ohjaa): what your team and the person you work for have decided and know. …
+Knowledge (ohjaa): what the person you work for has decided and knows. …
 - decision: Code is Rust.
 - fact: Containers run in podman on this machine. There is no docker.
 <!-- ohjaa:knowledge end -->
@@ -327,14 +327,14 @@ would write now, byte for byte. When the two are the same, the briefing
 leaves out what the block holds and says where it is:
 
 ```
-The team's, mine and machine (41 nodes) are not repeated here: Claude Code has them from its own instructions, /home/you/.claude/CLAUDE.md, whose ohjaa block is current.
+Mine and machine (41 nodes) are not repeated here: Claude Code has them from its own instructions, /home/you/.claude/CLAUDE.md, whose ohjaa block is current.
 ```
 
 A block over its own budget names some nodes only by count. The briefing
 carries those, and the line says so. A flagged node is repeated with its
 flag, since the block carries no flags.
 
-The briefing carries all of ours, mine and machine, and its one line says
+The briefing carries all of mine and machine, and its one line says
 why, when:
 
 - the file is missing, holds no block, holds a block apply did not write,
@@ -497,11 +497,10 @@ is each in full, with what ohjaa keeps where.
 - **Ohjaa holds knowledge; toimija reports facts.** Ohjaa never
   reimplements what toimija derives. It runs toimija's CLI and reads its
   `--json`.
-- **Ohjaa stores knowledge, in git.** Ours is in its repository. Repo
-  knowledge is in the repository's own `AGENTS.md`, and in ohjaa's state
-  with its why. Mine and machine are in the home's own history. Everything
-  else is derived when asked. There is no cache, no knowledge index and no
-  daemon.
+- **Ohjaa stores knowledge, in git.** Repo knowledge is in the
+  repository's own `AGENTS.md`, and in ohjaa's state with its why. Mine and
+  machine are in the home's own history. Everything else is derived when
+  asked. There is no cache, no knowledge index and no daemon.
 - **The workflow lives in the home, outside every repository.** Outside the
   home, `ohjaa apply` changes only a marked block in git's global excludes
   file and a marked block in each agent's own global instruction file that

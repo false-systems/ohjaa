@@ -7,7 +7,7 @@
 //! Never the network: the checkout's origin is a local bare repository, and
 //! a gh stub first on PATH records any call, which no test may see. Sandboxed
 //! as the CLI tests are, in an emptied environment: HOME, XDG_CONFIG_HOME,
-//! XDG_STATE_HOME, OHJAA_OURS and git's global config are all the test's own.
+//! XDG_STATE_HOME and git's global config are all the test's own.
 
 #![cfg(unix)]
 
@@ -98,7 +98,7 @@ impl World {
         fs::create_dir_all(&dir).unwrap();
         let dir = fs::canonicalize(&dir).unwrap();
         let home = dir.join("homes/octocat");
-        for sub in ["config", "state", "bin", "ours", "gh", "projects", "remote"] {
+        for sub in ["config", "state", "bin", "gh", "projects", "remote"] {
             fs::create_dir_all(dir.join(sub)).unwrap();
         }
         fs::create_dir_all(&home).unwrap();
@@ -179,7 +179,6 @@ impl World {
             .env("HOME", &self.home)
             .env("XDG_CONFIG_HOME", self.dir.join("config"))
             .env("XDG_STATE_HOME", self.dir.join("state"))
-            .env("OHJAA_OURS", self.dir.join("ours"))
             .env("OHJAA_TODAY", "2026-10-27")
             .env("GIT_CONFIG_GLOBAL", self.home.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")

@@ -1,6 +1,6 @@
 //! Each agent's own global instruction file, so that every agent, however it
-//! was launched, reads the team's knowledge and the person's (ours, mine,
-//! machine: [`OWN_FILE_SCOPES`]), from one source: the nodes.
+//! was launched, reads the person's knowledge (mine and machine:
+//! [`OWN_FILE_SCOPES`]), from one source: the nodes.
 //!
 //! | agent       | the file it reads, the first that exists                          |
 //! |-------------|-------------------------------------------------------------------|
@@ -397,11 +397,11 @@ pub fn inside_repository(file: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// What each agent's own file holds: the team's knowledge and the person's
-/// (ours, mine, machine). Every agent reads its own file wherever it starts;
-/// a workplace file above the repositories is not read by Codex or opencode,
-/// which stop at a repository's root.
-pub const OWN_FILE_SCOPES: [Scope; 3] = [Scope::Ours, Scope::Mine, Scope::Machine];
+/// What each agent's own file holds: the person's knowledge (mine, machine).
+/// Every agent reads its own file wherever it starts; a workplace file above
+/// the repositories is not read by Codex or opencode, which stop at a
+/// repository's root.
+pub const OWN_FILE_SCOPES: [Scope; 2] = [Scope::Mine, Scope::Machine];
 
 /// The knowledge an agent's own file holds ([`OWN_FILE_SCOPES`]), and the
 /// files that could not be read as nodes.

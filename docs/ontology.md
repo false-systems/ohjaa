@@ -164,7 +164,7 @@ expected to change.
 | Concept | Implementation |
 |---|---|
 | Intent | a GitHub issue |
-| Knowledge | ohjaa, in the [`knowledge-node.v1`](knowledge-node-v1.md) format |
+| Knowledge | ohjaa, in the [`knowledge-node.v1`](knowledge-node-v1.md) format; the repo, mine and machine scopes, not ours |
 | State | a Git commit; toimija reports live facts (sessions, current work) |
 | Change | a GitHub pull request |
 | Person, Agent | GitHub accounts; Claude, Codex |

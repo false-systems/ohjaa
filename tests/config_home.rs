@@ -719,7 +719,7 @@ impl Sandbox {
     }
 }
 
-/// The team's knowledge and the person's (ours, mine, machine) reach each
+/// The person's knowledge (mine, machine), and nothing else, reaches each
 /// agent's own global instruction file, in a block apply writes, rewrites where it is
 /// and `--undo` takes out, leaving every hand-written byte as it was. No
 /// file is created, and none inside a repository is written. What apply
@@ -756,8 +756,8 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
         "fact",
         "Lima is here.",
     );
-    // The team's knowledge goes there too: every agent reads its own file
-    // wherever it starts, which a workplace file above the repositories is not.
+    // A team checkout, named the way an earlier ohjaa read one, adds nothing:
+    // the block holds mine and machine alone, and the home keeps no such file.
     let ours = sandbox.dir.join("ours");
     fs::write(
         sandbox.config().join("ours"),
@@ -770,7 +770,7 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
         "decision",
         "Team rule.",
     );
-    let lines = "- decision: Team rule.\n- decision: Code is Rust or Elixir.\n\
+    let lines = "- decision: Code is Rust or Elixir.\n\
                  - taste: Answer first.\n- fact: Lima is here.\n<!-- ohjaa:knowledge end -->\n";
 
     let output = sandbox.ohjaa(&["apply", "--dry-run"]);
@@ -779,7 +779,7 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
     for file in [&claude, &codex] {
         assert!(
             stdout.contains(&format!(
-                "would write the knowledge block (4 nodes) into {}",
+                "would write the knowledge block (3 nodes) into {}",
                 file.display()
             )),
             "{stdout}"
@@ -830,7 +830,7 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
     assert!(
         history[0].starts_with("apply: ")
             && history[0].contains(&format!(
-                "\nwrote the knowledge block (4 nodes) into {}",
+                "\nwrote the knowledge block (3 nodes) into {}",
                 claude.display()
             )),
         "{history:#?}"
@@ -854,7 +854,7 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
     let (stdout, _) = text(&output);
     assert!(
         stdout.contains(&format!(
-            "rewrote the knowledge block (5 nodes) in {}",
+            "rewrote the knowledge block (4 nodes) in {}",
             claude.display()
         )),
         "{stdout}"
@@ -868,6 +868,7 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
     for file in ["mine/short.md", "applied.toml"] {
         assert!(tracked.lines().any(|line| line == file), "{tracked}");
     }
+    assert!(!tracked.lines().any(|line| line == "ours"), "{tracked}");
 
     // Undone: every byte as it was, the history kept and told.
     let output = sandbox.ohjaa(&["apply", "--undo"]);

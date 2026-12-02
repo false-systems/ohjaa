@@ -171,8 +171,7 @@ impl Fixture {
         repo
     }
 
-    /// The real binary with the stubbed PATH, a sandboxed HOME and XDG dirs,
-    /// and a shared-knowledge checkout inside the fixture.
+    /// The real binary with the stubbed PATH, and a sandboxed HOME and XDG dirs.
     fn ohjaa(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ohjaa"));
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -199,7 +198,6 @@ impl Fixture {
             .env_remove("CLAUDE_CODE_SAFE_MODE")
             .env("XDG_CONFIG_HOME", self.dir.join("config"))
             .env("XDG_STATE_HOME", self.dir.join("state"))
-            .env("OHJAA_OURS", self.dir.join("ours"))
             .env("OHJAA_TODAY", "2026-09-24")
             .env("OHJAA_STUB_CALLS", self.dir.join("calls.txt"))
             .env("OHJAA_STUB_SESSIONS", self.dir.join("sessions.json"))
@@ -253,8 +251,8 @@ fn applied_block(lines: &[&str]) -> String {
     format!(
         "<!-- ohjaa:knowledge begin: mine and machine, written by `ohjaa apply` and after each \
          decision, removed by `ohjaa apply --undo`; edit the nodes (`ohjaa list`), not this \
-         block -->\nKnowledge (ohjaa): what your team and the person you work for have \
-         decided and know. Follow it; if an entry looks wrong or stale, say so instead of \
+         block -->\nKnowledge (ohjaa): what the person you work for has decided and knows. \
+         Follow it; if an entry looks wrong or stale, say so instead of \
          quietly working around it. Propose changes with `ohjaa propose`; only a person makes \
          them current.\n{}\n<!-- ohjaa:knowledge end -->\n",
         lines.join("\n")
@@ -274,7 +272,7 @@ fn an_agent_proposes_and_only_a_person_accepts() {
             .args([
                 "propose",
                 "--scope",
-                "ours",
+                "mine",
                 "--id",
                 "rust-only",
                 "--kind",
@@ -288,7 +286,7 @@ fn an_agent_proposes_and_only_a_person_accepts() {
             .current_dir(&repo),
     );
     assert_eq!(code, Some(0), "{stdout}{stderr}");
-    let waiting = fixture.dir.join("state/ohjaa/proposals/ours/rust-only.md");
+    let waiting = fixture.dir.join("state/ohjaa/proposals/mine/rust-only.md");
     assert!(
         waiting.is_file(),
         "the proposal waits outside every repository"
@@ -332,7 +330,87 @@ fn an_agent_proposes_and_only_a_person_accepts() {
         assert!(stderr.contains("only a person may"), "{stderr}");
     }
     assert!(waiting.is_file(), "a refused decision changes nothing");
-    assert!(!fixture.dir.join("ours/knowledge/rust-only.md").exists());
+    assert!(!fixture.dir.join("config/ohjaa/mine/rust-only.md").exists());
+    fixture.cleanup();
+}
+
+/// Knowledge comes from three scopes alone: the repository's, mine and
+/// machine. A team checkout named the way an earlier ohjaa read one (a file
+/// `ours` in the home, or `OHJAA_OURS`) is nothing to this one: its nodes are
+/// not briefed, listed or checked, and no proposal goes there.
+#[test]
+fn knowledge_comes_only_from_the_repository_mine_and_machine() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("three-scopes");
+    let repo = fixture.make_git_repo("work");
+    let (named, set) = (fixture.dir.join("named"), fixture.dir.join("set"));
+    fs::create_dir_all(fixture.dir.join("config/ohjaa")).unwrap();
+    fs::write(
+        fixture.dir.join("config/ohjaa/ours"),
+        format!("{}\n", named.display()),
+    )
+    .unwrap();
+    fixture.node(&named.join("knowledge"), "named-rule", "decision", "Named.");
+    fixture.node(&set.join("knowledge"), "set-rule", "decision", "Set.");
+    fixture.node(
+        &repo.join(".ohjaa/knowledge"),
+        "repo-rule",
+        "decision",
+        "Repository rule.",
+    );
+    let config = fixture.dir.join("config/ohjaa");
+    fixture.node(&config.join("mine"), "my-rule", "decision", "My rule.");
+    fixture.node(&config.join("machine"), "box-rule", "fact", "Box fact.");
+    let run = |args: &[&str]| {
+        output_of(
+            fixture
+                .ohjaa()
+                .env("OHJAA_OURS", &set)
+                .args(args)
+                .current_dir(&repo),
+        )
+    };
+
+    let (brief, stderr, code) = run(&["brief", "--knowledge-only"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    for said in ["Repository rule.", "My rule.", "Box fact."] {
+        assert!(brief.contains(said), "{said}: {brief}");
+    }
+    assert!(
+        !brief.contains("Named.") && !brief.contains("Set."),
+        "{brief}"
+    );
+    let (list, stderr, code) = run(&["list", "--all"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let ids: Vec<&str> = list
+        .lines()
+        .filter(|line| !line.starts_with(' '))
+        .filter_map(|line| line.split_whitespace().nth(3))
+        .collect();
+    assert_eq!(ids, ["repo-rule", "my-rule", "box-rule"], "{list}");
+    let (check, stderr, code) = run(&["check"]);
+    assert_eq!(code, Some(0), "{check}{stderr}");
+    let mut scopes: Vec<&str> = check
+        .lines()
+        .filter_map(|line| line.strip_prefix("scope"))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect();
+    scopes.dedup();
+    assert_eq!(scopes, ["repo", "mine", "machine"], "{check}");
+    assert!(check.contains("summary  3 current,"), "{check}");
+
+    let (_, stderr, code) = run(&[
+        "propose", "--scope", "ours", "--id", "team", "--kind", "decision", "--origin", "why",
+        "Team.",
+    ]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("`ours` is not a scope: repo, mine or machine"),
+        "{stderr}"
+    );
+    assert!(!fixture.dir.join("state/ohjaa/proposals").exists());
     fixture.cleanup();
 }
 
@@ -344,7 +422,7 @@ fn a_proposal_that_would_not_hold_is_refused_and_written_nowhere() {
     let fixture = Fixture::new("refuse");
     let repo = fixture.make_git_repo("work");
     fixture.node(
-        &fixture.dir.join("ours/knowledge"),
+        &repo.join(".ohjaa/knowledge"),
         "team-rule",
         "decision",
         "Shared.",
@@ -403,13 +481,13 @@ fn the_briefing_orders_knowledge_by_scope_then_kind() {
         "Sam owns the uploader.",
     );
     fixture.node(
-        &fixture.dir.join("ours/knowledge"),
+        &fixture.dir.join("config/ohjaa/mine"),
         "plain",
         "taste",
         "Plain English.",
     );
     fixture.node(
-        &fixture.dir.join("ours/knowledge"),
+        &fixture.dir.join("config/ohjaa/mine"),
         "rust",
         "decision",
         "Rust only.",
@@ -422,10 +500,10 @@ fn the_briefing_orders_knowledge_by_scope_then_kind() {
     );
     assert_eq!(code, Some(0), "{stderr}");
     let order: Vec<usize> = [
-        "Rust only.",
-        "Plain English.",
         "Sam owns",
+        "Rust only.",
         "Answer first.",
+        "Plain English.",
         "Lima is here.",
     ]
     .iter()
@@ -450,8 +528,7 @@ fn the_briefing_keeps_every_decision_then_fills_its_budget_by_priority() {
     }
     let fixture = Fixture::new("briefing-budget");
     let repo = fixture.make_git_repo("work");
-    let (ours, mine, machine) = (
-        fixture.dir.join("ours/knowledge"),
+    let (mine, machine) = (
         fixture.dir.join("config/ohjaa/mine"),
         fixture.dir.join("config/ohjaa/machine"),
     );
@@ -463,8 +540,8 @@ fn the_briefing_keeps_every_decision_then_fills_its_budget_by_priority() {
         long("The VM empties its tmp. ", 72),
         long("Lima is here. ", 125),
     );
-    fixture.node(&ours, "team", "decision", "Team rule.");
     fixture.node(&mine, "rust", "decision", "Rust only.");
+    fixture.node(&machine, "tmp", "decision", "Builds in /tmp.");
     fixture.node_as_of(&mine, "small", "taste", "2026-09-20", &small);
     fixture.node_as_of(&mine, "answer", "taste", "2026-09-10", &answer);
     fixture.node_as_of(&mine, "menu", "lesson", "2026-09-20", &menu);
@@ -480,14 +557,13 @@ fn the_briefing_keeps_every_decision_then_fills_its_budget_by_priority() {
     assert_eq!(
         stdout,
         format!(
-            "{KNOWLEDGE_PREAMBLE}\nOurs: decided by the team, binding everywhere:\n\
-             - [decision] Team rule.\n  (team · as of 2026-09-20)\n\
-             \nMine: how the person you work for likes to work:\n\
+            "{KNOWLEDGE_PREAMBLE}\nMine: how the person you work for likes to work:\n\
              - [decision] Rust only.\n  (rust · as of 2026-09-20)\n\
              - [taste] {answer}\n  (answer · as of 2026-09-10)\n\
              - [taste] {small}\n  (small · as of 2026-09-20)\n\
              - [lesson] {menu}\n  (menu · as of 2026-09-20)\n\
-             \nThis machine:\n- [fact] {vm}\n  (vm · as of 2026-09-20)\n\
+             \nThis machine:\n- [decision] Builds in /tmp.\n  (tmp · as of 2026-09-20)\n\
+             - [fact] {vm}\n  (vm · as of 2026-09-20)\n\
              \n1 more: `ohjaa list`\n"
         )
     );
@@ -512,19 +588,18 @@ fn the_briefing_leaves_out_what_the_agents_own_file_holds_current() {
     }
     let fixture = Fixture::new("own-file");
     let repo = fixture.make_git_repo("work");
-    let (ours, mine, machine) = (
-        fixture.dir.join("ours/knowledge"),
+    let (mine, machine) = (
         fixture.dir.join("config/ohjaa/mine"),
         fixture.dir.join("config/ohjaa/machine"),
     );
-    fixture.node(&ours, "team", "decision", "Team rule.");
     fixture.node(&mine, "rust", "decision", "Rust only.");
+    fixture.node(&mine, "small", "taste", "Keep it small.");
     fixture.node(&machine, "lima", "fact", "Lima is here.");
     let file = fixture.dir.join("home/.claude/CLAUDE.md");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let current = applied_block(&[
-        "- decision: Team rule.",
         "- decision: Rust only.",
+        "- taste: Keep it small.",
         "- fact: Lima is here.",
     ]);
     fs::write(&file, format!("# My notes\n\n{current}")).unwrap();
@@ -538,13 +613,11 @@ fn the_briefing_leaves_out_what_the_agents_own_file_holds_current() {
         assert_eq!(code, Some(0), "{stderr}");
         stdout
     };
-    let ours_part = "\nOurs: decided by the team, binding everywhere:\n\
-                     - [decision] Team rule.\n  (team · as of 2026-09-20)\n";
     let file_shown = file.display().to_string();
     assert_eq!(
         brief("claude"),
         format!(
-            "The team's, mine and machine (3 nodes) are not repeated here: \
+            "Mine and machine (3 nodes) are not repeated here: \
              Claude Code has them from its own instructions, {file_shown}, whose ohjaa block is \
              current.\n"
         )
@@ -564,7 +637,7 @@ fn the_briefing_leaves_out_what_the_agents_own_file_holds_current() {
         format!(
             "{KNOWLEDGE_PREAMBLE}\nThis machine:\n- [fact] Lima is here.\n  \
              (lima · as of 2026-09-20)\n  ! may no longer hold: \
-             command:no-such-command-ohjaa-test is false\n\nThe team's, mine and machine (3 nodes) are not \
+             command:no-such-command-ohjaa-test is false\n\nMine and machine (3 nodes) are not \
              repeated here: Claude Code has them from its own instructions, {file_shown}, whose \
              ohjaa block is current. Flagged, so repeated above: lima.\n"
         )
@@ -573,8 +646,9 @@ fn the_briefing_leaves_out_what_the_agents_own_file_holds_current() {
     // No agent ohjaa writes the own file of: the briefing as it always was,
     // and nothing said.
     let full = format!(
-        "{KNOWLEDGE_PREAMBLE}{ours_part}\nMine: how the person you work for likes to work:\n\
-         - [decision] Rust only.\n  (rust · as of 2026-09-20)\n\nThis machine:\n\
+        "{KNOWLEDGE_PREAMBLE}\nMine: how the person you work for likes to work:\n\
+         - [decision] Rust only.\n  (rust · as of 2026-09-20)\n\
+         - [taste] Keep it small.\n  (small · as of 2026-09-20)\n\nThis machine:\n\
          - [fact] Lima is here.\n  (lima · as of 2026-09-20)\n"
     );
     assert_eq!(brief("sh"), full);
@@ -588,7 +662,7 @@ fn the_briefing_leaves_out_what_the_agents_own_file_holds_current() {
     // Carried in full, and why.
     let carried = |agent: &str, why: &str| {
         format!(
-            "{full}\nThe team's, mine and machine are carried here, not left to {agent}'s own \
+            "{full}\nMine and machine are carried here, not left to {agent}'s own \
              instructions: {why}.\n"
         )
     };
@@ -677,7 +751,7 @@ fn the_briefing_leaves_out_what_the_agents_own_file_holds_current() {
     fs::write(&codex, &current).unwrap();
     let only_the_line = |file: &Path| {
         format!(
-            "The team's, mine and machine (3 nodes) are not repeated here: Codex has them from \
+            "Mine and machine (3 nodes) are not repeated here: Codex has them from \
              its own instructions, {}, whose ohjaa block is current.\n",
             file.display()
         )
@@ -733,7 +807,7 @@ fn the_line_says_how_many_the_briefing_could_only_count() {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, applied_block(&lines)).unwrap();
     let line = format!(
-        "The team's, mine and machine: Claude Code has 41 of their 43 nodes from its own instructions, {}, \
+        "Mine and machine: Claude Code has 41 of their 43 nodes from its own instructions, {}, \
          whose ohjaa block is current; the other 2 are above, 1 of them only by count.",
         file.display()
     );
@@ -776,7 +850,7 @@ fn the_line_about_mine_and_machine_is_inside_the_budget() {
     );
     let pi = fixture.dir.join("home/.pi/agent/AGENTS.md");
     let line = format!(
-        "The team's, mine and machine are carried here, not left to pi's own instructions: {} does not \
+        "Mine and machine are carried here, not left to pi's own instructions: {} does not \
          exist.",
         pi.display()
     );
@@ -810,7 +884,7 @@ fn a_scoped_repositorys_knowledge_alone_still_opens_with_the_preamble() {
     let fixture = Fixture::new("preamble-alone");
     let repo = fixture.make_git_repo("selected");
     fixture.set_identity(r#"{"repo":{"name":"selected","role":"selected role","not_roles":[]}}"#);
-    // No ours, mine or machine knowledge at all: only the scoped repository's.
+    // No mine or machine knowledge at all: only the scoped repository's.
     fixture.node(
         &repo.join(".ohjaa/knowledge"),
         "repo-rule",
@@ -896,7 +970,7 @@ fn brief_write_replaces_only_its_own_block() {
     let fixture = Fixture::new("write");
     let repo = fixture.make_git_repo("work");
     fixture.node(
-        &fixture.dir.join("ours/knowledge"),
+        &fixture.dir.join("config/ohjaa/mine"),
         "rust",
         "decision",
         "Rust only.",
@@ -959,15 +1033,15 @@ fn review_shows_a_possible_duplicate_after_what_it_may_repeat() {
     );
     let proposals = fixture.dir.join("state/ohjaa/proposals");
     waiting_proposal(
-        &proposals.join("ours"),
+        &proposals.join("machine"),
         "start-sessions-through-ohjaa-run",
         "Start every agent session through `ohjaa run`.",
     );
     for (scope, id, refines) in [
-        ("ours", "start-agents-through-ohjaa-run", None),
+        ("machine", "start-agents-through-ohjaa-run", None),
         ("mine", "code-is-rust-or-elixir", None),
         (
-            "ours",
+            "machine",
             "pi-sessions-need-a-wrapper-too",
             Some("start-sessions-through-ohjaa-run"),
         ),
@@ -1035,14 +1109,14 @@ fn review_does_not_claim_an_empty_queue_when_a_proposal_is_unreadable() {
 }
 
 #[test]
-fn a_file_inside_a_repository_gets_only_shared_knowledge() {
+fn a_file_inside_a_repository_gets_only_the_repositorys_knowledge() {
     if !git_available() {
         return;
     }
     let fixture = Fixture::new("sharedwrite");
     let repo = fixture.make_git_repo("work");
     fixture.node(
-        &fixture.dir.join("ours/knowledge"),
+        &repo.join(".ohjaa/knowledge"),
         "rust",
         "decision",
         "Rust only.",
@@ -1066,7 +1140,10 @@ fn a_file_inside_a_repository_gets_only_shared_knowledge() {
             .current_dir(&repo),
     );
     assert_eq!(code, Some(0), "{stderr}");
-    assert!(stderr.contains("shared (ours, repo)"), "{stderr}");
+    assert!(
+        stderr.contains("wrote the repository's knowledge into"),
+        "{stderr}"
+    );
     let written = fs::read_to_string(repo.join("AGENTS.md")).unwrap();
     assert!(written.contains("Rust only."), "{written}");
     assert!(

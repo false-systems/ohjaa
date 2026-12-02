@@ -80,7 +80,7 @@ enum Cmd {
     },
     /// Propose knowledge. It waits until a person accepts it.
     Propose {
-        /// ours, repo, mine or machine.
+        /// repo, mine or machine.
         #[arg(long)]
         scope: String,
         /// kebab-case id, unique across every scope.
@@ -173,7 +173,7 @@ enum Cmd {
         the home's first commit; never pushed)\n\
         Changes outside it, and nothing else:\n  \
         git's global excludes  a block marked \"ohjaa apply\" holding .sykli/ .ohjaa/\n  \
-        each agent's own       a block marked \"ohjaa:knowledge\" holding the team's, mine and machine\n  \
+        each agent's own       a block marked \"ohjaa:knowledge\" holding mine and machine\n  \
         instruction file       knowledge, in each that exists outside every repository:\n                         \
         ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md, ~/.pi/agent/AGENTS.md,\n                         \
         ~/.config/opencode/AGENTS.md (none is created); each decision\n                         \
@@ -314,7 +314,7 @@ fn knowledge_briefing_for(
     );
     let home = instructions::OWN_FILE_SCOPES;
     let current = knowledge::in_scopes(&loaded, scopes);
-    // What the agent's own file holds (the team's, mine and machine), as it
+    // What the agent's own file holds (mine and machine), as it
     // would hold it now, and whether it does.
     let own = agent
         .filter(|_| current.iter().any(|located| home.contains(&located.scope)))
@@ -462,14 +462,14 @@ fn source_line(
     };
     match source {
         instructions::Source::OwnFile { agent, file } if compact.more == 0 => format!(
-            "The team's, mine and machine ({} node{}) are not repeated here: {agent} has them from its own \
+            "Mine and machine ({} node{}) are not repeated here: {agent} has them from its own \
              instructions, {}, whose ohjaa block is current.{flagged}",
             compact.shown,
             if compact.shown == 1 { "" } else { "s" },
             file.display()
         ),
         instructions::Source::OwnFile { agent, file } => format!(
-            "The team's, mine and machine: {agent} has {} of their {} nodes from its own instructions, {}, \
+            "Mine and machine: {agent} has {} of their {} nodes from its own instructions, {}, \
              whose ohjaa block is current; the other {} {} above{}.{flagged}",
             compact.shown,
             compact.shown + compact.more,
@@ -484,13 +484,13 @@ fn source_line(
         ),
         instructions::Source::Briefing { agent, why } => {
             format!(
-                "The team's, mine and machine are carried here, not left to {agent}'s own instructions: {why}."
+                "Mine and machine are carried here, not left to {agent}'s own instructions: {why}."
             )
         }
     }
 }
 
-/// Shared/personal knowledge once, plus the knowledge of each named repo,
+/// This repository's and the person's knowledge once, plus the knowledge of each named repo,
 /// then where mine and machine come from for `agent` (see
 /// [`knowledge_briefing_for`]). No keyword filter is allowed to hide a
 /// binding decision. The launch repository's lessons its AGENTS.md holds
@@ -502,7 +502,8 @@ fn knowledge_for_work(
     scoped: &[PathBuf],
     agent: Option<(&str, &[String])>,
 ) -> Result<String> {
-    let Briefed { mut text, source } = knowledge_briefing_for(dirs, &Scope::ALL, agent, true)?;
+    let Briefed { mut text, source } =
+        knowledge_briefing_for(dirs, &knowledge::SCOPES, agent, true)?;
     for repo in scoped {
         let mut scoped_dirs = dirs.clone();
         scoped_dirs.repo_root = Some(repo.clone());
@@ -649,12 +650,12 @@ fn cmd_brief(
     if !write.is_empty() {
         for file in write {
             // A file inside a repository is read by everyone the repository
-            // is shared with: only shared Knowledge goes there. One person's
-            // `mine` and `machine` go only into files outside every repo.
+            // is shared with: only the repository's knowledge goes there. One
+            // person's `mine` and `machine` go only into files outside every repo.
             let (scopes, which): (&[Scope], &str) = if inside_work_tree(file) {
-                (&[Scope::Ours, Scope::Repo], "shared (ours, repo)")
+                (&[Scope::Repo], "the repository's")
             } else {
-                (&Scope::ALL, "all")
+                (&knowledge::SCOPES, "all")
             };
             let knowledge = knowledge_briefing_for(&dirs, scopes, None, false)?.text;
             let text = if knowledge.is_empty() {
@@ -724,8 +725,10 @@ fn cmd_brief(
 }
 
 fn scope_arg(name: &str) -> Result<Scope> {
-    Scope::from_name(name)
-        .with_context(|| format!("`{name}` is not a scope: ours, repo, mine or machine"))
+    knowledge::SCOPES
+        .into_iter()
+        .find(|scope| scope.name() == name)
+        .with_context(|| format!("`{name}` is not a scope: repo, mine or machine"))
 }
 
 fn kind_arg(name: &str) -> Result<Kind> {
@@ -822,13 +825,6 @@ fn report(outcome: &Outcome) {
     }
     for path in &outcome.removed {
         println!("  removed {}", path.display());
-    }
-    for checkout in &outcome.review_in {
-        println!(
-            "  shared knowledge changed in {}: commit it and open a pull request, so the \
-             team reviews it before every agent reads it",
-            checkout.display()
-        );
     }
 }
 
@@ -1023,11 +1019,21 @@ fn show_review_card(pending: &knowledge::Pending, index: usize, total: usize) {
     let node = &pending.node;
     println!("\n── Review {index} of {total} ──\n");
     println!("  {}", review_title(&node.id));
-    let scope = match pending.scope {
-        Scope::Mine => "Personal",
-        Scope::Machine => "This machine's",
-        Scope::Ours => "Shared team",
-        Scope::Repo => "Repository",
+    let (scope, effect) = match pending.scope {
+        Scope::Mine => (
+            "Personal",
+            "Accept to use this in your future agent sessions, across repositories.",
+        ),
+        Scope::Machine => (
+            "This machine's",
+            "Accept to use this in future agent sessions on this machine.",
+        ),
+        Scope::Repo => (
+            "Repository",
+            "Accept to keep it for this repository; `ohjaa lessons` then writes it into its \
+             AGENTS.md, for you to commit.",
+        ),
+        other => (other.name(), "Accept to make it current."),
     };
     println!("  {scope} {}\n", node.kind.name());
     review_text("  ", &node.body);
@@ -1036,17 +1042,6 @@ fn show_review_card(pending: &knowledge::Pending, index: usize, total: usize) {
         review_text("    ", why);
     }
     println!();
-    let effect = match pending.scope {
-        Scope::Mine => "Accept to use this in your future agent sessions, across repositories.",
-        Scope::Machine => "Accept to use this in future agent sessions on this machine.",
-        Scope::Ours => {
-            "Accept to stage shared knowledge; the team must review it in a pull request."
-        }
-        Scope::Repo => {
-            "Accept to keep it for this repository; `ohjaa lessons` then writes it into its \
-             AGENTS.md, for you to commit."
-        }
-    };
     review_text("  ", effect);
     if let Some(repo) = &pending.repo {
         review_text("  Repository: ", &repo.display().to_string());
@@ -1241,7 +1236,7 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
         .iter()
         .filter(|l| l.node.status == Status::Current)
         .count();
-    for scope in Scope::ALL {
+    for scope in knowledge::SCOPES {
         match (scope, dirs.scope_dir(scope), dirs.repo_root.as_deref()) {
             (Scope::Repo, Some(legacy), Some(root)) => {
                 println!(

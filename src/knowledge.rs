@@ -8,13 +8,13 @@
 //!
 //! | scope   | lives in                                         | changes by        |
 //! |---------|--------------------------------------------------|-------------------|
-//! | ours    | `<ours checkout>/knowledge/`                     | review (PR)       |
 //! | repo    | `<repo>/AGENTS.md`, `## Lessons` ([`crate::lessons`]) | `ohjaa lessons`, then a commit |
 //! | mine    | `$XDG_CONFIG_HOME/ohjaa/mine/`                   | its owner         |
 //! | machine | `$XDG_CONFIG_HOME/ohjaa/machine/`                | its owner         |
 //!
-//! Proposals wait in `$XDG_STATE_HOME/ohjaa/proposals/` until a person accepts
-//! them, so an agent's draft never lands in a shared repository by itself. An
+//! These are [`SCOPES`]. Proposals wait in `$XDG_STATE_HOME/ohjaa/proposals/`
+//! until a person accepts them, so an agent's draft never lands in a shared
+//! repository by itself. An
 //! accepted repo node is kept in `$XDG_STATE_HOME/ohjaa/lessons/<clone>/`
 //! ([`accepted_dir`]), with its why, while its line goes to the repository's
 //! AGENTS.md (`ohjaa lessons`); one accepted before that sits in
@@ -37,6 +37,10 @@ pub const FACT_TTL_DAYS: i64 = 90;
 /// priority (`keep_rank`) for as long as it fits, and name what is left by count: a
 /// degrade, never a node cut short.
 pub const DEFAULT_BUDGET: usize = 8_000;
+
+/// The scopes ohjaa keeps knowledge in, in briefing order. The format names
+/// a fourth, `ours`, which ohjaa keeps nowhere: it is never read or written.
+pub const SCOPES: [Scope; 3] = [Scope::Repo, Scope::Mine, Scope::Machine];
 
 fn nonempty_env(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
@@ -74,8 +78,6 @@ pub fn expand_home(path: &str) -> PathBuf {
 /// Where every scope and the waiting proposals live, resolved once.
 #[derive(Debug, Clone)]
 pub struct Dirs {
-    /// The shared knowledge checkout, when one is configured.
-    pub ours_checkout: Option<PathBuf>,
     /// The repository the command runs in, when it runs in one.
     pub repo_root: Option<PathBuf>,
     pub mine: PathBuf,
@@ -88,19 +90,7 @@ impl Dirs {
     pub fn resolve(repo_root: Option<&Path>) -> Result<Dirs> {
         let config = config_home()?.join("ohjaa");
         let state = state_home()?.join("ohjaa");
-        let ours_checkout = match nonempty_env("OHJAA_OURS") {
-            Some(path) => Some(expand_home(&path.to_string_lossy())),
-            None => std::fs::read_to_string(config.join("ours"))
-                .ok()
-                .and_then(|text| {
-                    text.lines()
-                        .map(|line| line.split('#').next().unwrap_or("").trim())
-                        .find(|line| !line.is_empty())
-                        .map(expand_home)
-                }),
-        };
         Ok(Dirs {
-            ours_checkout,
             repo_root: repo_root.map(Path::to_path_buf),
             mine: config.join("mine"),
             machine: config.join("machine"),
@@ -110,13 +100,13 @@ impl Dirs {
     }
 
     /// The knowledge directory of a scope, or `None` when the scope has no
-    /// home here (no ours checkout configured, or not inside a repository).
+    /// home here: not inside a repository, or not one of [`SCOPES`].
     pub fn scope_dir(&self, scope: Scope) -> Option<PathBuf> {
         match scope {
-            Scope::Ours => self.ours_checkout.as_ref().map(|dir| dir.join("knowledge")),
             Scope::Repo => self.repo_root.as_ref().map(|root| repo_knowledge(root)),
             Scope::Mine => Some(self.mine.clone()),
             Scope::Machine => Some(self.machine.clone()),
+            Scope::Ours => None,
         }
     }
 
@@ -264,12 +254,12 @@ fn read_node(path: &Path) -> std::result::Result<Node, String> {
     fk::parse_node(stem, &text).map_err(|error| error.to_string())
 }
 
-/// Every node of the scopes that have a home here. Repo knowledge is read
+/// Every node of [`SCOPES`] that has a home here. Repo knowledge is read
 /// from ohjaa's state for the repository's clone and from its
 /// `.ohjaa/knowledge/`, what was accepted before ohjaa wrote it into AGENTS.md.
 pub fn load(dirs: &Dirs) -> Result<Loaded> {
     let mut loaded = Loaded::default();
-    for scope in Scope::ALL {
+    for scope in SCOPES {
         let mut homes: Vec<PathBuf> = Vec::new();
         // ohjaa's state for a repository first: a node it holds is the one,
         // and a copy of it left untracked in the checkout is shadowed.
@@ -464,17 +454,17 @@ pub fn flags(loaded: &Loaded, repo_root: Option<&Path>, today: Date, own: &[Stri
 
 fn scope_heading(scope: Scope) -> &'static str {
     match scope {
-        Scope::Ours => "Ours: decided by the team, binding everywhere",
         Scope::Repo => "This repository",
         Scope::Mine => "Mine: how the person you work for likes to work",
         Scope::Machine => "This machine",
+        other => other.name(),
     }
 }
 
 /// The Knowledge section an Agent reads before acting, in contract order.
 /// Empty when there is no current Knowledge.
 pub fn render(loaded: &Loaded, flags: &[Flag]) -> String {
-    render_scopes(loaded, flags, &Scope::ALL)
+    render_scopes(loaded, flags, &SCOPES)
 }
 
 /// What opens the knowledge section of a briefing.
@@ -833,7 +823,7 @@ pub fn write_block(existing: &str, briefing: &str) -> Result<String> {
 
 /// What opens the block in an agent's own instruction file.
 pub const INSTRUCTIONS_PREAMBLE: &str =
-    "Knowledge (ohjaa): what your team and the person you work for have decided and know. \
+    "Knowledge (ohjaa): what the person you work for has decided and knows. \
      Follow it; if an entry looks wrong or stale, say so instead of quietly working around it. \
      Propose changes with `ohjaa propose`; only a person makes them current.";
 
@@ -928,9 +918,6 @@ pub struct Pending {
     pub repo: Option<PathBuf>,
     pub path: PathBuf,
     pub node: Node,
-    /// `true` when it waits among the proposals, `false` when a proposed node was
-    /// committed into a scope directory (for review in a pull request).
-    pub staged: bool,
 }
 
 /// Everything awaiting a decision: the proposals, plus proposed nodes already in
@@ -947,14 +934,13 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
                         repo: repo.clone(),
                         path,
                         node,
-                        staged: true,
                     }),
                     Err(reason) => broken.push(Broken { path, reason }),
                 }
             }
             Ok(())
         };
-    for scope in [Scope::Ours, Scope::Mine, Scope::Machine] {
+    for scope in [Scope::Mine, Scope::Machine] {
         take(scope, None, &dirs.proposals.join(scope.name()), &mut found)?;
     }
     let repo_proposals = dirs.proposals.join(Scope::Repo.name());
@@ -982,7 +968,6 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
                     .flatten(),
                 path: file.clone(),
                 node: located.node.clone(),
-                staged: false,
             });
         }
     }
@@ -1128,9 +1113,6 @@ fn write_atomic(path: &Path, text: &str) -> Result<()> {
 pub struct Outcome {
     pub written: Vec<PathBuf>,
     pub removed: Vec<PathBuf>,
-    /// Shared checkouts that now hold uncommitted Knowledge to review: the
-    /// ours checkout. Repo knowledge reaches its AGENTS.md with `ohjaa lessons`.
-    pub review_in: Vec<PathBuf>,
     /// The node decided on, as it now is (a rejected proposal as it was).
     pub decided: Option<Located>,
     /// For a decision on repo knowledge: the repository it is of.
@@ -1187,16 +1169,9 @@ pub fn decision_message(action: &str, id: &str, outcome: &Outcome, why: Option<&
     message.trim_end().to_owned()
 }
 
-/// The checkout a decision leaves for the person to commit and review: the
-/// ours checkout. Repo knowledge reaches its repository's AGENTS.md with
-/// `ohjaa lessons` ([`crate::lessons`]), and a decision leaves nothing in it.
-fn shared_checkout(dirs: &Dirs, scope: Scope) -> Option<PathBuf> {
-    match scope {
-        Scope::Ours => dirs.ours_checkout.clone(),
-        _ => None,
-    }
-}
-
+/// Where a decision writes a node of `scope`. Repo knowledge goes into
+/// ohjaa's state, and reaches its repository's AGENTS.md with `ohjaa lessons`
+/// ([`crate::lessons`]): a decision leaves nothing in a checkout.
 fn target_dir(dirs: &Dirs, scope: Scope, repo: Option<&Path>) -> Result<PathBuf> {
     match scope {
         Scope::Repo => Ok(accepted_dir(
@@ -1204,12 +1179,9 @@ fn target_dir(dirs: &Dirs, scope: Scope, repo: Option<&Path>) -> Result<PathBuf>
             repo.or(dirs.repo_root.as_deref())
                 .context("which repository? run inside it")?,
         )),
-        Scope::Ours => dirs
-            .scope_dir(Scope::Ours)
-            .context("no shared knowledge checkout: set OHJAA_OURS or ~/.config/ohjaa/ours"),
-        other => Ok(dirs
+        other => dirs
             .scope_dir(other)
-            .expect("personal scopes always have a home")),
+            .with_context(|| format!("ohjaa keeps no {} knowledge", other.name())),
     }
 }
 
@@ -1286,9 +1258,6 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
         std::fs::remove_file(&pending.path)?;
         outcome.removed.push(pending.path.clone());
     }
-    if let Some(checkout) = shared_checkout(dirs, pending.scope) {
-        outcome.review_in.push(checkout);
-    }
     outcome.repo = (pending.scope == Scope::Repo)
         .then(|| pending.repo.clone().or_else(|| dirs.repo_root.clone()))
         .flatten();
@@ -1307,20 +1276,14 @@ pub fn reject(dirs: &Dirs, id: &str) -> Result<Outcome> {
     let loaded = load(dirs)?;
     let pending = one_pending(dirs, &loaded, id)?;
     std::fs::remove_file(&pending.path)?;
-    let mut outcome = Outcome {
+    Ok(Outcome {
         removed: vec![pending.path.clone()],
         decided: Some(Located {
             scope: pending.scope,
             node: pending.node.clone(),
         }),
         ..Outcome::default()
-    };
-    if !pending.staged {
-        if let Some(checkout) = shared_checkout(dirs, pending.scope) {
-            outcome.review_in.push(checkout);
-        }
-    }
-    Ok(outcome)
+    })
 }
 
 /// Change one current node in place: retire it, or re-confirm it as of today.
@@ -1361,7 +1324,7 @@ fn amend(dirs: &Dirs, id: &str, change: impl FnOnce(&mut Node) -> Result<()>) ->
             (vec![path], Vec::new())
         }
     };
-    let mut outcome = Outcome {
+    Ok(Outcome {
         written,
         removed,
         repo,
@@ -1369,12 +1332,7 @@ fn amend(dirs: &Dirs, id: &str, change: impl FnOnce(&mut Node) -> Result<()>) ->
             scope: located.scope,
             node,
         }),
-        ..Outcome::default()
-    };
-    if let Some(checkout) = shared_checkout(dirs, located.scope) {
-        outcome.review_in.push(checkout);
-    }
-    Ok(outcome)
+    })
 }
 
 /// Knowledge that no longer applies and has no successor. Kept, never deleted.
@@ -1413,7 +1371,6 @@ mod tests {
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(&root).unwrap();
             let dirs = Dirs {
-                ours_checkout: Some(root.join("ours")),
                 repo_root: Some(root.join("repo")),
                 mine: root.join("config/mine"),
                 machine: root.join("config/machine"),
@@ -1501,7 +1458,7 @@ mod tests {
     fn a_proposal_waits_until_a_person_accepts_it() {
         let sandbox = Sandbox::new("accept");
         let path = sandbox
-            .propose(sandbox.proposal(Scope::Ours, "rust-only"))
+            .propose(sandbox.proposal(Scope::Mine, "rust-only"))
             .unwrap();
         assert!(path.starts_with(&sandbox.dirs.proposals));
         let loaded = load(&sandbox.dirs).unwrap();
@@ -1514,7 +1471,10 @@ mod tests {
 
         let outcome = accept(&sandbox.dirs, "rust-only", date("2026-09-25")).unwrap();
         assert!(!path.exists(), "accepting removes the waiting proposal");
-        assert_eq!(outcome.review_in, vec![sandbox.root.join("ours")]);
+        assert_eq!(
+            outcome.written,
+            vec![sandbox.dirs.mine.join("rust-only.md")]
+        );
         let loaded = load(&sandbox.dirs).unwrap();
         let node = &loaded.get("rust-only").unwrap().node;
         assert_eq!(node.status, Status::Current);
@@ -1530,10 +1490,10 @@ mod tests {
     fn accepting_a_successor_supersedes_in_one_step() {
         let sandbox = Sandbox::new("supersede");
         sandbox
-            .propose(sandbox.proposal(Scope::Ours, "use-cell"))
+            .propose(sandbox.proposal(Scope::Mine, "use-cell"))
             .unwrap();
         accept(&sandbox.dirs, "use-cell", date("2026-09-01")).unwrap();
-        let mut successor = sandbox.proposal(Scope::Ours, "use-unit");
+        let mut successor = sandbox.proposal(Scope::Mine, "use-unit");
         successor.supersedes = vec!["use-cell".to_owned()];
         sandbox.propose(successor).unwrap();
         accept(&sandbox.dirs, "use-unit", date("2026-09-24")).unwrap();
@@ -1553,7 +1513,7 @@ mod tests {
     fn personal_knowledge_cannot_supersede_shared_knowledge() {
         let sandbox = Sandbox::new("cross");
         sandbox
-            .propose(sandbox.proposal(Scope::Ours, "team-rule"))
+            .propose(sandbox.proposal(Scope::Repo, "team-rule"))
             .unwrap();
         accept(&sandbox.dirs, "team-rule", date("2026-09-24")).unwrap();
         let mut mine = sandbox.proposal(Scope::Mine, "my-rule");
@@ -1583,7 +1543,7 @@ mod tests {
             .propose(sandbox.proposal(Scope::Mine, "same"))
             .unwrap();
         let error = sandbox
-            .propose(sandbox.proposal(Scope::Ours, "same"))
+            .propose(sandbox.proposal(Scope::Machine, "same"))
             .unwrap_err();
         assert!(error.to_string().contains("already exists"), "{error}");
     }
@@ -1633,10 +1593,6 @@ mod tests {
         assert!(
             !repo_knowledge(&elsewhere).exists() && !elsewhere.exists(),
             "nothing is written into the repository"
-        );
-        assert!(
-            outcome.review_in.is_empty(),
-            "nothing is left in a checkout to review"
         );
         // That repository's knowledge has it, current.
         let mut there = sandbox.dirs.clone();
@@ -1918,7 +1874,7 @@ mod tests {
                 "Rust only.\n\nNo Python.",
             ),
             located(Scope::Mine, "answer", Kind::Taste, "Answer first."),
-            located(Scope::Ours, "team", Kind::Decision, "Team rule."),
+            located(Scope::Repo, "team", Kind::Decision, "Team rule."),
             located(
                 Scope::Machine,
                 "box-rule",
@@ -1991,7 +1947,7 @@ mod tests {
                 ..Loaded::default()
             },
             &[],
-            &Scope::ALL,
+            &SCOPES,
         )
         .len();
         let (over, _, _) = said(vec![&rule, &taste, &fact], full - 1);
@@ -2185,14 +2141,19 @@ mod tests {
         let retired = retire(
             &sandbox.dirs,
             "code-is-rust",
-            "moved to ours",
+            "moved to the repository",
             date("2026-10-28"),
         )
         .unwrap();
         assert_eq!(
-            decision_message("retire", "code-is-rust", &retired, Some(" moved to ours ")),
+            decision_message(
+                "retire",
+                "code-is-rust",
+                &retired,
+                Some(" moved to the repository ")
+            ),
             "retire code-is-rust: Code is Rust or Elixir.\n\n\
-             decision, mine: retired, kept with its why\nwhy: moved to ours"
+             decision, mine: retired, kept with its why\nwhy: moved to the repository"
         );
         sandbox
             .propose(sandbox.proposal(Scope::Machine, "lima"))
@@ -2205,12 +2166,12 @@ mod tests {
              why it was proposed: a test"
         );
         sandbox
-            .propose(sandbox.proposal(Scope::Ours, "team"))
+            .propose(sandbox.proposal(Scope::Repo, "team"))
             .unwrap();
         let shared = accept(&sandbox.dirs, "team", date("2026-10-27")).unwrap();
         assert!(
             !shared.in_the_home(),
-            "shared knowledge is reviewed elsewhere"
+            "a repository's knowledge is kept in ohjaa's state, not the home's history"
         );
     }
 
@@ -2227,7 +2188,7 @@ mod tests {
     fn an_id_in_two_scopes_is_never_changed_by_guessing() {
         let sandbox = Sandbox::new("twoscopes");
         sandbox
-            .propose(sandbox.proposal(Scope::Ours, "shared-x"))
+            .propose(sandbox.proposal(Scope::Mine, "shared-x"))
             .unwrap();
         accept(&sandbox.dirs, "shared-x", date("2026-09-24")).unwrap();
         // A proposed node with the same id, committed into the repo scope.
@@ -2242,11 +2203,7 @@ mod tests {
         proposed.status = Status::Proposed;
         std::fs::write(repo_dir.join("shared-x.md"), fk::to_text(&proposed)).unwrap();
 
-        let ours_file = sandbox
-            .dirs
-            .scope_dir(Scope::Ours)
-            .unwrap()
-            .join("shared-x.md");
+        let mine_file = sandbox.dirs.mine.join("shared-x.md");
         let error = retire(&sandbox.dirs, "shared-x", "why", date("2026-09-24")).unwrap_err();
         assert!(error.downcast_ref::<Refused>().is_some(), "{error}");
         // The committed proposal is the one pending, by its own file...
@@ -2254,20 +2211,17 @@ mod tests {
         let (waiting, _) = pending(&sandbox.dirs, &loaded).unwrap();
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].path, repo_dir.join("shared-x.md"));
-        // ...so rejecting it removes exactly that file, never the team's node.
+        // ...so rejecting it removes exactly that file, never the current node.
         let outcome = reject(&sandbox.dirs, "shared-x").unwrap();
         assert_eq!(outcome.removed, vec![repo_dir.join("shared-x.md")]);
-        assert!(
-            ours_file.is_file(),
-            "the team's current knowledge is untouched"
-        );
+        assert!(mine_file.is_file(), "the current knowledge is untouched");
     }
 
     #[test]
     fn files_read_by_others_get_only_shared_knowledge() {
         let sandbox = Sandbox::new("shared-only");
         for (scope, id) in [
-            (Scope::Ours, "team"),
+            (Scope::Repo, "team"),
             (Scope::Mine, "personal"),
             (Scope::Machine, "box"),
         ] {
@@ -2275,7 +2229,7 @@ mod tests {
             accept(&sandbox.dirs, id, date("2026-09-24")).unwrap();
         }
         let loaded = load(&sandbox.dirs).unwrap();
-        let shared = render_scopes(&loaded, &[], &[Scope::Ours, Scope::Repo]);
+        let shared = render_scopes(&loaded, &[], &[Scope::Repo]);
         assert!(shared.contains("Knowledge team."));
         assert!(!shared.contains("Knowledge personal.") && !shared.contains("Knowledge box."));
         let everything = render(&loaded, &[]);
