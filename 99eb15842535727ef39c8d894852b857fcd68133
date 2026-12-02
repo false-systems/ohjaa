@@ -1,0 +1,51 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "99eb15842535727ef39c8d894852b857fcd68133",
+  "head": "a9611b163f6f0e53d8f27de7cdbaf48af6ca4a03",
+  "base": "2888a9221cb8bb3daab28de3874d1056932bf7ec",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:404 — Upgrading silently drops repository lessons already accepted into `$XDG_STATE_HOME/ohjaa/lessons/`, because the new loader reads only the config home and the checkout while offering no migration or warning."
+    },
+    {
+      "level": "blocking",
+      "text": "src/history.rs:141 — Git status can omit edits to paths marked assume-unchanged or skip-worktree, so the loader can deliver uncommitted working-copy text as accepted knowledge."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:411 — Deleting the entire `.ohjaa/knowledge/` directory makes committed repository knowledge disappear without a warning because the loader skips Git when the directory is absent."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:489 — When a committed checkout node moves into the home and another file keeps `.ohjaa/knowledge/` present, the deleted-file loop reloads the old node alongside its replacement, so a retired or superseded rule can still be delivered as current."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1649 — Accepting a successor removes the checkout copy before the home commit succeeds, and retrying through review can then fail on the already-deleted path or on the separate pending edit to the predecessor."
+    },
+    {
+      "level": "blocking",
+      "text": "src/gitconfig.rs:222 — Any existing directory named `.git` passes this layout check, so `propose --repo` can accept a plain folder with an empty `.git` and save a lesson that belongs to no repository."
+    },
+    {
+      "level": "blocking",
+      "text": "tests/terminal.rs:829 — The test accepts either file for either commit, so it can pass when the two decisions record each other’s files, contrary to the repository’s rule against either-or assertions."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:203 — The reference says every failed decision commit exits 4 and can be retried through review, while rejecting an ordinary proposal deletes it before the commit and returns success if that commit fails."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796212123,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
