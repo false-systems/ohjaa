@@ -1030,6 +1030,258 @@ fn check_reports_broken_nodes_and_flags() {
     fixture.cleanup();
 }
 
+/// The size and budget `ohjaa check`'s summary gives the repository's
+/// briefing (`briefing <size>/<budget>`), when it gives one.
+fn briefing_in_summary(stdout: &str) -> Option<(usize, usize)> {
+    let summary = stdout.lines().find(|line| line.starts_with("summary"))?;
+    let sizes = summary
+        .split(", ")
+        .find_map(|part| part.strip_prefix("briefing "))?;
+    let (size, budget) = sizes.split_once('/')?;
+    Some((size.trim().parse().ok()?, budget.trim().parse().ok()?))
+}
+
+/// A repository's briefing has a budget of its own, 12,000 bytes: global
+/// knowledge and the repository's lessons of about 9,000 bytes are not
+/// flagged, and `brief` delivers all of it. `--budget` sets that budget.
+#[test]
+fn a_repository_briefing_within_its_own_budget_is_not_flagged() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("repo-budget-fits");
+    let repo = fixture.make_git_repo("work");
+    let mine = fixture.dir.join("config/ohjaa/mine");
+    let small = "Keep it small. ".repeat(200).trim_end().to_owned();
+    let team = "The team reads this. ".repeat(260).trim_end().to_owned();
+    fixture.node(&mine, "rust", "decision", "Rust only.");
+    fixture.node(&mine, "small", "taste", &small);
+    fixture.repo_node(&repo, "team", "taste", &team);
+    let (stdout, stderr, code) = output_of(fixture.ohjaa().arg("check").current_dir(&repo));
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let (size, budget) = briefing_in_summary(&stdout).unwrap_or_else(|| panic!("{stdout}"));
+    assert!(
+        (8_500..9_500).contains(&size),
+        "about 9,000 bytes: {stdout}"
+    );
+    assert_eq!(budget, 12_000, "{stdout}");
+    assert!(
+        !stdout.lines().any(|line| line.starts_with("flag")),
+        "nothing is flagged: {stdout}"
+    );
+    assert!(stdout.contains("0 flag(s)"), "{stdout}");
+    assert!(
+        stdout.contains(&format!(
+            "budget   this repository's briefing: {size} of 12000 bytes\n"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("budget   the agents' own block (mine and machine): ")
+            && stdout.contains(" of 8000 bytes\n"),
+        "{stdout}"
+    );
+    let (brief, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["brief", "--knowledge-only"])
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stderr.is_empty(), "nothing over a budget is said: {stderr}");
+    assert!(
+        brief.contains(&small) && brief.contains(&team) && !brief.contains("more: `ohjaa list`"),
+        "every node in full: {brief}"
+    );
+    // `--budget` sets the repository briefing's budget, and only that.
+    let (stdout, _, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["check", "--budget", "8500"])
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(0), "{stdout}");
+    assert!(
+        stdout.contains(&format!(
+            "flag     this repository's briefing is {size} bytes, over its budget of 8500: \
+             merge or retire\n"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("the agents' own block (mine and machine) is"),
+        "{stdout}"
+    );
+    assert_eq!(
+        briefing_in_summary(&stdout),
+        Some((size, 8_500)),
+        "{stdout}"
+    );
+    fixture.cleanup();
+}
+
+/// Over 12,000 bytes a repository's briefing is flagged, as that budget,
+/// and `brief` degrades: every decision in full, then taste before lesson,
+/// then the count of the rest; it exits 4, since it delivered only part.
+#[test]
+fn a_repository_briefing_over_its_own_budget_is_flagged_and_degrades() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("repo-budget-over");
+    let repo = fixture.make_git_repo("work");
+    let mine = fixture.dir.join("config/ohjaa/mine");
+    let small = "Keep it small. ".repeat(200).trim_end().to_owned();
+    let team = "The team reads this. ".repeat(260).trim_end().to_owned();
+    let menu = "A menu is stopping. ".repeat(200).trim_end().to_owned();
+    fixture.node(&mine, "rust", "decision", "Rust only.");
+    fixture.node(&mine, "small", "taste", &small);
+    fixture.repo_node(&repo, "team", "taste", &team);
+    fixture.repo_node(&repo, "menu", "lesson", &menu);
+    let (stdout, stderr, code) = output_of(fixture.ohjaa().arg("check").current_dir(&repo));
+    assert_eq!(code, Some(0), "a flag is not an error: {stdout}{stderr}");
+    let (size, budget) = briefing_in_summary(&stdout).unwrap_or_else(|| panic!("{stdout}"));
+    assert!(size > 12_000 && budget == 12_000, "{stdout}");
+    assert!(
+        stdout.contains(&format!(
+            "flag     this repository's briefing is {size} bytes, over its budget of 12000: \
+             merge or retire\n"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("the agents' own block (mine and machine) is"),
+        "the agents' block fits its own: {stdout}"
+    );
+    assert!(stdout.contains("1 flag(s)"), "{stdout}");
+    let (_, _, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["check", "--strict"])
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(1));
+    let (brief, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["brief", "--knowledge-only"])
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(4), "{stderr}");
+    assert!(
+        brief.contains("- [decision] Rust only.")
+            && brief.contains(&small)
+            && brief.contains(&team)
+            && !brief.contains(&menu)
+            && brief.ends_with("\n1 more: `ohjaa list`\n"),
+        "{brief}"
+    );
+    assert!(brief.len() <= 12_000, "{}", brief.len());
+    assert!(
+        stderr.contains("over the briefing budget of 12000 bytes")
+            && stderr.contains("names the other 1 by count"),
+        "{stderr}"
+    );
+    fixture.cleanup();
+}
+
+/// The agents' own block keeps its budget of 8,000 bytes: over it, `check`
+/// flags it as that budget, in a repository whose briefing fits its own and
+/// outside every repository, and `apply` still writes every decision and
+/// names the rest by count.
+#[test]
+fn the_agents_block_over_its_own_budget_is_flagged_inside_a_repository_too() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("block-budget-over");
+    let repo = fixture.make_git_repo("work");
+    let mine = fixture.dir.join("config/ohjaa/mine");
+    let taste = |n: usize| format!("Taste {n}: {}", "Keep it small. ".repeat(185).trim_end());
+    fixture.node(&mine, "rust", "decision", "Rust only.");
+    for n in 1..=3 {
+        fixture.node(&mine, &format!("t{n}"), "taste", &taste(n));
+    }
+    let flagged = |stdout: &str| {
+        let line = stdout
+            .lines()
+            .find(|line| line.starts_with("flag     the agents' own block"))
+            .unwrap_or_else(|| panic!("the block is flagged: {stdout}"));
+        let size: usize = line
+            .strip_prefix("flag     the agents' own block (mine and machine) is ")
+            .and_then(|rest| rest.strip_suffix(" bytes, over its budget of 8000: merge or retire"))
+            .and_then(|size| size.parse().ok())
+            .unwrap_or_else(|| panic!("{line}"));
+        assert!(size > 8_000, "{line}");
+        size
+    };
+    let (stdout, stderr, code) = output_of(fixture.ohjaa().arg("check").current_dir(&repo));
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let block = flagged(&stdout);
+    let (size, budget) = briefing_in_summary(&stdout).unwrap_or_else(|| panic!("{stdout}"));
+    assert!(size <= 12_000 && budget == 12_000, "{stdout}");
+    assert!(
+        !stdout.contains("this repository's briefing is"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("1 flag(s)"), "{stdout}");
+    // Outside every repository only the block's budget applies.
+    let (outside, _, code) = output_of(fixture.ohjaa_in(&fixture.dir).arg("check"));
+    assert_eq!(code, Some(0), "{outside}");
+    assert_eq!(flagged(&outside), block);
+    assert!(
+        outside.contains(&format!(
+            "budget   the agents' own block (mine and machine): {block} of 8000 bytes\n"
+        )),
+        "{outside}"
+    );
+    assert!(
+        !outside.contains("this repository's briefing") && briefing_in_summary(&outside).is_none(),
+        "{outside}"
+    );
+    // The briefing in the repository holds every node in full.
+    let (brief, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["brief", "--knowledge-only"])
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        (1..=3).all(|n| brief.contains(&taste(n))) && !brief.contains("more: `ohjaa list`"),
+        "{brief}"
+    );
+    // Apply, run in the repository, still holds the block to 8,000 bytes.
+    let claude = fixture.dir.join("home/.claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    fs::write(&claude, "# My notes\n").unwrap();
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .arg("apply")
+            .current_dir(&repo)
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid"),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("over the 8000 bytes an agent's own instruction file holds"),
+        "{stderr}"
+    );
+    let written = fs::read_to_string(&claude).unwrap();
+    assert!(
+        written.contains("- decision: Rust only.")
+            && written.contains(&taste(1))
+            && written.contains(&taste(2))
+            && !written.contains(&taste(3))
+            && written.contains("\n1 more: `ohjaa list`\n"),
+        "{written}"
+    );
+    fixture.cleanup();
+}
+
 #[test]
 fn brief_write_replaces_only_its_own_block() {
     if !git_available() {
