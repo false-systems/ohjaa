@@ -371,9 +371,15 @@ launch repository and each scoped one is, and who is working there.
 - Each repository's role comes from its own `.toimija/repo.yaml`, through
   `toimija enter --identity --json` in it. A role that cannot be derived
   is said, never guessed, and `brief` exits 4.
-- Who is working comes from `toimija sessions --json` in each, and in the
-  other worktrees of the launch clone, and `toimija sessions --json
-  --outside-repos` for sessions outside every repository.
+- Who is working comes from `toimija sessions --json`, asked once for each
+  clone: toimija lists the sessions of every worktree of the clone, and
+  those outside every repository whose scope names it. `toimija sessions
+  --json --outside-repos` adds the sessions outside every repository that
+  work in the folder `brief` runs in, or whose scope names a folder inside
+  the launch or a scoped repository, or one that contains it. A session
+  listed twice is said once.
+- A listing toimija gives only in part (exit 4) is used, and said to be
+  partial, with toimija's own reason.
 - A session toimija reports as `stale` stays visible, with its age: "quiet
   for ninety minutes" and "gone" look the same from outside.
 - A scan that failed is not a scan that found nothing: it is said as

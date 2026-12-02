@@ -31,7 +31,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use knowledge_node::{self as fk, Kind, Scope, Status};
 
 use knowledge::{Dirs, Outcome, Proposal};
-use scan::{ago, scan_repo, Coverage, Scan};
+use scan::{scan_repo, Scan};
 
 /// The launch or the change was refused.
 const REFUSED: i32 = 3;
@@ -556,69 +556,6 @@ fn knowledge_for_work(
     Ok(text)
 }
 
-/// The sessions toimija sees in the other worktrees of the clone `root` is
-/// a checkout of (from the clone's layout; never `folder` itself), each
-/// asked as the launch checkout is, side by side.
-fn clone_scans(root: &Path, folder: &Path) -> Vec<Scan> {
-    let Ok(common) = gitconfig::common_dir(root) else {
-        return Vec::new();
-    };
-    let others: Vec<PathBuf> = gitconfig::layout_checkouts(&common)
-        .into_iter()
-        .filter(|checkout| checkout != folder && checkout.is_dir())
-        .collect();
-    std::thread::scope(|scope| {
-        others
-            .iter()
-            .map(|checkout| scope.spawn(move || scan_repo(checkout)))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|handle| handle.join().expect("scan thread panicked"))
-            .collect()
-    })
-}
-
-/// The briefing's part naming the sessions in the clone's other worktrees;
-/// empty when there are none and every worktree could be read.
-fn clone_sessions_text(scans: &[Scan]) -> String {
-    use std::fmt::Write as _;
-    let mut lines = String::new();
-    for scan in scans {
-        if scan.coverage != Coverage::Available {
-            let _ = writeln!(
-                lines,
-                "- {}: its sessions could not be read completely ({})",
-                scan.repo.display(),
-                coverage_detail(scan)
-            );
-        }
-        for session in scan.occupying() {
-            let _ = writeln!(
-                lines,
-                "- {} ({}) in {} on {} ({}{}): {}",
-                session.id,
-                session.agent,
-                session.worktree.display(),
-                session.branch.as_deref().unwrap_or("no branch"),
-                session.liveness,
-                if session.idle_seconds >= 0 {
-                    format!(", seen {}", ago(session.idle_seconds))
-                } else {
-                    String::new()
-                },
-                session.intent
-            );
-        }
-    }
-    if lines.is_empty() {
-        return String::new();
-    }
-    format!(
-        "Sessions in the other worktrees of this clone when asked (toimija liveness; not proof of \
-         current work):\n{lines}"
-    )
-}
-
 fn selected_perimeter(
     root: &Path,
     in_repo: bool,
@@ -699,17 +636,20 @@ fn cmd_brief(
     if knowledge_only {
         return Ok(if unscoped.is_empty() { 0 } else { INCOMPLETE });
     }
-    if let Some(top) = dirs.repo_root.as_deref() {
-        let folder = std::fs::canonicalize(top).unwrap_or_else(|_| top.to_path_buf());
-        let siblings = clone_sessions_text(&clone_scans(top, &folder));
-        if !siblings.is_empty() {
-            print!("\n{siblings}");
-        }
-    }
+    // One `toimija sessions` per clone: toimija lists every worktree of the
+    // clone it runs in, and the sessions outside any repository whose scope
+    // names one of them.
+    let mut clones: Vec<PathBuf> = Vec::new();
     let scans = dirs
         .repo_root
         .iter()
         .chain(&scoped)
+        .filter(|repo| {
+            let clone = knowledge::clone_key(repo);
+            let first = !clones.contains(&clone);
+            clones.push(clone);
+            first
+        })
         .map(|p| scan_repo(p))
         .collect();
     let view = selected_perimeter(
@@ -1390,5 +1330,55 @@ fn main() {
                 .any(|cause| cause.downcast_ref::<knowledge::Refused>().is_some());
             std::process::exit(if refused { REFUSED } else { 1 });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(worktree: &str, scope: &[&str]) -> scan::Session {
+        scan::Session {
+            id: "1-1".into(),
+            agent: "claude".into(),
+            worktree: PathBuf::from(worktree),
+            branch: None,
+            work: None,
+            found: scan::Found::Here,
+            intent: String::new(),
+            scope: scope.iter().map(|path| (*path).to_owned()).collect(),
+            liveness: "active".into(),
+            pid_check: "alive".into(),
+            idle_seconds: 0,
+        }
+    }
+
+    /// The rule ohjaa holds a session's declared scope to, and toimija too:
+    /// a scope path inside a repository reaches it, and so does one that
+    /// contains it; a sibling whose name only begins the same does not.
+    #[test]
+    fn a_scope_reaches_a_repository_it_names_or_contains() {
+        let repo = Path::new("/nowhere/projects/widget");
+        for (scope, reaches) in [
+            ("/nowhere/projects/widget/src", true),
+            ("/nowhere/projects/widget", true),
+            ("/nowhere/projects", true),
+            ("/", true),
+            ("/nowhere/projects/widget-other", false),
+            ("/nowhere/projects/wid", false),
+            ("/elsewhere", false),
+        ] {
+            assert_eq!(
+                scope_reaches(&session("/tmp", &[scope]), repo),
+                reaches,
+                "{scope}"
+            );
+        }
+        // A relative scope path is the session's own, from where it works.
+        assert!(scope_reaches(
+            &session("/nowhere/projects", &["widget/src"]),
+            repo
+        ));
+        assert!(!scope_reaches(&session("/nowhere", &["widget"]), repo));
     }
 }

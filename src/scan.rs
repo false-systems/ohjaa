@@ -45,6 +45,20 @@ impl Coverage {
     }
 }
 
+/// Where toimija found a session, from the worktree it was asked in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    /// In the worktree toimija ran in.
+    Here,
+    /// In another worktree of the same clone (`elsewhere`, `found:
+    /// worktree`). A `found` this ohjaa does not know is taken as this: a
+    /// session of the clone all the same.
+    Worktree,
+    /// Opened outside any repository, its declared scope naming the clone
+    /// (`elsewhere`, `found: scope`).
+    Scope,
+}
+
 /// One session, as toimija reports it.
 #[derive(Debug, Clone)]
 pub struct Session {
@@ -52,6 +66,9 @@ pub struct Session {
     pub agent: String,
     pub worktree: PathBuf,
     pub branch: Option<String>,
+    /// The branch its worktree has checked out now, when toimija says.
+    pub work: Option<String>,
+    pub found: Found,
     pub intent: String,
     pub scope: Vec<String>,
     pub liveness: String,
@@ -85,9 +102,14 @@ pub struct Scan {
     /// This scan is of the sessions toimija opened outside any Git
     /// repository, not of one repo.
     pub outside: bool,
+    /// Every session toimija listed: the worktree's own, then those it
+    /// lists `elsewhere` (the clone's other worktrees, and sessions outside
+    /// any repository whose scope names the clone), each with [`Found`].
     pub sessions: Vec<Session>,
     pub warnings: Vec<String>,
     pub coverage: Coverage,
+    /// Why coverage is not complete: toimija's `coverage.reason`, or why the
+    /// scan failed.
     pub error: Option<String>,
 }
 
@@ -131,6 +153,8 @@ struct Payload {
     #[serde(default)]
     sessions: Vec<RawSession>,
     #[serde(default)]
+    elsewhere: Vec<RawSession>,
+    #[serde(default)]
     warnings: Vec<RawWarning>,
     #[serde(default)]
     coverage: RawCoverage,
@@ -169,6 +193,8 @@ impl RawWarning {
 struct RawCoverage {
     #[serde(default)]
     status: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -189,6 +215,10 @@ struct RawSession {
     pid_check: Option<String>,
     #[serde(default)]
     last_seen_at: Option<i64>,
+    #[serde(default)]
+    work: Option<String>,
+    #[serde(default)]
+    found: Option<String>,
 }
 
 fn now() -> i64 {
@@ -200,10 +230,11 @@ fn now() -> i64 {
 
 fn parse(repo: &Path, stdout: &str, at: i64) -> Result<Scan, serde_json::Error> {
     let payload: Payload = serde_json::from_str(stdout)?;
-    let sessions = payload
-        .sessions
-        .into_iter()
-        .map(|s| Session {
+    let here = payload.sessions.into_iter().map(|s| (s, true));
+    let elsewhere = payload.elsewhere.into_iter().map(|s| (s, false));
+    let sessions = here
+        .chain(elsewhere)
+        .map(|(s, here)| Session {
             id: s.id,
             agent: s
                 .agent
@@ -212,6 +243,12 @@ fn parse(repo: &Path, stdout: &str, at: i64) -> Result<Scan, serde_json::Error> 
                 .unwrap_or_else(|| "unknown".into()),
             worktree: PathBuf::from(s.worktree),
             branch: s.branch,
+            work: s.work,
+            found: match (here, s.found.as_deref()) {
+                (true, _) => Found::Here,
+                (false, Some("scope")) => Found::Scope,
+                (false, _) => Found::Worktree,
+            },
             intent: s.intent.unwrap_or_default(),
             scope: s.scope,
             liveness: s.liveness.unwrap_or_else(|| "unknown".into()),
@@ -222,6 +259,8 @@ fn parse(repo: &Path, stdout: &str, at: i64) -> Result<Scan, serde_json::Error> 
             },
         })
         .collect();
+    let status = payload.coverage.status.as_deref();
+    let coverage = Coverage::parse(status);
     Ok(Scan {
         repo: repo.to_path_buf(),
         outside: false,
@@ -231,8 +270,13 @@ fn parse(repo: &Path, stdout: &str, at: i64) -> Result<Scan, serde_json::Error> 
             .into_iter()
             .map(RawWarning::render)
             .collect(),
-        coverage: Coverage::parse(payload.coverage.status.as_deref()),
-        error: Coverage::unexplained(payload.coverage.status.as_deref()),
+        coverage,
+        error: Coverage::unexplained(status).or_else(|| {
+            (coverage != Coverage::Available)
+                .then_some(payload.coverage.reason)
+                .flatten()
+                .filter(|reason| !reason.trim().is_empty())
+        }),
     })
 }
 
@@ -260,6 +304,9 @@ pub fn scan_outside() -> Scan {
     scan
 }
 
+/// toimija's exit code for an answer it could give only in part.
+const PARTIAL: i32 = 4;
+
 fn scan(command: &mut Command, repo: &Path) -> Scan {
     let output = crate::process::run(command, None, crate::process::LOCAL);
 
@@ -268,6 +315,28 @@ fn scan(command: &mut Command, repo: &Path) -> Scan {
         Ok(output) => output,
         Err(error) => return Scan::failed(repo, format!("toimija: {error:#}")),
     };
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // Exit 4 is toimija's partial answer: what it could read, said partial.
+    if output.status.code() == Some(PARTIAL) {
+        return match parse(repo, &stdout, now()) {
+            Ok(mut scan) => {
+                if scan.coverage == Coverage::Available {
+                    scan.coverage = Coverage::Degraded;
+                }
+                if scan.error.is_none() {
+                    scan.error = Some(
+                        "toimija exited 4: its answer is partial, and says no more".to_owned(),
+                    );
+                }
+                scan
+            }
+            Err(error) => Scan::failed(
+                repo,
+                format!("toimija exited 4 (a partial answer) with unreadable output: {error}"),
+            ),
+        };
+    }
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -294,7 +363,6 @@ fn scan(command: &mut Command, repo: &Path) -> Scan {
         return Scan::failed(repo, detail);
     }
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
     match parse(repo, &stdout, now()) {
         Ok(scan) => scan,
         Err(error) => Scan::failed(repo, format!("unreadable sessions output: {error}")),
@@ -443,6 +511,84 @@ mod tests {
         assert_eq!(scan.coverage, Coverage::Failed);
         assert!(scan.sessions.is_empty());
         assert!(scan.error.is_some());
+    }
+
+    /// toimija lists the clone's other worktrees and the sessions outside
+    /// any repository whose scope names it under `elsewhere`, each with how
+    /// it was found: every one is a session of the clone, kept.
+    #[test]
+    fn sessions_toimija_lists_elsewhere_are_kept_with_how_they_were_found() {
+        let raw = r#"{"sessions":[{"id":"1-1","worktree":"/tmp/r/linked"}],
+            "elsewhere":[
+              {"id":"2-2","agent":["codex"],"worktree":"/tmp/r","work":"main","found":"worktree"},
+              {"id":"3-3","agent":["claude"],"worktree":"/tmp/notes","scope":["/tmp/r"],"found":"scope"},
+              {"id":"4-4","worktree":"/tmp/x","found":"somewhere-new"}
+            ],
+            "warnings":[],"coverage":{"status":"available"}}"#;
+        let scan = parse(Path::new(REPO), raw, 0).unwrap();
+        let found: Vec<(&str, Found)> = scan
+            .sessions
+            .iter()
+            .map(|s| (s.id.as_str(), s.found))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("1-1", Found::Here),
+                ("2-2", Found::Worktree),
+                ("3-3", Found::Scope),
+                ("4-4", Found::Worktree),
+            ]
+        );
+        assert_eq!(scan.sessions[1].work.as_deref(), Some("main"));
+        assert_eq!(scan.occupying().count(), 4);
+    }
+
+    /// Why coverage is not complete is toimija's `coverage.reason`, never a
+    /// warning that happens to come first.
+    #[test]
+    fn incomplete_coverage_says_toimijas_own_reason() {
+        let raw = r#"{"sessions":[],"warnings":["two sessions share a branch"],
+            "coverage":{"status":"degraded","reason":"1 session marker(s) unreadable",
+            "source":"session marker scan"}}"#;
+        let scan = parse(Path::new(REPO), raw, 0).unwrap();
+        assert_eq!(scan.coverage, Coverage::Degraded);
+        assert_eq!(
+            scan.error.as_deref(),
+            Some("1 session marker(s) unreadable")
+        );
+    }
+
+    /// toimija exits 4 when its answer is partial: the answer is read and
+    /// said to be partial, never taken for a failure, nor for a whole one.
+    #[test]
+    fn a_partial_answer_from_toimija_is_read_and_said_partial() {
+        let answer = r#"{"sessions":[{"id":"1-1","worktree":"/tmp/r"}],"coverage":{"status":"degraded","reason":"a worktree not read"}}"#;
+        let scan = scan(
+            Command::new("sh").args(["-c", &format!("echo '{answer}'; exit 4")]),
+            Path::new(REPO),
+        );
+        assert_eq!(scan.coverage, Coverage::Degraded);
+        assert_eq!(scan.sessions.len(), 1, "the sessions it could read");
+        assert_eq!(scan.error.as_deref(), Some("a worktree not read"));
+        // A partial answer that calls itself whole is partial all the same.
+        let whole = r#"{"sessions":[],"coverage":{"status":"available"}}"#;
+        let scan = scan_with(&format!("echo '{whole}'; exit 4"));
+        assert_eq!(scan.coverage, Coverage::Degraded);
+        assert!(
+            scan.error
+                .as_deref()
+                .is_some_and(|why| why.contains("partial")),
+            "{:?}",
+            scan.error
+        );
+        // Any other failure is a failed scan.
+        let scan = scan_with(&format!("echo '{whole}'; exit 1"));
+        assert_eq!(scan.coverage, Coverage::Failed);
+    }
+
+    fn scan_with(script: &str) -> Scan {
+        scan(Command::new("sh").args(["-c", script]), Path::new(REPO))
     }
 
     #[test]

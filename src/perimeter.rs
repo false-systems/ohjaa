@@ -15,7 +15,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-use crate::scan::{Scan, Session};
+use crate::scan::{Found, Scan, Session};
 
 /// One repository, as it declares itself.
 #[derive(Debug, Clone)]
@@ -157,11 +157,18 @@ pub fn briefing(view: &Perimeter, here: &Path) -> String {
             here.display()
         );
     }
-    let live: Vec<&Session> = view
-        .scans
-        .iter()
-        .flat_map(|scan| scan.occupying())
-        .collect();
+    // A session two scans list (a clone's, and the one outside every
+    // repository) is one session, said once, as the first scan found it.
+    let mut seen: Vec<&str> = Vec::new();
+    let mut live: Vec<(&Scan, &Session)> = Vec::new();
+    for scan in &view.scans {
+        for session in scan.occupying() {
+            if !seen.contains(&session.id.as_str()) {
+                seen.push(&session.id);
+                live.push((scan, session));
+            }
+        }
+    }
     out.push_str(
         "\nSession observations when asked (Toimija liveness; not proof of current work):\n",
     );
@@ -183,32 +190,39 @@ pub fn briefing(view: &Perimeter, here: &Path) -> String {
         out.push_str("No possibly running sessions reported by available scans.\n");
     } else {
         let _ = writeln!(out, "{} possibly running session(s):", live.len());
-        for scan in &view.scans {
-            for session in scan.occupying() {
-                let intent = if session.intent.is_empty() {
-                    "(undeclared)"
-                } else {
-                    &session.intent
-                };
-                let place = if scan.outside {
-                    format!(
-                        "{} (in {})",
-                        crate::scan::OUTSIDE,
-                        session.worktree.display()
-                    )
-                } else {
-                    format!("in {}", scan.name())
-                };
-                let _ = writeln!(
-                    out,
-                    "- {} {}: \"{}\" ({}; seen {})",
-                    session.agent,
-                    place,
-                    intent,
-                    session.liveness,
-                    crate::scan::ago(session.idle_seconds)
-                );
-            }
+        for (scan, session) in live {
+            let intent = if session.intent.is_empty() {
+                "(undeclared)"
+            } else {
+                &session.intent
+            };
+            let place = match (scan.outside, session.found) {
+                (true, _) | (false, Found::Scope) => format!(
+                    "{} (in {})",
+                    crate::scan::OUTSIDE,
+                    session.worktree.display()
+                ),
+                (false, Found::Here) => format!("in {}", scan.name()),
+                (false, Found::Worktree) => format!(
+                    "in {}, worktree {} on {}",
+                    scan.name(),
+                    session.worktree.display(),
+                    session
+                        .work
+                        .as_deref()
+                        .or(session.branch.as_deref())
+                        .unwrap_or("no branch")
+                ),
+            };
+            let _ = writeln!(
+                out,
+                "- {} {}: \"{}\" ({}; seen {})",
+                session.agent,
+                place,
+                intent,
+                session.liveness,
+                crate::scan::ago(session.idle_seconds)
+            );
         }
     }
     out.push_str(
@@ -290,6 +304,8 @@ mod tests {
                     agent: "codex".into(),
                     worktree: PathBuf::from("/fleet/tasker"),
                     branch: Some("main".into()),
+                    work: None,
+                    found: Found::Here,
                     intent: "change the parser".into(),
                     scope: vec![],
                     liveness: "stale".into(),

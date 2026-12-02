@@ -1206,3 +1206,80 @@ fn check_flags_a_current_node_that_names_an_ohjaa_command_this_ohjaa_lacks() {
     assert_eq!(code, Some(1));
     fixture.cleanup();
 }
+
+/// toimija lists the sessions of every worktree of the clone it runs in, so
+/// `brief` asks it once per clone: from a linked worktree, with the main
+/// checkout of the same clone in scope too, one `toimija sessions`, and the
+/// sessions it lists elsewhere (the main checkout's, and one outside any
+/// repository whose scope names the clone) are in the briefing.
+#[test]
+fn brief_asks_toimija_once_per_clone_and_names_the_sessions_it_lists_elsewhere() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("one-call-per-clone");
+    let main = fixture.make_git_repo("widget");
+    for name in ["widget-a", "widget-b", "widget-c"] {
+        let linked = fixture.dir.join(name);
+        run_git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                name,
+                linked.to_str().unwrap(),
+            ],
+        );
+    }
+    let linked = fs::canonicalize(fixture.dir.join("widget-a")).unwrap();
+    let main = fs::canonicalize(&main).unwrap();
+    fixture.set_identity(r#"{"repo":{"name":"widget","role":"a widget"}}"#);
+    fixture.set_sessions(&format!(
+        r#"{{"sessions":[],"elsewhere":[
+            {{"id":"9-1","agent":["codex"],"worktree":"{main}","work":"main",
+              "intent":"fix the main copy","liveness":"active","found":"worktree"}},
+            {{"id":"9-2","agent":["claude"],"worktree":"/somewhere/else",
+              "scope":["{main}"],"intent":"look across","liveness":"active","found":"scope"}}
+           ],"warnings":[],"coverage":{{"status":"available"}}}}"#,
+        main = main.display()
+    ));
+    // The session outside any repository is listed by both: said once.
+    fixture.set_outside_sessions(&format!(
+        r#"{{"sessions":[{{"id":"9-2","agent":["claude"],"worktree":"/somewhere/else",
+            "scope":["{main}"],"intent":"look across","liveness":"active"}}],
+            "warnings":[],"coverage":{{"status":"available"}}}}"#,
+        main = main.display()
+    ));
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["brief", "--scope"])
+            .arg(&main)
+            .current_dir(&linked),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let calls = fs::read_to_string(fixture.dir.join("calls.txt")).unwrap();
+    let clone_calls: Vec<&str> = calls
+        .lines()
+        .filter(|call| call.ends_with("|sessions --json"))
+        .collect();
+    assert_eq!(clone_calls.len(), 1, "one call for the clone: {calls}");
+    assert!(
+        stdout.contains(&format!(
+            "- codex in widget-a, worktree {} on main: \"fix the main copy\"",
+            main.display()
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("- claude outside any repository (in /somewhere/else): \"look across\""),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("2 possibly running session(s):"),
+        "{stdout}"
+    );
+    fixture.cleanup();
+}

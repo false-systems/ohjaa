@@ -1,6 +1,6 @@
 //! What ohjaa reads of git's config and layout: the global excludes file
 //! (where `apply` keeps its ignore block), and a checkout's common directory
-//! and sibling worktrees from its files.
+//! from its files.
 //!
 //! Facts are read once and passed down: the global config in one `git config
 //! --global --includes -z --list --show-origin`, and the common directory
@@ -156,25 +156,6 @@ pub fn executable(path: &Path) -> bool {
     }
 }
 
-/// A clone's common directory: from its layout when that says, else asked
-/// of git (one process).
-pub fn common_dir(repo: &Path) -> Result<PathBuf> {
-    if let Some(common) = common_dir_in(repo) {
-        return Ok(common);
-    }
-    let mut command = Command::new("git");
-    command
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .current_dir(repo);
-    for var in REPO_ENV {
-        command.env_remove(var);
-    }
-    Ok(PathBuf::from(
-        home::value_of(&mut command, &["rev-parse", "--git-common-dir"])?
-            .context("git names no repository there")?,
-    ))
-}
-
 /// The work tree's root and the common git directory of the repository at
 /// or above `start`: the nearest directory holding `.git`, read from its
 /// layout, not above a `GIT_CEILING_DIRECTORIES` entry. Git is asked (one
@@ -252,35 +233,6 @@ pub fn repo_of(path: &Path) -> Option<PathBuf> {
         return None;
     }
     std::fs::canonicalize(output.stdout_text().trim()).ok()
-}
-
-/// Every checkout of the clone whose common git dir is `common`, canonical,
-/// from its layout alone (no git): the main one when the common dir is its
-/// `.git`, then each linked one `<common>/worktrees/*/gitdir` names, whether
-/// or not its folder still exists.
-pub fn layout_checkouts(common: &Path) -> Vec<PathBuf> {
-    let canonical =
-        |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut checkouts: Vec<PathBuf> = Vec::new();
-    if common.file_name().is_some_and(|name| name == ".git") {
-        if let Some(main) = common.parent() {
-            checkouts.push(canonical(main));
-        }
-    }
-    if let Ok(linked) = std::fs::read_dir(common.join("worktrees")) {
-        let mut linked: Vec<PathBuf> = linked.flatten().map(|entry| entry.path()).collect();
-        linked.sort();
-        for admin in linked {
-            let Ok(gitdir) = std::fs::read_to_string(admin.join("gitdir")) else {
-                continue;
-            };
-            let gitdir = admin.join(gitdir.trim());
-            if let Some(worktree) = gitdir.parent() {
-                checkouts.push(canonical(worktree));
-            }
-        }
-    }
-    checkouts
 }
 
 #[cfg(test)]
