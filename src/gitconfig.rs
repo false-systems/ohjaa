@@ -211,6 +211,10 @@ pub fn common_dir_in(cwd: &Path) -> Option<PathBuf> {
         let text = std::fs::read_to_string(&dot_git).ok()?;
         cwd.join(text.strip_prefix("gitdir:")?.trim())
     };
+    // A git directory has its HEAD: a bare `.git` folder says nothing.
+    if !git_dir.join("HEAD").is_file() {
+        return None;
+    }
     let common = match std::fs::read_to_string(git_dir.join("commondir")) {
         Ok(common) => git_dir.join(common.trim()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => git_dir,
@@ -251,6 +255,9 @@ mod tests {
         let linked = root.join("linked");
         std::fs::create_dir_all(main.join(".git/worktrees/linked")).unwrap();
         std::fs::create_dir_all(&linked).unwrap();
+        for git_dir in [".git", ".git/worktrees/linked"] {
+            std::fs::write(main.join(git_dir).join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        }
         // A linked worktree, written with relative paths (`--relative-paths`).
         std::fs::write(
             linked.join(".git"),
@@ -264,6 +271,9 @@ mod tests {
         assert_eq!(found(&main), Some(common.clone()), "the main checkout");
         assert_eq!(found(&linked), Some(common.clone()), "a linked worktree");
         assert_eq!(found(&root), None, "no layout here: ask git");
+        let hollow = root.join("hollow");
+        std::fs::create_dir_all(hollow.join(".git")).unwrap();
+        assert_eq!(found(&hollow), None, "a `.git` with no HEAD: ask git");
         // As it is, not only once resolved: a linked worktree's `commondir`
         // (`../..`) never stays in the path, so the folder it names is the
         // main checkout's `.git` by its own name.

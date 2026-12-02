@@ -1405,10 +1405,14 @@ fn propose_refuses_a_repo_that_is_not_one_and_a_repo_for_mine_or_machine() {
     let missing = fixture.dir.join("no/such/repo");
     let plain = fixture.dir.join("plain");
     fs::create_dir_all(&plain).unwrap();
+    // A folder that only has a `.git` folder in it is no repository either.
+    let hollow = fixture.dir.join("hollow");
+    fs::create_dir_all(hollow.join(".git")).unwrap();
     for (scope, at, said) in [
         ("repo", missing.clone(), "is not a folder"),
         ("repo", repo.join("not-there"), "is not a folder"),
         ("repo", plain.clone(), "is not inside a git repository"),
+        ("repo", hollow.clone(), "is not inside a git repository"),
         (
             "mine",
             repo.clone(),
