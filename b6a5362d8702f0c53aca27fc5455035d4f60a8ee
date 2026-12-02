@@ -1,0 +1,35 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "b6a5362d8702f0c53aca27fc5455035d4f60a8ee",
+  "head": "226f59e7ae8c61a4b40f9eb51968315e536a59f8",
+  "base": "f00f0eed5abb77b3241f32e574f1907560f28264",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "src/main.rs:1506 `check` excludes the `AGENTS.md` annotations that count toward the `brief` budget, so `check --strict` can pass while `brief --knowledge-only` omits nodes and exits 4."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:365 The 8,000-byte block budget limits what `apply` writes, while `brief` outside a repository renders the saved mine and machine knowledge against its own 12,000-byte budget."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796217954,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.13.1/bin/node",
+      "sha256": "a56388d53be92f39c69f60e25f18ef2d6c84b9692c67ac03fe4f9f208c40c208"
+    }
+  }
+}
