@@ -1,0 +1,51 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "c87570b89735ba9fea3fad624a97678e1759f9d8",
+  "head": "c4cb6c72a2e6dea196f0a497b2a55503cea2e16d",
+  "base": "2888a9221cb8bb3daab28de3874d1056932bf7ec",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/history.rs:70 Treating a missing `.git/HEAD` as a home that never had history lets `apply` replace existing instruction blocks with empty ones even when the home still contains its refs and objects."
+    },
+    {
+      "level": "blocking",
+      "text": "src/history.rs:120 The history reader inherits `GIT_OBJECT_DIRECTORY` and `GIT_ALTERNATE_OBJECT_DIRECTORIES` even though the writer clears them, so an inherited object-store override can make committed knowledge unreadable to `ohjaa`."
+    },
+    {
+      "level": "blocking",
+      "text": "src/history.rs:261 The second batch resolves `HEAD` again, so a commit between the two reads can make a briefing combine node versions that never coexisted in one commit."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1596 Accepting a proposal can overwrite an undecided edit at its destination because the target file is never checked for conflicts, including a valid edit in another clone or an unreadable edit omitted from the pending list."
+    },
+    {
+      "level": "blocking",
+      "text": "src/gitconfig.rs:234 The Git lookup used for explicit `--repo` inherits `GIT_DIR` and `GIT_WORK_TREE`, so it can file a proposal for the caller’s repository even when the named folder is elsewhere."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1837 The new unit-test Git helper inherits `GIT_OBJECT_DIRECTORY` and injected Git config, allowing fixture commits to write objects outside the sandbox or invoke hooks from the caller’s environment."
+    },
+    {
+      "level": "blocking",
+      "text": "docs/reference.md:609 The migration commands assume the home is already a Git repository, but the previous version could accept repo lessons without creating one, leaving those users unable to complete the documented migration."
+    },
+    {
+      "level": "look",
+      "text": "src/knowledge.rs:1469 The history entry for accepting a hand-edited retirement or supersession says the node became current even though the commit preserves its retired or superseded status."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796213880,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
