@@ -80,12 +80,41 @@ fn make_mode(path: &Path, mode: u32) {
     fs::set_permissions(path, permissions).unwrap();
 }
 
+/// git in `cwd` for a test's own repositories, isolated from whatever runs
+/// the tests: no repository, index or object store the environment names
+/// (a hook's `GIT_DIR`, say), and no config but the repository's own.
+fn test_git(cwd: &Path) -> Command {
+    let mut command = Command::new("git");
+    command.current_dir(cwd);
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+    ] {
+        command.env_remove(var);
+    }
+    // Config given by the environment as GIT_CONFIG_KEY_<n> and the like.
+    for (var, _) in std::env::vars_os() {
+        if var.to_string_lossy().starts_with("GIT_CONFIG") {
+            command.env_remove(var);
+        }
+    }
+    command
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    command
+}
+
 fn run_git(repo: &Path, args: &[&str]) {
-    let status = Command::new("git")
-        .args(args)
-        .current_dir(repo)
-        .status()
-        .unwrap();
+    let status = test_git(repo).args(args).status().unwrap();
     assert!(
         status.success(),
         "git {args:?} failed in {}",
@@ -257,18 +286,22 @@ impl Fixture {
     }
 
     /// `file` committed in the home, as a decision commits it.
+    /// git in the sandbox's home, as the person it stands for: their HOME
+    /// and XDG folders, and [`test_git`]'s isolation.
+    fn home_git(&self) -> Command {
+        let mut command = test_git(&self.home_dir());
+        command
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+            .env("HOME", self.dir.join("home"))
+            .env("XDG_CONFIG_HOME", self.dir.join("config"))
+            .env("XDG_STATE_HOME", self.dir.join("state"));
+        command
+    }
+
     fn commit_home(&self, file: &Path) {
         let home = self.home_dir();
         let git = |args: &[&str]| {
-            let status = Command::new("git")
-                .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
-                .arg("-C")
-                .arg(&home)
-                .args(args)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .status()
-                .unwrap();
+            let status = self.home_git().args(args).status().unwrap();
             assert!(status.success(), "git {args:?} in the home");
         };
         if !home.join(".git").exists() {
@@ -1552,9 +1585,9 @@ fn only_what_the_homes_history_holds_reaches_an_agent() {
     }
 
     let commits = || {
-        let output = Command::new("git")
+        let output = fixture
+            .home_git()
             .args(["log", "--format=%s", "--name-only"])
-            .current_dir(fixture.home_dir())
             .output()
             .unwrap();
         String::from_utf8_lossy(&output.stdout).into_owned()
@@ -1743,5 +1776,48 @@ fn a_node_file_in_a_checkout_is_not_knowledge() {
             "{args:?}: {stdout}{stderr}"
         );
     }
+    fixture.cleanup();
+}
+
+/// The git a test runs for its own repositories and home never takes the
+/// repository, index or config of whatever runs the tests (a hook sets
+/// `GIT_DIR`), and the home's is the sandbox person's: their HOME and XDG
+/// folders, and no config but the repository's own.
+#[test]
+fn a_tests_own_git_ignores_the_repository_and_config_it_runs_under() {
+    let fixture = Fixture::new("isolated-git");
+    let home_git = fixture.home_git();
+    let repo_git = test_git(&fixture.dir);
+    let set = |command: &Command, var: &str| {
+        command
+            .get_envs()
+            .find(|(key, _)| *key == var)
+            .map(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()))
+    };
+    for command in [&home_git, &repo_git] {
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_CONFIG",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT",
+        ] {
+            assert_eq!(set(command, var), Some(None), "{var} is cleared");
+        }
+        assert_eq!(
+            set(command, "GIT_CONFIG_GLOBAL"),
+            Some(Some("/dev/null".to_owned()))
+        );
+        assert_eq!(
+            set(command, "GIT_CONFIG_NOSYSTEM"),
+            Some(Some("1".to_owned()))
+        );
+    }
+    let own = |path: &str| Some(Some(fixture.dir.join(path).to_string_lossy().into_owned()));
+    assert_eq!(set(&home_git, "HOME"), own("home"));
+    assert_eq!(set(&home_git, "XDG_CONFIG_HOME"), own("config"));
     fixture.cleanup();
 }
