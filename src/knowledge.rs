@@ -1308,6 +1308,17 @@ pub struct Pending {
     pub edit: Option<(Change, Option<Vec<u8>>)>,
 }
 
+impl Pending {
+    /// For an edit of a node the history holds: what it holds, read as a
+    /// node, or why it cannot be.
+    pub fn held(&self) -> Option<std::result::Result<Node, String>> {
+        match &self.edit {
+            Some((Change::Changed, Some(head))) => Some(node_from_bytes(&self.path, head)),
+            _ => None,
+        }
+    }
+}
+
 /// Everything awaiting a decision: the proposals, proposed nodes already in
 /// a scope directory, and node files not as their history holds them
 /// ([`Unreviewed`]) that can be read; with a [`load_everywhere`], those of

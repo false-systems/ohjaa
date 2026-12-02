@@ -87,7 +87,7 @@ concepts mean.
 | `ohjaa apply` | Writes the knowledge into each agent's own instruction file, and an ignore block into git's global excludes. `--dry-run`, `--undo`. |
 | `ohjaa doctor` | Reports what differs from what `apply` would make it. Read-only. |
 | `ohjaa propose` | Proposes a node. It waits until a person decides. |
-| `ohjaa review` | Goes through the proposals, one at a time. A person only. `--list` only lists them. |
+| `ohjaa review` | Goes through what waits for a decision, from any folder, one at a time; a hand edit as what it changed. A person only. `--list` only lists them. |
 | `ohjaa accept <id>`, `reject <id>` | Decide one proposal. A person only. |
 | `ohjaa retire <id> --why <why>` | Retires a current node, or a superseded one whose every successor is retired. It is kept, with its why. A person only. |
 | `ohjaa confirm <id>` | Confirms that a node still holds, as of today. A person only. |
@@ -161,6 +161,24 @@ copy of its clone: `beta-docs  [lesson · repo · /home/you/projects/beta]`.
 One whose clone is gone is still listed, marked `(no repository here now)`:
 accepting it is refused, and rejecting it removes the proposal, or puts back
 what the home's history holds of a lesson.
+
+A node a hand changed is shown as what it changed against what the home's
+history holds: the words of its text removed and added, with a few words
+around each change and `…` for the rest, then each front-matter field that
+changed. They are marked as git's plain word diff marks them, readable
+without color, and painted red and green when stdout is a terminal that
+shows color (`NO_COLOR` turns that off):
+
+```
+long-rule  [decision · mine]
+    changed, but not by a decision: its history holds another version: ~/.config/ohjaa/mine/long-rule.md
+    what changed ([-removed-], {+added+}):
+      … builds run in the [-VM-]{+guest+} and after it many …
+      origin: {+a hand said so+}
+```
+
+At a review card, `d` shows it whole. A node the history never held is
+shown whole, as a proposal is.
 
 - Type `a` to accept, `r` to dismiss, `s` or Enter to leave it for later,
   `d` for the original identifier and proposal file, or `q` to stop. Full

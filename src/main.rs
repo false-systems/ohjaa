@@ -22,8 +22,9 @@ mod perimeter;
 mod process;
 mod repo_docs;
 mod scan;
+mod word_diff;
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -1186,19 +1187,64 @@ fn unreadable_line(loaded: &knowledge::Loaded, broken: &knowledge::Broken) -> St
     format!("{what}{}: {}", broken.path.display(), broken.reason)
 }
 
+/// Whether to paint what changed: stdout is a terminal that shows color,
+/// and `NO_COLOR` does not ask for none.
+fn color() -> bool {
+    std::io::stdout().is_terminal()
+        && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+        && std::env::var_os("TERM").is_some_and(|term| !term.is_empty() && term != "dumb")
+}
+
+/// How what changed is marked, said once above it.
+const CHANGE_MARKS: &str = "([-removed-], {+added+})";
+
+/// For a node a hand changed: what it changed against what the home's
+/// history holds, one line each ([`word_diff`]); the file's whole text
+/// against the history's when what the history holds is no node.
+fn what_changed(pending: &knowledge::Pending) -> Option<Vec<String>> {
+    let lines = match pending.held()? {
+        Ok(held) => word_diff::node_changes(&held, &pending.node, color()),
+        Err(_) => {
+            let head = match &pending.edit {
+                Some((_, Some(head))) => String::from_utf8_lossy(head).into_owned(),
+                _ => String::new(),
+            };
+            let said = word_diff::words(&head, &fk::to_text(&pending.node), color());
+            said.is_empty().then(Vec::new).unwrap_or_else(|| vec![said])
+        }
+    };
+    let lines: Vec<String> = lines
+        .iter()
+        .flat_map(|line| line.lines())
+        .map(str::to_owned)
+        .collect();
+    Some(if lines.is_empty() {
+        vec!["nothing in its words or fields: only its spacing or layout".to_owned()]
+    } else {
+        lines
+    })
+}
+
+/// A waiting item for `review --list`, or in full (`whole`) for review's
+/// details: an edit of a node the history holds is shown as what it
+/// changed, and, in full, whole as well.
 fn show_pending(
     pending: &knowledge::Pending,
     duplicate_of: Option<&str>,
     loaded: &knowledge::Loaded,
     waiting: &[knowledge::Pending],
+    whole: bool,
 ) {
     let node = &pending.node;
     println!("\n{}", waiting_label(pending));
-    for line in node.body.lines() {
-        println!("    {line}");
-    }
-    for why in &node.origin {
-        println!("    why: {why}");
+    let changes = what_changed(pending);
+    if whole || changes.is_none() {
+        for line in node.body.lines() {
+            println!("    {line}");
+        }
+        for why in &node.origin {
+            println!("    why: {why}");
+        }
     }
     match &pending.edit {
         Some((history::Change::Changed, _)) => println!(
@@ -1210,6 +1256,12 @@ fn show_pending(
             pending.path.display()
         ),
         None => {}
+    }
+    if let Some(changes) = changes {
+        println!("    what changed {CHANGE_MARKS}:");
+        for line in changes {
+            println!("      {line}");
+        }
     }
     show_pending_relationships(pending, duplicate_of, loaded, waiting, false);
 }
@@ -1313,10 +1365,18 @@ fn show_review_card(pending: &knowledge::Pending, index: usize, total: usize) {
         other => (other.name(), "Accept to make it current."),
     };
     println!("  {scope} {}\n", node.kind.name());
-    review_text("  ", &node.body);
-    println!("\n  Why this was proposed");
-    for why in &node.origin {
-        review_text("    ", why);
+    // A node a hand changed: what it changed, short; `d` shows it whole.
+    if let Some(changes) = what_changed(pending) {
+        println!("  What changed against your history {CHANGE_MARKS}:");
+        for line in changes {
+            println!("    {line}");
+        }
+    } else {
+        review_text("  ", &node.body);
+        println!("\n  Why this was proposed");
+        for why in &node.origin {
+            review_text("    ", why);
+        }
     }
     println!();
     // A file no decision put in the history: written or changed by hand, or
@@ -1327,7 +1387,7 @@ fn show_review_card(pending: &knowledge::Pending, index: usize, total: usize) {
             &format!(
                 "Changed, but not by a decision: your history holds another version of it, \
                  which is what agents get ({}). Accept to make this one what they get; reject \
-                 to put back what your history holds.",
+                 to put back what your history holds. Details (d) show it whole.",
                 pending.path.display()
             ),
         ),
@@ -1374,7 +1434,7 @@ fn cmd_review(list: bool) -> Result<i32> {
     let mut incomplete = !broken.is_empty();
     if list {
         for (pending, of) in &reviewed {
-            show_pending(pending, of.as_deref(), &loaded, &waiting);
+            show_pending(pending, of.as_deref(), &loaded, &waiting, false);
         }
         println!(
             "\n{} waiting; decide with `ohjaa review` at a terminal",
@@ -1413,7 +1473,7 @@ fn cmd_review(list: bool) -> Result<i32> {
                 }
                 "q" | "quit" => break 'proposals,
                 "d" | "details" => {
-                    show_pending(pending, of.as_deref(), &current, &still_waiting);
+                    show_pending(pending, of.as_deref(), &current, &still_waiting, true);
                     println!("  Proposal file: {}", pending.path.display());
                 }
                 _ => println!("  Choose one action: a, r, s, d or q, then Enter. Nothing changed."),
