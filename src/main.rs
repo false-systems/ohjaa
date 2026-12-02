@@ -33,10 +33,60 @@ use knowledge_node::{self as fk, Kind, Scope, Status};
 use knowledge::{Dirs, Outcome, Proposal};
 use scan::{scan_repo, Scan};
 
+/// The command was used wrongly: an argument that is not what it names.
+const USAGE: i32 = 2;
 /// The launch or the change was refused.
 const REFUSED: i32 = 3;
 /// At least one repo could not be scanned, so absence proves nothing.
 const INCOMPLETE: i32 = 4;
+
+/// Wrong usage found once the arguments are read (exit 2), as clap's own is.
+#[derive(Debug)]
+pub struct Usage(pub String);
+
+impl std::fmt::Display for Usage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Usage {}
+
+fn scope_value(name: &str) -> std::result::Result<Scope, String> {
+    knowledge::SCOPES
+        .into_iter()
+        .find(|scope| scope.name() == name)
+        .ok_or_else(|| format!("`{name}` is not a scope: repo, mine or machine"))
+}
+
+fn kind_value(name: &str) -> std::result::Result<Kind, String> {
+    Kind::from_name(name)
+        .ok_or_else(|| format!("`{name}` is not a kind: decision, fact, taste or lesson"))
+}
+
+fn id_value(id: &str) -> std::result::Result<String, String> {
+    if fk::is_valid_id(id) {
+        Ok(id.to_owned())
+    } else {
+        Err(format!(
+            "`{id}` is not an id: lowercase letters and digits, in words joined by `-`"
+        ))
+    }
+}
+
+fn predicate_value(text: &str) -> std::result::Result<String, String> {
+    fk::Predicate::parse(text)
+        .map(|_| text.to_owned())
+        .ok_or_else(|| format!("`{text}` is not a predicate: `command:<name>` or `path:<path>`"))
+}
+
+fn why_value(text: &str) -> std::result::Result<String, String> {
+    if text.trim().is_empty() {
+        Err("say why it no longer applies: retired knowledge keeps its why".to_owned())
+    } else {
+        Ok(text.to_owned())
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -47,7 +97,10 @@ const INCOMPLETE: i32 = 4;
                   an agent works for know and have decided, and writes it into each \
                   agent's own instruction file. Agents propose; a person accepts, at an \
                   interactive terminal. That check keeps agents out by convention, not proof: \
-                  a program can fake a terminal."
+                  a program can fake a terminal.",
+    after_help = "Exit codes mean the same for every command: 0 done; 1 it could not run, or \
+                  `check` found errors; 2 wrong usage; 3 refused; 4 done in part, or something \
+                  could not be read. `ohjaa <command> --help` says what each means there."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -58,6 +111,15 @@ struct Cli {
 enum Cmd {
     /// Print the briefing an agent gets here, or write its knowledge into
     /// instruction files for agents launched some other way.
+    #[command(after_help = concat!(
+        "Exit codes:\n  \
+        0  printed, or written\n  \
+        1  it could not run, or a file could not be written\n",
+        "  2  wrong usage: an argument that is not what it names\n",
+        "  4  printed, but not all of it could be seen: a --scope that is in no\n     \
+           repository, a repository whose role toimija cannot say, or sessions\n     \
+           toimija could list only in part; each is said"
+    ))]
     Brief {
         /// Only the knowledge, without the live perimeter.
         #[arg(long)]
@@ -77,33 +139,46 @@ enum Cmd {
         write: Vec<PathBuf>,
     },
     /// List the knowledge that applies here.
+    #[command(after_help = concat!(
+        "Exit codes:\n  \
+        0  listed\n  \
+        1  it could not run, or a node file could not be read: each is named\n",
+        "  2  wrong usage: an argument that is not what it names"
+    ))]
     List {
         /// Include superseded and retired knowledge.
         #[arg(long)]
         all: bool,
     },
     /// Propose knowledge. It waits until a person accepts it.
+    #[command(after_help = concat!(
+        "Exit codes:\n  \
+        0  proposed: it waits for a person, outside every repository\n  \
+        1  it could not run\n",
+        "  2  wrong usage: an argument that is not what it names\n",
+        "  3  refused: the id is taken, or it would not hold together with the knowledge"
+    ))]
     Propose {
         /// repo, mine or machine.
-        #[arg(long)]
-        scope: String,
+        #[arg(long, value_parser = scope_value)]
+        scope: Scope,
         /// kebab-case id, unique across every scope.
-        #[arg(long)]
+        #[arg(long, value_parser = id_value)]
         id: String,
         /// decision, fact, taste or lesson.
-        #[arg(long)]
-        kind: String,
+        #[arg(long, value_parser = kind_value)]
+        kind: Kind,
         /// Why it exists: the correction, decision or outcome behind it (repeatable).
         #[arg(long, required = true)]
         origin: Vec<String>,
         /// The node this narrows or builds on.
-        #[arg(long)]
+        #[arg(long, value_parser = id_value)]
         refines: Option<String>,
         /// Nodes this replaces (repeatable; same scope only).
-        #[arg(long)]
+        #[arg(long, value_parser = id_value)]
         supersedes: Vec<String>,
         /// A fact that must stay true: `command:<name>` or `path:<path>` (repeatable).
-        #[arg(long = "holds-while")]
+        #[arg(long = "holds-while", value_parser = predicate_value)]
         holds_while: Vec<String>,
         /// For repo scope: the repository, when not the current one.
         #[arg(long, value_name = "PATH")]
@@ -113,6 +188,15 @@ enum Cmd {
         body: Vec<String>,
     },
     /// Go through proposals and decide each one (a person, at a terminal).
+    #[command(after_help = concat!(
+        "Exit codes:\n  \
+        0  reviewed, or nothing waits\n  \
+        1  it could not run\n",
+        "  2  wrong usage: an argument that is not what it names\n",
+        "  3  refused: not at an interactive terminal\n  \
+        4  reviewed in part: a proposal could not be read, or a decision could not be\n     \
+           made; each is said"
+    ))]
     Review {
         /// Only list what is waiting; decide nothing.
         #[arg(long)]
@@ -120,30 +204,47 @@ enum Cmd {
     },
     /// Make a proposal current. A person only. A repo proposal's line then
     /// goes into its repository's AGENTS.md with `ohjaa lessons`.
-    Accept { id: String },
-    /// Drop a proposal. A person only.
-    Reject { id: String },
-    /// Retire knowledge that no longer applies. It is kept, with its why.
-    Retire {
+    #[command(after_help = DECIDE_EXIT)]
+    Accept {
+        #[arg(value_parser = id_value)]
         id: String,
-        #[arg(long)]
+    },
+    /// Drop a proposal. A person only.
+    #[command(after_help = DECIDE_EXIT)]
+    Reject {
+        #[arg(value_parser = id_value)]
+        id: String,
+    },
+    /// Retire knowledge that no longer applies. It is kept, with its why.
+    #[command(after_help = DECIDE_EXIT)]
+    Retire {
+        #[arg(value_parser = id_value)]
+        id: String,
+        #[arg(long, value_parser = why_value)]
         why: String,
     },
     /// Re-confirm that knowledge still holds, as of today. A person only.
-    Confirm { id: String },
+    #[command(after_help = DECIDE_EXIT)]
+    Confirm {
+        #[arg(value_parser = id_value)]
+        id: String,
+    },
     /// Write the repository's lessons into the AGENTS.md of the working copy
     /// it runs in (or one named), for you to commit and push: current repo
     /// knowledge in, retired and superseded out. Nothing is committed or sent.
-    #[command(after_help = "Exit codes:\n  \
+    #[command(after_help = concat!(
+        "Exit codes:\n  \
         0  written, or nothing to change\n  \
         1  it could not run: not in a repository, or AGENTS.md cannot be read whole\n     \
            (one that is not UTF-8 is never written over), or is a link that leads\n     \
-           outside the working copy\n  \
-        4  written, but a repo node could not be read: AGENTS.md keeps what it holds\n     \
+           outside the working copy\n",
+        "  2  wrong usage: an argument that is not what it names\n",
+        "  4  written, but a repo node could not be read: AGENTS.md keeps what it holds\n     \
            of it, and each is named\n\n\
         It writes one file, <working copy>/AGENTS.md, its `## Lessons` section alone:\n\
         one line per node, each marked with its id. A line of its id written by hand\n\
-        is replaced; every other line stays as it is.")]
+        is replaced; every other line stays as it is."
+    ))]
     Lessons {
         /// A folder of the working copy. Default: the current folder.
         #[arg(value_name = "PATH")]
@@ -153,6 +254,12 @@ enum Cmd {
         dry_run: bool,
     },
     /// Validate every node, and flag what may no longer hold.
+    #[command(after_help = concat!(
+        "Exit codes:\n  \
+        0  every node is valid; a flag is said, and does not count without --strict\n  \
+        1  it could not run, or it found errors (with --strict, flags too)\n",
+        "  2  wrong usage: an argument that is not what it names"
+    ))]
     Check {
         /// Briefing size, in bytes, past which it is too long to be read.
         #[arg(long, default_value_t = knowledge::DEFAULT_BUDGET)]
@@ -164,10 +271,12 @@ enum Cmd {
     /// Write the knowledge into each agent's own instruction file, and the
     /// ignore block into git's global excludes. Idempotent; --undo takes it
     /// all back.
-    #[command(after_help = "Exit codes:\n  \
+    #[command(after_help = concat!(
+        "Exit codes:\n  \
         0  applied, undone, or nothing to change\n  \
-        1  a change could not be made\n  \
-        4  applied, except an agent's own instruction file apply cannot write (a\n     \
+        1  a change could not be made\n",
+        "  2  wrong usage: an argument that is not what it names\n",
+        "  4  applied, except an agent's own instruction file apply cannot write (a\n     \
            block it cannot tell from the rest): each is named, with why, on every\n     \
            apply and dry run until it is fixed by hand; `ohjaa doctor` names it too;\n     \
            or --undo did not take back all applied.toml holds, and kept the rest\n\n\
@@ -187,7 +296,8 @@ enum Cmd {
         --undo puts the changes back as they were, and removes applied.toml; the\n\
         history stays.\n\n\
         Checks before a push are sykli's: `sykli hook install --pre-push` in each\n\
-        repository.")]
+        repository."
+    ))]
     Apply {
         /// Print every change, and make none.
         #[arg(long)]
@@ -197,11 +307,24 @@ enum Cmd {
         undo: bool,
     },
     /// Report what differs from what `apply` would make it. Read-only.
-    #[command(after_help = "Exit codes:\n  \
+    #[command(after_help = concat!(
+        "Exit codes:\n  \
         0  healthy\n  \
-        4  drift: a line marked DRIFT says what, and what fixes it")]
+        1  it could not run\n",
+        "  2  wrong usage: an argument that is not what it names\n",
+        "  4  drift: a line marked DRIFT says what, and what fixes it"
+    ))]
     Doctor,
 }
+
+/// The exit codes of a person's decision.
+const DECIDE_EXIT: &str = concat!(
+    "Exit codes:\n  \
+    0  decided\n  \
+    1  it could not run: nothing of that name, or a file could not be written\n",
+    "  2  wrong usage: an argument that is not what it names\n",
+    "  3  refused: not at an interactive terminal, or the result would not hold together"
+);
 
 fn git(args: &[&str], cwd: Option<&Path>) -> Result<String> {
     let mut command = Command::new("git");
@@ -668,18 +791,6 @@ fn cmd_brief(
     })
 }
 
-fn scope_arg(name: &str) -> Result<Scope> {
-    knowledge::SCOPES
-        .into_iter()
-        .find(|scope| scope.name() == name)
-        .with_context(|| format!("`{name}` is not a scope: repo, mine or machine"))
-}
-
-fn kind_arg(name: &str) -> Result<Kind> {
-    Kind::from_name(name)
-        .with_context(|| format!("`{name}` is not a kind: decision, fact, taste or lesson"))
-}
-
 fn cmd_list(all: bool) -> Result<i32> {
     let dirs = dirs()?;
     let loaded = knowledge::load(&dirs)?;
@@ -727,9 +838,9 @@ fn cmd_list(all: bool) -> Result<i32> {
 
 #[allow(clippy::too_many_arguments)]
 fn cmd_propose(
-    scope: &str,
+    scope: Scope,
     id: &str,
-    kind: &str,
+    kind: Kind,
     origin: &[String],
     refines: Option<&str>,
     supersedes: &[String],
@@ -747,10 +858,10 @@ fn cmd_propose(
     let dirs = dirs()?;
     let loaded = knowledge::load(&dirs)?;
     let proposal = Proposal {
-        scope: scope_arg(scope)?,
+        scope,
         repo: repo.map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())),
         id: id.to_owned(),
-        kind: kind_arg(kind)?,
+        kind,
         body,
         origin: origin.to_vec(),
         supersedes: supersedes.to_vec(),
@@ -1288,9 +1399,9 @@ fn main() {
             repo,
             body,
         } => cmd_propose(
-            scope,
+            *scope,
             id,
-            kind,
+            *kind,
             origin,
             refines.as_deref(),
             supersedes,
@@ -1324,11 +1435,15 @@ fn main() {
         Err(error) => {
             eprintln!("ohjaa: {error:#}");
             // A refusal to act (a person-only change, a set that would not
-            // hold) is the one error with its own code.
-            let refused = error
-                .chain()
-                .any(|cause| cause.downcast_ref::<knowledge::Refused>().is_some());
-            std::process::exit(if refused { REFUSED } else { 1 });
+            // hold) and wrong usage are the errors with codes of their own.
+            let is = |test: fn(&(dyn std::error::Error + 'static)) -> bool| error.chain().any(test);
+            std::process::exit(if is(|cause| cause.is::<knowledge::Refused>()) {
+                REFUSED
+            } else if is(|cause| cause.is::<Usage>()) {
+                USAGE
+            } else {
+                1
+            });
         }
     }
 }

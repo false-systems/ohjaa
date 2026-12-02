@@ -405,7 +405,7 @@ fn knowledge_comes_only_from_the_repository_mine_and_machine() {
         "propose", "--scope", "ours", "--id", "team", "--kind", "decision", "--origin", "why",
         "Team.",
     ]);
-    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(code, Some(2), "wrong usage: {stderr}");
     assert!(
         stderr.contains("`ours` is not a scope: repo, mine or machine"),
         "{stderr}"
@@ -1281,5 +1281,83 @@ fn brief_asks_toimija_once_per_clone_and_names_the_sessions_it_lists_elsewhere()
         stdout.contains("2 possibly running session(s):"),
         "{stdout}"
     );
+    fixture.cleanup();
+}
+
+/// Wrong usage is exit 2, as the reference says, whatever the wrong part
+/// is, and nothing is proposed.
+#[test]
+fn wrong_usage_exits_2_and_proposes_nothing() {
+    let fixture = Fixture::new("usage");
+    let folder = fixture.dir.join("home");
+    for (args, said) in [
+        (
+            &["--scope", "ours", "--id", "a-rule", "--kind", "lesson"][..],
+            "`ours` is not a scope",
+        ),
+        (
+            &["--scope", "mine", "--id", "a-rule", "--kind", "rule"][..],
+            "`rule` is not a kind",
+        ),
+        (
+            &["--scope", "mine", "--id", "Bad_Id", "--kind", "lesson"][..],
+            "`Bad_Id` is not an id",
+        ),
+        (
+            &[
+                "--scope",
+                "mine",
+                "--id",
+                "a-rule",
+                "--kind",
+                "lesson",
+                "--holds-while",
+                "podman",
+            ][..],
+            "`podman` is not a predicate",
+        ),
+    ] {
+        let (stdout, stderr, code) = output_of(
+            fixture
+                .ohjaa_in(&folder)
+                .arg("propose")
+                .args(args)
+                .args(["--origin", "a test", "A rule."]),
+        );
+        assert_eq!(code, Some(2), "{args:?}: {stdout}{stderr}");
+        assert!(stderr.contains(said), "{args:?}: {stderr}");
+    }
+    let (stdout, stderr, code) = output_of(fixture.ohjaa_in(&folder).args(["accept", "Bad_Id"]));
+    assert_eq!(code, Some(2), "{stdout}{stderr}");
+    assert!(!fixture.dir.join("state/ohjaa/proposals").exists());
+    fixture.cleanup();
+}
+
+/// `ohjaa <command> --help` lists the command's exit codes, for every
+/// command, as the README and the reference say.
+#[test]
+fn every_commands_help_lists_its_exit_codes() {
+    let fixture = Fixture::new("help");
+    let (stdout, _, code) = output_of(fixture.ohjaa().arg("--help"));
+    assert_eq!(code, Some(0));
+    let commands: Vec<String> = stdout
+        .split("Commands:")
+        .nth(1)
+        .unwrap()
+        .split("\n\n")
+        .next()
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| *name != "help")
+        .map(str::to_owned)
+        .collect();
+    assert!(commands.len() >= 12, "{commands:?}");
+    for command in commands {
+        let (help, _, code) = output_of(fixture.ohjaa().args([&command, "--help"]));
+        assert_eq!(code, Some(0), "{command}");
+        assert!(help.contains("Exit codes:\n  0  "), "{command}: {help}");
+        assert!(help.contains("\n  2  wrong usage"), "{command}: {help}");
+    }
     fixture.cleanup();
 }
