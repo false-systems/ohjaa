@@ -161,6 +161,8 @@ pub struct Snapshot {
     /// Each folder that could not be listed, and why: what HEAD holds of it
     /// is read as it is, and whether a file there is an edit cannot be told.
     pub unreadable: Vec<(PathBuf, String)>,
+    /// The folders HEAD holds in the parent [`read_beside`] asked about.
+    pub held_folders: Vec<PathBuf>,
 }
 
 /// The node files of each of `folders` (inside the repository's root), as
@@ -169,6 +171,17 @@ pub struct Snapshot {
 /// does not begin with a dot ([`node_name`]). A home with no history holds
 /// none of them, and no git is run.
 pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
+    read_beside(repository, folders, None)
+}
+
+/// As [`read`], and, in the same process, the folders HEAD holds in
+/// `parent` ([`Snapshot::held_folders`]): those a folder of it no longer
+/// holds on disk included.
+pub fn read_beside(
+    repository: Repository,
+    folders: &[PathBuf],
+    parent: Option<&Path>,
+) -> Result<Snapshot> {
     let root = repository.root();
     let mut unreadable: Vec<(PathBuf, String)> = Vec::new();
     let on_disk: Vec<Vec<String>> = folders
@@ -190,6 +203,7 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
         return Ok(Snapshot {
             files: unborn(folders, &on_disk, now),
             unreadable,
+            held_folders: Vec::new(),
         });
     }
     let relative = |path: &Path| -> String {
@@ -202,6 +216,9 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
     // now. A HEAD that does not resolve answers every one `missing`: it is
     // asked first, so that is never read as a history that holds nothing.
     let mut requests: Vec<String> = vec!["HEAD^{commit}".to_owned()];
+    if let Some(parent) = parent {
+        requests.push(format!("HEAD:{}", relative(parent)));
+    }
     for (dir, names) in folders.iter().zip(&on_disk) {
         requests.push(format!("HEAD:{}", relative(dir)));
         for name in names {
@@ -219,9 +236,24 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
             return Ok(Snapshot {
                 files: unborn(folders, &on_disk, now),
                 unreadable,
+                held_folders: Vec::new(),
             });
         }
         bail!("its HEAD does not resolve to a commit");
+    }
+    let mut held_folders = Vec::new();
+    if let Some(parent) = parent {
+        if let Some(tree) = answers
+            .next()
+            .flatten()
+            .filter(|object| object.kind == "tree")
+        {
+            held_folders.extend(
+                tree_entries(&tree, |mode| mode == "40000")?
+                    .into_iter()
+                    .map(|name| parent.join(name)),
+            );
+        }
     }
     let mut files: Vec<File> = Vec::new();
     for (dir, names) in folders.iter().zip(&on_disk) {
@@ -275,7 +307,11 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
         // A name the tree holds that is no file after all holds nothing.
         files.retain(|file| file.head.is_some() || file.now.is_some());
     }
-    Ok(Snapshot { files, unreadable })
+    Ok(Snapshot {
+        files,
+        unreadable,
+        held_folders,
+    })
 }
 
 /// The files of `folders` as a home with no history holds them: each one
@@ -333,6 +369,16 @@ pub fn node_name(name: &str) -> bool {
 /// The node file names a tree object holds: each blob entry (a file, plain
 /// or executable) whose name can be a node's.
 fn tree_names(tree: &Object) -> Result<Vec<String>> {
+    Ok(
+        tree_entries(tree, |mode| matches!(mode, "100644" | "100755"))?
+            .into_iter()
+            .filter(|name| node_name(name))
+            .collect(),
+    )
+}
+
+/// The names of a tree object's entries whose mode `wanted` takes.
+fn tree_entries(tree: &Object, wanted: impl Fn(&str) -> bool) -> Result<Vec<String>> {
     let mut names = Vec::new();
     let mut rest = tree.bytes.as_slice();
     while !rest.is_empty() {
@@ -350,7 +396,7 @@ fn tree_names(tree: &Object) -> Result<Vec<String>> {
         rest = rest
             .get(nul + 1 + tree.id_len..)
             .context("a tree entry cut short")?;
-        if matches!(mode.as_str(), "100644" | "100755") && node_name(&name) {
+        if wanted(&mode) {
             names.push(name);
         }
     }

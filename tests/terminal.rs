@@ -1137,3 +1137,42 @@ fn a_lesson_changed_by_hand_is_decided_from_any_folder_as_in_its_repository() {
     assert_eq!(said.matches("Accepted: Shared rule").count(), 2, "{said}");
     assert!(said.contains("0 still waiting"), "{said}");
 }
+
+/// A history that cannot be read by the end of a review is said: the
+/// review is incomplete, never a queue with nothing left in it.
+#[test]
+fn a_history_unreadable_by_the_end_of_a_review_is_said() {
+    let Some(mut tty) = Terminal::new("review-unread") else {
+        return;
+    };
+    fs::write(
+        tty.dir.join("home/gitconfig"),
+        "[user]\n\tname = A Person\n\temail = person@example.invalid\n",
+    )
+    .unwrap();
+    let (code, said) = tty.run(
+        "ohjaa propose --scope mine --id first-rule --kind lesson --origin 'a test' First. && \
+         ohjaa accept first-rule && ohjaa propose --scope mine --id second-rule --kind lesson \
+         --origin 'a test' Second.",
+    );
+    assert_eq!(code, Some(0), "{said}");
+    tty.type_line("ohjaa review; echo \"STATUS-$?-END$((700*1))\"");
+    let start = tty.mark;
+    assert!(tty.expect("[a]ccept", 15), "{}", tty.report());
+    // The home's HEAD names a commit no more, while the person reads.
+    fs::write(
+        tty.config().join(".git/HEAD"),
+        "0123456789abcdef0123456789abcdef01234567\n",
+    )
+    .unwrap();
+    tty.send("s\r");
+    tty.mark = start;
+    assert!(tty.expect("-END700", 30), "{}", tty.report());
+    let said = tty.all();
+    let said = &said[start..];
+    assert!(said.contains("STATUS-4-END700"), "{said}");
+    assert!(
+        said.contains("what the home's history holds cannot be read"),
+        "{said}"
+    );
+}

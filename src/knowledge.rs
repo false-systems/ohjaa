@@ -470,23 +470,27 @@ fn lesson_folders(lessons: &Path) -> std::result::Result<(Vec<PathBuf>, Vec<Brok
     };
     let mut folders = Vec::new();
     let mut unknown = Vec::new();
+    let cannot = |path: PathBuf, why: String| Broken {
+        path,
+        reason: format!(
+            "{why}: whether a repository's lessons there wait for a decision cannot be told"
+        ),
+    };
     for entry in entries {
         let entry = entry.map_err(|error| error.to_string())?;
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
-        // What the entry is, following a link: a failure is never "not a
-        // folder".
-        match std::fs::metadata(entry.path()) {
-            Ok(meta) if meta.is_dir() => folders.push(entry.path()),
+        // What the entry itself is, never what a link leads to, which may
+        // lie outside the home: a failure is never "not a folder".
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+            Ok(kind) if kind.is_symlink() => unknown.push(cannot(
+                entry.path(),
+                "is a link, and what it leads to is not read as the home's".to_owned(),
+            )),
             Ok(_) => {}
-            Err(error) => unknown.push(Broken {
-                path: entry.path(),
-                reason: format!(
-                    "cannot be read ({error}): whether a repository's lessons there wait for \
-                     a decision cannot be told"
-                ),
-            }),
+            Err(error) => unknown.push(cannot(entry.path(), format!("cannot be read ({error})"))),
         }
     }
     folders.sort();
@@ -507,12 +511,11 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
     if everywhere {
         match lesson_folders(&dirs.lessons) {
             Ok((found, unknown)) => {
-                others.extend(
-                    found
-                        .into_iter()
-                        .filter(|dir| !folders.iter().any(|(_, own)| own == dir)),
-                );
-                loaded.elsewhere_broken.extend(unknown);
+                let not_own = |dir: &PathBuf| !folders.iter().any(|(_, own)| own == dir);
+                others.extend(found.into_iter().filter(not_own));
+                loaded
+                    .elsewhere_broken
+                    .extend(unknown.into_iter().filter(|b| not_own(&b.path)));
             }
             Err(why) => loaded.elsewhere_broken.push(Broken {
                 path: dirs.lessons.clone(),
@@ -528,14 +531,40 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
         .map(|(_, dir)| dir.clone())
         .chain(others.iter().cloned())
         .collect();
-    let history::Snapshot { files, unreadable } =
-        match history::read(Repository(&dirs.home), &dirs_only) {
-            Ok(snapshot) => snapshot,
+    let home = Repository(&dirs.home);
+    let parent = everywhere.then_some(dirs.lessons.as_path());
+    let history::Snapshot {
+        mut files,
+        mut unreadable,
+        held_folders,
+    } = match history::read_beside(home, &dirs_only, parent) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            loaded.unread = Some(format!("{error:#}"));
+            return Ok(loaded);
+        }
+    };
+    // A repository's folder the history holds and the home no longer does,
+    // removed whole by hand: what waits there, and what was deleted, is read
+    // from the history, in one more read.
+    let removed: Vec<PathBuf> = held_folders
+        .into_iter()
+        .filter(|dir| !dirs_only.contains(dir))
+        .filter(|dir| !loaded.elsewhere_broken.iter().any(|b| b.path == *dir))
+        .collect();
+    if !removed.is_empty() {
+        match history::read(home, &removed) {
+            Ok(more) => {
+                files.extend(more.files);
+                unreadable.extend(more.unreadable);
+                others.extend(removed);
+            }
             Err(error) => {
                 loaded.unread = Some(format!("{error:#}"));
                 return Ok(loaded);
             }
-        };
+        }
+    }
     for (dir, why) in unreadable {
         let elsewhere = others.contains(&dir);
         let broken = Broken {
@@ -1823,14 +1852,12 @@ fn one_pending(dirs: &Dirs, loaded: &Loaded, which: Which) -> Result<Pending> {
     }
     // A file here that cannot be read may be the one named so: another
     // repository's is not taken in its place.
-    let named_so = |broken: &&Broken| {
-        broken.path.file_stem().and_then(|stem| stem.to_str()) == Some(id)
-            && !loaded
-                .elsewhere
-                .iter()
-                .any(|there| broken.path.parent() == Some(there.folder.as_path()))
-    };
-    if let Some(unread) = broken.iter().find(named_so).filter(|_| !there.is_empty()) {
+    // A file of that name that cannot be read, here or in another
+    // repository, may be the one meant: none is taken in its place.
+    let named_so =
+        |broken: &&Broken| broken.path.file_stem().and_then(|stem| stem.to_str()) == Some(id);
+    let unread = broken.iter().chain(&loaded.broken).find(named_so);
+    if let Some(unread) = unread.filter(|_| !there.is_empty()) {
         return Err(NotDone(format!(
             "nothing is decided: {} cannot be read ({}), and may be the `{id}` meant; fix or \
              remove it, or decide with `ohjaa review`",
@@ -2584,6 +2611,50 @@ mod tests {
             assert!(
                 format!("{error:#}").contains(&mine.join("twin.md").display().to_string()),
                 "{error:#}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), edited);
+
+        // Nor while a committed node of that name, here or in another
+        // repository, cannot be read.
+        std::fs::remove_file(mine.join("twin.md")).unwrap();
+        let third = sandbox.root.join("third");
+        std::fs::create_dir_all(&third).unwrap();
+        git(&third, &["init", "-q"]);
+        for broken in [
+            sandbox.dirs.mine.join("twin.md"),
+            accepted_dir(&sandbox.dirs.lessons, &third).join("twin.md"),
+        ] {
+            std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+            std::fs::write(&broken, "+++\nid = \"twin\"\n").unwrap();
+            let named = broken
+                .strip_prefix(&sandbox.dirs.home)
+                .unwrap()
+                .display()
+                .to_string();
+            git(&sandbox.dirs.home, &["add", "--", &named]);
+            git(
+                &sandbox.dirs.home,
+                &["commit", "-q", "-m", "broken", "--", &named],
+            );
+            for dirs in [
+                &sandbox.dirs,
+                &Dirs {
+                    repo_root: None,
+                    ..sandbox.dirs.clone()
+                },
+            ] {
+                let error = accept(dirs, Which::Id("twin"), date("2026-10-01")).unwrap_err();
+                assert!(error.downcast_ref::<NotDone>().is_some(), "{error:#}");
+                assert!(
+                    format!("{error:#}").contains(&broken.display().to_string()),
+                    "{error:#}"
+                );
+            }
+            git(&sandbox.dirs.home, &["rm", "-q", "--", &named]);
+            git(
+                &sandbox.dirs.home,
+                &["commit", "-q", "-m", "gone", "--", &named],
             );
         }
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), edited);

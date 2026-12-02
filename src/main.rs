@@ -1470,6 +1470,9 @@ fn cmd_review(list: bool) -> Result<i32> {
     'proposals: for (index, (listed, of)) in reviewed.iter().enumerate() {
         // Earlier choices may have made a referenced proposal current.
         let current = knowledge::load_everywhere(&dirs)?;
+        if knowledge::unread_line(&current, &dirs).is_some() {
+            break 'proposals;
+        }
         let (still_waiting, _) = knowledge::pending(&dirs, &current)?;
         // Shown as it is now, and decided only as shown: an earlier choice,
         // or a hand, may have decided or changed it since it was listed.
@@ -1548,6 +1551,15 @@ fn cmd_review(list: bool) -> Result<i32> {
         }
     }
     let now = knowledge::load_everywhere(&dirs)?;
+    // What still waits cannot be told: never said as nothing.
+    if let Some(line) = knowledge::unread_line(&now, &dirs) {
+        println!(
+            "\nReview stopped: {accepted} accepted, {rejected} rejected, {skipped} skipped; what \
+             still waits cannot be told."
+        );
+        eprintln!("ohjaa: {line}");
+        return Ok(INCOMPLETE);
+    }
     let (remaining, unreadable) = knowledge::pending(&dirs, &now)?;
     let unreadable = unreadable_for_review(&now, unreadable);
     println!("\nReview finished: {accepted} accepted, {rejected} rejected, {skipped} skipped; {} still waiting.", remaining.len());

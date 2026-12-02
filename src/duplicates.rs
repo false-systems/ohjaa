@@ -79,11 +79,20 @@ pub fn possible_duplicates(
     waiting: &[knowledge::Pending],
     repo_root: Option<&Path>,
 ) -> Vec<Option<String>> {
+    // Every other repository's lessons too, each of its own repository.
+    let elsewhere = loaded.elsewhere.iter().flat_map(|there| {
+        there
+            .nodes
+            .iter()
+            .map(move |located| (located, Some(there.clone.as_path())))
+    });
     let current: Vec<Present> = loaded
         .nodes
         .iter()
-        .filter(|located| located.node.status != Status::Proposed)
-        .map(|located| Present::new(located.scope, repo_root, &located.node))
+        .map(|located| (located, repo_root))
+        .chain(elsewhere)
+        .filter(|(located, _)| located.node.status != Status::Proposed)
+        .map(|(located, repo)| Present::new(located.scope, repo, &located.node))
         .collect();
     let proposed: Vec<Present> = waiting
         .iter()

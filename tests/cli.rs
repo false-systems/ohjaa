@@ -2094,10 +2094,25 @@ fn a_lesson_that_cannot_be_read_in_any_repository_is_said_from_any_folder() {
         .join("lessons")
         .join(encoded(&root.join("dangling/.git")));
     std::os::unix::fs::symlink(root.join("nowhere"), &dangling).unwrap();
+    // And a link to a folder outside the home: never read, so nothing there
+    // can be decided, or removed.
+    let outside = root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(
+        outside.join("outside-rule.md"),
+        hand_written("outside-rule", "Not the home's."),
+    )
+    .unwrap();
+    let linked = fixture
+        .home_dir()
+        .join("lessons")
+        .join(encoded(&root.join("linked/.git")));
+    std::os::unix::fs::symlink(&outside, &linked).unwrap();
     let (stdout, stderr, code) =
         output_of(fixture.ohjaa_in(&fixture.dir).args(["review", "--list"]));
     assert_eq!(code, Some(4), "{stdout}{stderr}");
-    for path in [&bad, &dangling] {
+    assert!(!stdout.contains("outside-rule"), "{stdout}");
+    for path in [&bad, &dangling, &linked] {
         assert!(
             stderr.contains(&format!("ohjaa: unreadable {}: ", path.display())),
             "{stderr}"
@@ -2106,12 +2121,106 @@ fn a_lesson_that_cannot_be_read_in_any_repository_is_said_from_any_folder() {
     assert!(!stdout.contains("nothing is waiting"), "{stdout}");
     let (stdout, stderr, code) = output_of(fixture.ohjaa_in(&fixture.dir).arg("check"));
     assert_eq!(code, Some(1), "{stdout}{stderr}");
-    for path in [&bad, &dangling] {
+    for path in [&bad, &dangling, &linked] {
         assert!(
             stdout.contains(&format!("error    {}: ", path.display())),
             "{stdout}"
         );
     }
+    assert!(outside.join("outside-rule.md").is_file());
+    fixture.cleanup();
+}
+
+/// A repository's folder of lessons removed whole by hand still holds, in
+/// the home's history, what waits and what was deleted: said from any
+/// folder, never an empty queue.
+#[test]
+fn a_folder_of_lessons_removed_by_hand_is_still_said_from_any_folder() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("everywhere-removed");
+    let gamma = fixture.make_git_repo("gamma");
+    let lessons = fixture.lessons_of(&gamma);
+    fixture.repo_node(&gamma, "gamma-rule", "lesson", "Gamma's rule.");
+    let proposed = lessons.join("gamma-proposed.md");
+    fs::write(
+        &proposed,
+        hand_written("gamma-proposed", "Proposed, and committed so.")
+            .replace("status = \"current\"", "status = \"proposed\""),
+    )
+    .unwrap();
+    fixture.commit_home(&proposed);
+    fs::remove_dir_all(&lessons).unwrap();
+    let (stdout, stderr, code) =
+        output_of(fixture.ohjaa_in(&fixture.dir).args(["review", "--list"]));
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(&format!(
+            "\ngamma-proposed  [lesson · repo · {}]\n",
+            fs::canonicalize(&gamma).unwrap().display()
+        )),
+        "{stdout}"
+    );
+    let (stdout, stderr, code) = output_of(fixture.ohjaa_in(&fixture.dir).arg("check"));
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(&format!(
+            "edit     {} (lesson of {}): deleted, but not by a decision",
+            lessons.join("gamma-rule.md").display(),
+            fs::canonicalize(&gamma).unwrap().display()
+        )),
+        "{stdout}"
+    );
+    assert!(stdout.contains(", 1 waiting for a decision,"), "{stdout}");
+    fixture.cleanup();
+}
+
+/// A proposal for another repository is marked a possible duplicate of a
+/// lesson that repository holds, wherever review runs.
+#[test]
+fn a_possible_duplicate_of_another_repositorys_lesson_is_said_from_any_folder() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("everywhere-duplicate");
+    let beta = fixture.make_git_repo("beta");
+    fixture.repo_node(
+        &beta,
+        "builds-run-in-the-vm",
+        "lesson",
+        "Builds run in the VM.",
+    );
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&fixture.dir)
+            .args([
+                "propose",
+                "--scope",
+                "repo",
+                "--repo",
+                beta.to_str().unwrap(),
+            ])
+            .args([
+                "--id",
+                "builds-run-in-vm",
+                "--kind",
+                "lesson",
+                "--origin",
+                "a test",
+            ])
+            .arg("Builds run in a VM."),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let (stdout, stderr, code) =
+        output_of(fixture.ohjaa_in(&fixture.dir).args(["review", "--list"]));
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(
+            "possible duplicate of: builds-run-in-the-vm (current: Builds run in the VM.)"
+        ),
+        "{stdout}"
+    );
     fixture.cleanup();
 }
 

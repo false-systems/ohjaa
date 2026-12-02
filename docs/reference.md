@@ -707,7 +707,10 @@ Git is slow to start, so ohjaa counts the git processes it starts.
   home's `git init`. A decision reads the knowledge before it, and again
   after its commit, for the agents' blocks.
 - `review` and `check` read every repository's lessons in the home with
-  that same one process, never one a repository.
+  that same one process, never one a repository: two more only when a
+  repository's folder there was removed whole, which the history still
+  holds. A folder of `lessons/` that is a link is not followed: it is said,
+  as what cannot be read.
 - The agents' instruction files are read and written without git.
 - `brief` and `lessons` find the repository from its layout, and ask git
   only when the layout does not say.
