@@ -1536,9 +1536,11 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
     let pending = one_pending(dirs, &loaded, id)?;
 
     // A repo proposal is for a clone that is still here, and one for
-    // another repository is decided against that one.
+    // another repository is decided against that one. A clone is known by
+    // its common git directory, which holds its HEAD: a folder that is no
+    // repository (a worktree's path made again as a plain folder) is none.
     if let (Some(clone), Scope::Repo) = (&pending.repo, pending.scope) {
-        if !clone.exists() {
+        if !clone.join("HEAD").is_file() {
             return refuse(format!(
                 "`{id}` waits for {}, which is no repository here now: reject it, or move \
                  {} among the proposals of the clone it is for",
@@ -2008,7 +2010,8 @@ mod tests {
     fn repo_proposals_wait_per_repository_and_land_in_ohjaas_state_not_in_it() {
         let sandbox = Sandbox::new("repo");
         let elsewhere = sandbox.root.join("other repo%x");
-        std::fs::create_dir_all(elsewhere.join(".git")).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        git(&elsewhere, &["init", "-q"]);
         let mut proposal = sandbox.proposal(Scope::Repo, "uploader-owner");
         proposal.repo = Some(elsewhere.clone());
         sandbox.propose(proposal).unwrap();
@@ -2345,6 +2348,39 @@ mod tests {
         assert_eq!(outcome.committed, std::slice::from_ref(&file));
         let loaded = load(&sandbox.dirs).unwrap();
         assert!(loaded.nodes.is_empty() && loaded.unreviewed.is_empty());
+    }
+
+    /// A proposal filed under a folder that is no repository (a worktree
+    /// removed, its path made again as a plain folder) is refused: its
+    /// lesson would be kept where no checkout reads it.
+    #[test]
+    fn a_proposal_for_a_folder_that_is_no_repository_is_refused() {
+        let sandbox = Sandbox::new("no-repository");
+        let plain = sandbox.root.join("was-a-worktree");
+        std::fs::create_dir_all(&plain).unwrap();
+        let dir = sandbox
+            .dirs
+            .proposals
+            .join("repo")
+            .join(encode_repo(&std::fs::canonicalize(&plain).unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut node = sandbox.proposal(Scope::Repo, "a-lesson");
+        node.repo = None;
+        let text = fk::to_text(&Node {
+            id: "a-lesson".to_owned(),
+            kind: Kind::Lesson,
+            status: Status::Proposed,
+            as_of: date("2026-09-20"),
+            origin: node.origin,
+            supersedes: Vec::new(),
+            refines: None,
+            holds_while: Vec::new(),
+            body: node.body,
+        });
+        std::fs::write(dir.join("a-lesson.md"), text).unwrap();
+        let error = sandbox.accept("a-lesson", date("2026-09-25")).unwrap_err();
+        assert!(error.downcast_ref::<Refused>().is_some(), "{error:#}");
+        assert!(!sandbox.dirs.lessons.exists());
     }
 
     #[test]
