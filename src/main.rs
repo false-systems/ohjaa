@@ -1100,6 +1100,17 @@ fn show_pending(
     for why in &node.origin {
         println!("    why: {why}");
     }
+    match &pending.edit {
+        Some((history::Change::Changed, _)) => println!(
+            "    changed, but not by a decision: its history holds another version: {}",
+            pending.path.display()
+        ),
+        Some(_) => println!(
+            "    written, but not by a decision: not in its history: {}",
+            pending.path.display()
+        ),
+        None => {}
+    }
     show_pending_relationships(pending, duplicate_of, loaded, waiting, false);
 }
 

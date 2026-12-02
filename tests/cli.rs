@@ -1515,6 +1515,32 @@ fn only_what_the_homes_history_holds_reaches_an_agent() {
         stdout.contains("summary  3 current, 2 waiting for a decision,"),
         "{stdout}"
     );
+    // Each waits for a person, said as what it is.
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["review", "--list"])
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    for (id, said) in [
+        (
+            "sneaky",
+            "written, but not by a decision: not in its history",
+        ),
+        (
+            "edited",
+            "changed, but not by a decision: its history holds another version",
+        ),
+    ] {
+        assert!(
+            stdout.contains(&format!(
+                "    {said}: {}",
+                mine.join(format!("{id}.md")).display()
+            )),
+            "{id}: {stdout}"
+        );
+    }
 
     let commits = || {
         let output = Command::new("git")
