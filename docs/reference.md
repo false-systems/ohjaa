@@ -122,8 +122,8 @@ ohjaa review
   history does not hold as it is: accepting it makes it what agents get
   (current as of today, unless the file retires the node), and rejecting it
   removes a new file, or puts back what the history holds.
-- `ohjaa review`, `accept`, `reject`, `retire` and `confirm` refuse to run
-  unless stdin and stdout are terminals. That is the whole check: it refuses
+- `ohjaa review` (but `review --list`), `accept`, `reject`, `retire` and
+  `confirm` refuse to run unless stdin and stdout are terminals. That is the whole check: it refuses
   an agent run without a terminal, as agents usually run, and proves no
   person (see below).
 - Accepting a node that supersedes another marks the old node `superseded`
@@ -289,7 +289,7 @@ these that exists, and creates none:
 |---|---|
 | Claude Code | `$CLAUDE_CONFIG_DIR` (else `~/.claude`)`/CLAUDE.md` |
 | Codex | `$CODEX_HOME` (else `~/.codex`)`/AGENTS.override.md`, `AGENTS.md` |
-| pi | `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`)`/AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md` |
+| pi | `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`)`/AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD` |
 | opencode | `$OPENCODE_CONFIG_DIR` (else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`)`/AGENTS.md` |
 
 An agent that is set up but has no such file is named: create the file, even
@@ -609,7 +609,8 @@ Accepted knowledge is in the home, never in the state folder.
 Git is slow to start, so ohjaa counts the git processes it starts.
 
 - Reading the knowledge costs one: `git status` of the home, for what its
-  history holds. Only when a node file differs from it, one more, `git
+  history holds (`brief` reads it once more for each repository `--scope`
+  names). Only when a node file differs from it, one more, `git
   cat-file`, for what the history holds of it. A home with no history yet
   costs none. A checkout's `.ohjaa/knowledge/`, where there is one, costs
   the same in that repository.
