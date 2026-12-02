@@ -1,0 +1,51 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "790d2f3774a36413205df7253a17262df4946a4a",
+  "head": "46154772b790656ff774246a1ac8184c28ad385e",
+  "base": "226f59e7ae8c61a4b40f9eb51968315e536a59f8",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:528 — A malformed lesson already committed in another repository’s history is silently skipped, so `review --list` and `check` can report complete coverage despite being unable to tell whether it awaits a decision."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1723 — Review matches only the path when applying a decision, so an edit made after the card was displayed can be accepted or discarded without the person ever seeing it."
+    },
+    {
+      "level": "blocking",
+      "text": "src/word_diff.rs:111 — Splitting on whitespace hides meaningful edits such as changed code indentation or spaces inside quoted literals, leaving the review card to describe them as spacing or layout only."
+    },
+    {
+      "level": "blocking",
+      "text": "src/word_diff.rs:75 — Membership checks hide changes to the order or number of repeated front-matter values, so the review can report that no field changed even though accepting the edit persists a different list."
+    },
+    {
+      "level": "blocking",
+      "text": "src/word_diff.rs:198 — Adding a long run of blank lines makes the context renderer rescan that run for every changed newline, so review can stall despite the word-pair limit."
+    },
+    {
+      "level": "look",
+      "text": "src/main.rs:1282 — Relationship previews for another repository’s lesson can show the status and text of a same-ID node in the current repository, or report its actual target as gone even though acceptance can resolve it."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796220830,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.13.1/bin/node",
+      "sha256": "a56388d53be92f39c69f60e25f18ef2d6c84b9692c67ac03fe4f9f208c40c208"
+    }
+  }
+}
