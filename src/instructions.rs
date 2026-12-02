@@ -420,7 +420,7 @@ pub struct HomeKnowledge {
 pub fn home_knowledge() -> Result<HomeKnowledge> {
     let dirs = Dirs::resolve(None)?;
     let loaded = knowledge::load(&dirs)?;
-    let compact = knowledge::render_compact(&loaded, &OWN_FILE_SCOPES, knowledge::DEFAULT_BUDGET);
+    let compact = knowledge::render_compact(&loaded, &OWN_FILE_SCOPES, knowledge::BLOCK_BUDGET);
     Ok(HomeKnowledge {
         compact,
         unreviewed: knowledge::unreviewed_lines(&loaded, &dirs),
@@ -493,7 +493,7 @@ pub fn sync(concise: bool) -> Vec<String> {
                 compact.shown,
                 compact.shown + compact.more,
                 compact.more,
-                knowledge::DEFAULT_BUDGET,
+                knowledge::BLOCK_BUDGET,
             ));
         }
     }

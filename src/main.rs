@@ -121,7 +121,12 @@ enum Cmd {
            read, or that its history does not hold as it is (agents get what the\n     \
            history holds), a --scope\n     \
            that is in no repository, a repository whose role toimija cannot say, or\n     \
-           sessions toimija could list only in part; each is said"
+           sessions toimija could list only in part; or the knowledge is over the\n     \
+           briefing budget, so some nodes are named only by count; each is said\n\n\
+        The briefing budget is 12000 bytes: every agent reads its briefing before its\n\
+        first task, and a short one is followed more reliably (the number is chosen,\n\
+        not measured). Past it the briefing holds every decision in full, then taste,\n\
+        lesson and fact while they fit, and names the rest by count."
     ))]
     Brief {
         /// Only the knowledge, without the live perimeter.
@@ -270,11 +275,21 @@ enum Cmd {
         1  it could not run, or it found errors (with --strict, flags too)\n",
         "  2  wrong usage: an argument that is not what it names\n",
         "  4  every node is valid, but a node file is not as its history holds it:\n     \
-           each is an `edit` line, saying how to resolve it"
+           each is an `edit` line, saying how to resolve it\n\n\
+        Two budgets, each measured on a `budget` line and flagged when over. Every agent\n\
+        loads this knowledge before its first task, in every session, and a short list\n\
+        is followed more reliably; the numbers are chosen, not measured.\n  \
+        the agents' own block    8000 bytes: mine and machine, as `ohjaa apply` writes\n                           \
+        them into each agent's own instruction file\n  \
+        a repository's briefing  12000 bytes (--budget): what `ohjaa brief` prints\n                           \
+        there, mine and machine in full plus the repository's\n                           \
+        lessons; measured only inside a repository"
     ))]
     Check {
-        /// Briefing size, in bytes, past which it is too long to be read.
-        #[arg(long, default_value_t = knowledge::DEFAULT_BUDGET)]
+        /// The repository briefing's budget to check against, in bytes. The
+        /// agents' own block keeps its 8000, as apply holds it; outside a
+        /// repository this changes nothing.
+        #[arg(long, default_value_t = knowledge::BRIEFING_BUDGET)]
         budget: usize,
         /// Exit non-zero on flags too, not only on errors.
         #[arg(long)]
@@ -309,6 +324,10 @@ enum Cmd {
         `ohjaa shell-init`, a command this ohjaa does not have\n\
         --undo puts the changes back as they were, and removes applied.toml; the\n\
         history stays.\n\n\
+        The block's budget is 8000 bytes, since every agent loads it in every session\n\
+        (`ohjaa check --help` says more): past it the block holds every decision in\n\
+        full, then taste, lesson and fact while they fit, names the rest by count, and\n\
+        apply says so.\n\n\
         Checks before a push are sykli's: `sykli hook install --pre-push` in each\n\
         repository."
     ))]
@@ -408,6 +427,9 @@ struct Briefed {
     /// Whether what the home's history holds could not be read at all: the
     /// section is then no knowledge only because none could be read.
     unread: bool,
+    /// Whether the briefing budget cut it: some nodes are named only by
+    /// count, as stderr says.
+    cut: bool,
 }
 
 /// The line that says the repository's AGENTS.md holds `count` of its
@@ -474,7 +496,7 @@ fn knowledge_briefing_for(
     let own = agent
         .filter(|_| current.iter().any(|located| home.contains(&located.scope)))
         .and_then(|(agent, args)| {
-            let compact = knowledge::render_compact(&loaded, &home, knowledge::DEFAULT_BUDGET);
+            let compact = knowledge::render_compact(&loaded, &home, knowledge::BLOCK_BUDGET);
             instructions::source(agent, args, &compact).map(|source| (source, compact))
         });
     let left_out = match &own {
@@ -571,9 +593,9 @@ fn knowledge_briefing_for(
         shown,
         &flags,
         &notes,
-        knowledge::DEFAULT_BUDGET.saturating_sub(room),
+        knowledge::BRIEFING_BUDGET.saturating_sub(room),
     );
-    if let Some(over) = within.over(knowledge::DEFAULT_BUDGET) {
+    if let Some(over) = within.over(knowledge::BRIEFING_BUDGET) {
         eprintln!("ohjaa: {over}");
     }
     let kept = |located: &fk::Located| within.kept.iter().any(|kept| std::ptr::eq(*kept, located));
@@ -602,6 +624,7 @@ fn knowledge_briefing_for(
         .iter()
         .any(|broken| !personal(&broken.path) || scopes.iter().any(|scope| *scope != Scope::Repo));
     Ok(Briefed {
+        cut: within.more > 0,
         text: within.text,
         source,
         partial: !unreviewed.is_empty() || broken,
@@ -661,8 +684,9 @@ fn source_line(
 /// are left to it, which the agent reads; a scoped repository's are
 /// carried, since the agent is not working there and need not read its
 /// AGENTS.md.
-/// The text, whether some knowledge could not be delivered as it is, and
-/// whether none could be read at all.
+/// The text, whether some knowledge could not be delivered as it is (or
+/// whole: the briefing budget cut it), and whether none could be read at
+/// all.
 fn knowledge_for_work(
     dirs: &Dirs,
     scoped: &[PathBuf],
@@ -673,7 +697,9 @@ fn knowledge_for_work(
         source,
         mut partial,
         unread,
+        cut,
     } = knowledge_briefing_for(dirs, &knowledge::SCOPES, agent, true)?;
+    partial |= cut;
     for repo in scoped {
         let mut scoped_dirs = dirs.clone();
         scoped_dirs.repo_root = Some(repo.clone());
@@ -681,9 +707,10 @@ fn knowledge_for_work(
             text: knowledge,
             source: still,
             partial: scoped_partial,
+            cut: scoped_cut,
             ..
         } = knowledge_briefing_for(&scoped_dirs, &[Scope::Repo], None, false)?;
-        partial |= scoped_partial;
+        partial |= scoped_partial || scoped_cut;
         // The preamble is said once, before the first knowledge of all; each
         // repository adds its section, with what its AGENTS.md still says of
         // a lesson no longer current.
@@ -706,13 +733,13 @@ fn knowledge_for_work(
             ));
         }
     }
-    if !scoped.is_empty() && text.len() > knowledge::DEFAULT_BUDGET {
+    if !scoped.is_empty() && text.len() > knowledge::BRIEFING_BUDGET {
         eprintln!(
-            "ohjaa: combined scoped knowledge briefing is {} bytes, over {}: each \
-             repository's section keeps its decisions in full within a budget of its own; \
-             merge or retire nodes",
+            "ohjaa: combined scoped knowledge briefing is {} bytes, over the briefing budget \
+             of {} bytes: each repository's section keeps its decisions in full within a \
+             budget of its own; merge or retire nodes",
             text.len(),
-            knowledge::DEFAULT_BUDGET
+            knowledge::BRIEFING_BUDGET
         );
     }
     if let Some(source) = source {
@@ -769,7 +796,7 @@ fn cmd_brief(
                 (&knowledge::SCOPES, "all")
             };
             let briefed = knowledge_briefing_for(&dirs, scopes, None, false)?;
-            partial |= briefed.partial;
+            partial |= briefed.partial || briefed.cut;
             // Nothing read is not nothing known: no block is written.
             if briefed.unread {
                 eprintln!(
@@ -1458,13 +1485,33 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
     for flag in &flags {
         println!("flag     {}: {}", flag.id(), flag.describe());
     }
-    let size = knowledge::render(&loaded, &flags).len();
-    let over = size > budget;
-    if over {
+    // The agents' own block, whole, as apply would write it were there no
+    // budget; it is held to its own wherever check runs.
+    let block = knowledge::render_compact(&loaded, &instructions::OWN_FILE_SCOPES, usize::MAX)
+        .text
+        .len();
+    let block_over = block > knowledge::BLOCK_BUDGET;
+    if block_over {
         println!(
-            "flag     the briefing is {size} bytes, over the budget of {budget}: merge or retire"
+            "flag     the agents' own block (mine and machine) is {block} bytes, over its \
+             budget of {}: merge or retire",
+            knowledge::BLOCK_BUDGET
         );
     }
+    // In a repository, its briefing in full: mine and machine, and its own
+    // lessons. Outside every repository there is none.
+    let briefing = dirs
+        .repo_root
+        .is_some()
+        .then(|| knowledge::render(&loaded, &flags).len());
+    let briefing_over = briefing.is_some_and(|size| size > budget);
+    if let Some(size) = briefing.filter(|_| briefing_over) {
+        println!(
+            "flag     this repository's briefing is {size} bytes, over its budget of {budget}: \
+             merge or retire"
+        );
+    }
+    let over = usize::from(block_over) + usize::from(briefing_over);
     let (waiting, broken_proposals) = knowledge::pending(&dirs, &loaded)?;
     // An edit that cannot be read is said on its `edit` line.
     let edited = |path: &Path| loaded.unreviewed.iter().any(|edit| edit.path == path);
@@ -1498,18 +1545,29 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
         }
     }
     println!(
-        "summary  {current} current, {} waiting for a decision, {errors} error(s), {} flag(s), \
-         briefing {size}/{budget}",
-        waiting.len(),
-        flags.len() + usize::from(over)
+        "budget   the agents' own block (mine and machine): {block} of {} bytes",
+        knowledge::BLOCK_BUDGET
     );
-    Ok(if errors > 0 || (strict && (!flags.is_empty() || over)) {
-        1
-    } else if !unreviewed.is_empty() {
-        INCOMPLETE
-    } else {
-        0
-    })
+    if let Some(size) = briefing {
+        println!("budget   this repository's briefing: {size} of {budget} bytes");
+    }
+    println!(
+        "summary  {current} current, {} waiting for a decision, {errors} error(s), {} flag(s){}",
+        waiting.len(),
+        flags.len() + over,
+        briefing
+            .map(|size| format!(", briefing {size}/{budget}"))
+            .unwrap_or_default()
+    );
+    Ok(
+        if errors > 0 || (strict && (!flags.is_empty() || over > 0)) {
+            1
+        } else if !unreviewed.is_empty() {
+            INCOMPLETE
+        } else {
+            0
+        },
+    )
 }
 
 // ---- the briefing's scope ------------------------------------------------------

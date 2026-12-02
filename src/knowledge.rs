@@ -35,12 +35,21 @@ use crate::history::{self, Change, Repository};
 /// A fact not re-confirmed for this long is flagged: facts expire (law 6).
 pub const FACT_TTL_DAYS: i64 = 90;
 
-/// The briefing is read before every action; past this size, in bytes, it
-/// stops being read. Going over is a signal to merge and prune. Past it, the briefing and
-/// the agents' block keep every decision in full and the rest by
-/// priority (`keep_rank`) for as long as it fits, and name what is left by count: a
-/// degrade, never a node cut short.
-pub const DEFAULT_BUDGET: usize = 8_000;
+/// The budget of the block `ohjaa apply` writes into each agent's own
+/// instruction file (mine and machine), in bytes. Every agent loads it before
+/// its first task, in every session, wherever it starts, and a short list is
+/// followed more reliably than a long one; the number is chosen, not
+/// measured. Past it the block keeps every decision in full and the rest by
+/// priority (`keep_rank`) for as long as it fits, and names what is left by
+/// count: a degrade, never a node cut short. Going over is a signal to merge
+/// and prune.
+pub const BLOCK_BUDGET: usize = 8_000;
+
+/// The budget of a briefing, what `ohjaa brief` prints, in bytes: in a
+/// repository, the same mine and machine in full plus that repository's own
+/// lessons. Chosen too, not measured. Past it the briefing degrades as the
+/// block does.
+pub const BRIEFING_BUDGET: usize = 12_000;
 
 /// The scopes ohjaa keeps knowledge in, in briefing order. The format names
 /// a fourth, `ours`, which ohjaa keeps nowhere: it is never read or written.
@@ -758,9 +767,10 @@ pub struct Within<'a> {
 }
 
 impl Within<'_> {
-    /// What is said on stderr when the budget cut it, or its decisions
-    /// alone are over it, naming `said` as the budget: the one a reader is
-    /// told of (the section's, of which this rendering may be a part).
+    /// What is said on stderr when the briefing budget cut it, or its
+    /// decisions alone are over it, naming `said` as that budget: the one a
+    /// reader is told of (the section's, of which this rendering may be a
+    /// part).
     pub fn over(&self, said: usize) -> Option<String> {
         let full = self.full;
         let (more, len) = (self.more, self.text.len());
@@ -777,18 +787,18 @@ impl Within<'_> {
         };
         match (len > self.budget, more) {
             (true, 0) => Some(format!(
-                "the knowledge is {full} bytes, all of it decisions, over the {said} an \
-                 agent will reliably read: the briefing holds every one; {advice}"
+                "the knowledge is {full} bytes, all of it decisions, over the briefing \
+                 budget of {said} bytes: the briefing holds every one; {advice}"
             )),
             (true, more) => Some(format!(
-                "the knowledge is {full} bytes, and its decisions alone are over the {said} \
-                 an agent will reliably read: the briefing holds every decision, in {len} \
-                 bytes, and names the other {more} by count; {advice}"
+                "the knowledge is {full} bytes, and its decisions alone are over the \
+                 briefing budget of {said} bytes: the briefing holds every decision, in \
+                 {len} bytes, and names the other {more} by count; {advice}"
             )),
             (false, 0) => None,
             (false, more) => Some(format!(
-                "the knowledge is {full} bytes, over the {said} an agent will reliably \
-                 read: the briefing holds {holds}, and names the other {more} by count; {advice}"
+                "the knowledge is {full} bytes, over the briefing budget of {said} bytes: \
+                 the briefing holds {holds}, and names the other {more} by count; {advice}"
             )),
         }
     }
@@ -1103,7 +1113,7 @@ impl Compact {
                 if self.shown == 1 { "" } else { "s" }
             ),
             more => format!(
-                "{} of {} nodes, the other {more} by count: over the {DEFAULT_BUDGET}-byte \
+                "{} of {} nodes, the other {more} by count: over the {BLOCK_BUDGET}-byte \
                  budget, merge or retire some",
                 self.shown,
                 self.shown + more
@@ -2784,7 +2794,7 @@ mod tests {
         retired.node.status = Status::Retired;
         loaded.nodes.push(retired);
         let scopes = [Scope::Mine, Scope::Machine];
-        let all = render_compact(&loaded, &scopes, DEFAULT_BUDGET);
+        let all = render_compact(&loaded, &scopes, BLOCK_BUDGET);
         assert_eq!(
             all.text,
             format!(
@@ -2812,7 +2822,7 @@ mod tests {
         // Decisions alone over it: still every one, in full.
         let none = render_compact(&loaded, &scopes, 10);
         assert!(none.text.contains("Rust only. No Python.") && none.text.contains("/tmp."));
-        let empty = render_compact(&Loaded::default(), &scopes, DEFAULT_BUDGET);
+        let empty = render_compact(&Loaded::default(), &scopes, BLOCK_BUDGET);
         assert!(empty.text.contains("None recorded yet"), "{}", empty.text);
     }
 
@@ -2835,7 +2845,7 @@ mod tests {
             (over, within.full, within.text.len())
         };
         // It fits: nothing is said.
-        assert_eq!(said(vec![&taste], DEFAULT_BUDGET).0, None);
+        assert_eq!(said(vec![&taste], BRIEFING_BUDGET).0, None);
         // One node over: every decision, the taste, and the fact by count.
         let full = render_scopes(
             &Loaded {
@@ -2850,7 +2860,7 @@ mod tests {
         assert_eq!(
             over.unwrap(),
             format!(
-                "the knowledge is {full} bytes, over the {} an agent will reliably read: \
+                "the knowledge is {full} bytes, over the briefing budget of {} bytes: \
                  the briefing holds every decision and 1 more, and names the other 1 by count; \
                  merge or retire some (`ohjaa check`)",
                 full - 1
@@ -2861,7 +2871,7 @@ mod tests {
         assert_eq!(
             over.unwrap(),
             format!(
-                "the knowledge is {full} bytes, over the 450 an agent will reliably read: \
+                "the knowledge is {full} bytes, over the briefing budget of 450 bytes: \
                  the briefing holds its decisions alone, and names the other 2 by count; merge \
                  or retire some (`ohjaa check`)"
             )
@@ -2871,8 +2881,8 @@ mod tests {
         assert_eq!(
             over.unwrap(),
             format!(
-                "the knowledge is {full} bytes, and its decisions alone are over the 100 an \
-                 agent will reliably read: the briefing holds every decision, in {len} \
+                "the knowledge is {full} bytes, and its decisions alone are over the \
+                 briefing budget of 100 bytes: the briefing holds every decision, in {len} \
                  bytes, and names the other 2 by count; merge or retire some (`ohjaa check`)"
             )
         );
@@ -2881,8 +2891,8 @@ mod tests {
         assert_eq!(
             over.unwrap(),
             format!(
-                "the knowledge is {full} bytes, all of it decisions, over the 100 an agent \
-                 will reliably read: the briefing holds every one; merge or retire some \
+                "the knowledge is {full} bytes, all of it decisions, over the briefing \
+                 budget of 100 bytes: the briefing holds every one; merge or retire some \
                  (`ohjaa check`)"
             )
         );

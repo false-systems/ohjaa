@@ -587,9 +587,10 @@ fn the_briefing_orders_knowledge_by_scope_then_kind() {
     fixture.cleanup();
 }
 
-/// Over its budget the briefing degrades: every decision in full, then
-/// taste, lesson and fact, each newest first, while they fit with the count
-/// of the rest, then that count. One node over: only the oldest fact goes.
+/// Over its budget (12,000 bytes) the briefing degrades: every decision in
+/// full, then taste, lesson and fact, each newest first, while they fit
+/// with the count of the rest, then that count, and exits 4. One node over:
+/// only the oldest fact goes.
 #[test]
 fn the_briefing_keeps_every_decision_then_fills_its_budget_by_priority() {
     if !git_available() {
@@ -603,11 +604,11 @@ fn the_briefing_keeps_every_decision_then_fills_its_budget_by_priority() {
     );
     let long = |sentence: &str, times: usize| sentence.repeat(times).trim_end().to_owned();
     let (small, answer, menu, vm, lima) = (
-        long("Keep it small. ", 115),
-        long("Answer first. ", 125),
-        long("A menu is stopping. ", 86),
-        long("The VM empties its tmp. ", 72),
-        long("Lima is here. ", 125),
+        long("Keep it small. ", 172),
+        long("Answer first. ", 187),
+        long("A menu is stopping. ", 129),
+        long("The VM empties its tmp. ", 108),
+        long("Lima is here. ", 187),
     );
     fixture.node(&mine, "rust", "decision", "Rust only.");
     fixture.node(&machine, "tmp", "decision", "Builds in /tmp.");
@@ -622,7 +623,7 @@ fn the_briefing_keeps_every_decision_then_fills_its_budget_by_priority() {
             .args(["brief", "--knowledge-only"])
             .current_dir(&repo),
     );
-    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(code, Some(4), "{stderr}");
     assert_eq!(
         stdout,
         format!(
@@ -884,7 +885,7 @@ fn the_line_says_how_many_the_briefing_could_only_count() {
     // Sized so that the briefing holds the repository's taste (no agent's
     // own file holds a repository's knowledge) and the newer fact, and the
     // older only by count.
-    let team = "y".repeat(7000 - line.len());
+    let team = "y".repeat(11_000 - line.len());
     fixture.repo_node(&repo, "team", "taste", &team);
     let (stdout, stderr, code) = output_of(
         fixture
@@ -892,7 +893,7 @@ fn the_line_says_how_many_the_briefing_could_only_count() {
             .args(["brief", "--knowledge-only", "--agent", "claude"])
             .current_dir(&repo),
     );
-    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(code, Some(4), "{stderr}");
     assert_eq!(
         stdout,
         format!(
@@ -924,9 +925,9 @@ fn the_line_about_mine_and_machine_is_inside_the_budget() {
          exist.",
         pi.display()
     );
-    // Sized so that the nodes fit the 8,000 bytes alone, and with the
-    // line are 10 over.
-    let pad = "x".repeat(7513 - line.len());
+    // Sized so that the nodes fit the briefing's 12,000 bytes alone, and
+    // with the line are 10 over.
+    let pad = "x".repeat(11_513 - line.len());
     fixture.node(&mine, "rust", "decision", "Rust only.");
     fixture.node(&mine, "pad", "taste", &pad);
     fixture.node_as_of(&machine, "lima", "fact", "2026-09-10", "Lima is here.");
@@ -936,7 +937,7 @@ fn the_line_about_mine_and_machine_is_inside_the_budget() {
             .args(["brief", "--knowledge-only", "--agent", "pi"])
             .current_dir(&repo),
     );
-    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(code, Some(4), "{stderr}");
     assert_eq!(
         stdout,
         format!(
@@ -945,7 +946,7 @@ fn the_line_about_mine_and_machine_is_inside_the_budget() {
              (pad · as of 2026-09-20)\n\n1 more: `ohjaa list`\n\n{line}\n"
         )
     );
-    assert_eq!(stdout.len(), 8000 - 35);
+    assert_eq!(stdout.len(), 12_000 - 35);
     fixture.cleanup();
 }
 
