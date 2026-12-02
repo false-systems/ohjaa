@@ -34,11 +34,11 @@ pub enum Change {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub path: PathBuf,
-    /// HEAD's text; `None` when HEAD holds no such file.
-    pub head: Option<String>,
-    /// The folder's text; `None` when the folder holds none, an error when
+    /// HEAD's bytes; `None` when HEAD holds no such file.
+    pub head: Option<Vec<u8>>,
+    /// The folder's bytes; `None` when the folder holds none, an error when
     /// it cannot be read.
-    pub now: Option<std::result::Result<String, String>>,
+    pub now: Option<std::result::Result<Vec<u8>, String>>,
 }
 
 impl File {
@@ -137,7 +137,7 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
         .collect();
     let blind = |path: &Path| unreadable.iter().any(|(dir, _)| path.parent() == Some(dir));
     let now = |path: &Path| match std::fs::read(path) {
-        Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())),
+        Ok(bytes) => Some(Ok(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => Some(Err(error.to_string())),
     };
@@ -175,7 +175,7 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
     let blob = |object: Option<Object>| {
         object
             .filter(|object| object.kind == "blob")
-            .map(|object| String::from_utf8_lossy(&object.bytes).into_owned())
+            .map(|object| object.bytes)
     };
     let mut answers = repository.cat_file(&requests)?.into_iter();
     let mut files: Vec<File> = Vec::new();
@@ -372,8 +372,8 @@ mod tests {
     fn a_file_differs_from_head_by_its_text() {
         let file = |head: Option<&str>, now: Option<&str>| File {
             path: PathBuf::from("/h/mine/x.md"),
-            head: head.map(str::to_owned),
-            now: now.map(|now| Ok(now.to_owned())),
+            head: head.map(|head| head.as_bytes().to_vec()),
+            now: now.map(|now| Ok(now.as_bytes().to_vec())),
         };
         assert_eq!(file(Some("a"), Some("a")).change(), None);
         assert_eq!(file(Some("a"), Some("b")).change(), Some(Change::Changed));

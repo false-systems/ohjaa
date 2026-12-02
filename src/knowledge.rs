@@ -217,8 +217,9 @@ pub struct Unreviewed {
     /// The file as it is now, read as a node, or why it cannot be; `None`
     /// when it is gone.
     pub now: Option<std::result::Result<Node, String>>,
-    /// What the history holds of it, for an edit or a deletion.
-    pub head: Option<String>,
+    /// What the history holds of it, for an edit or a deletion, byte for
+    /// byte.
+    pub head: Option<Vec<u8>>,
 }
 
 impl Unreviewed {
@@ -344,6 +345,12 @@ fn read_node(path: &Path) -> std::result::Result<Node, String> {
     node_from(path, &text)
 }
 
+/// `bytes` read as the node of the file at `path`: UTF-8, or no node.
+fn node_from_bytes(path: &Path, bytes: &[u8]) -> std::result::Result<Node, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())?;
+    node_from(path, text)
+}
+
 /// `text` read as the node of the file at `path`.
 fn node_from(path: &Path, text: &str) -> std::result::Result<Node, String> {
     let stem = path
@@ -387,7 +394,11 @@ pub fn load(dirs: &Dirs) -> Result<Loaded> {
             let path = file.path.clone();
             // What HEAD holds is what is read: the file, when it is as HEAD
             // holds it, or HEAD's own text.
-            match file.head.as_deref().map(|head| node_from(&path, head)) {
+            match file
+                .head
+                .as_deref()
+                .map(|head| node_from_bytes(&path, head))
+            {
                 Some(Ok(node)) => {
                     loaded.nodes.push(Located {
                         scope: *scope,
@@ -407,7 +418,7 @@ pub fn load(dirs: &Dirs) -> Result<Loaded> {
                     now: file
                         .now
                         .clone()
-                        .map(|now| now.and_then(|text| node_from(&path, &text))),
+                        .map(|now| now.and_then(|bytes| node_from_bytes(&path, &bytes))),
                     path,
                     change,
                     head: file.head.clone(),
@@ -1152,8 +1163,8 @@ pub struct Pending {
     pub path: PathBuf,
     pub node: Node,
     /// For a node file not as its history holds it ([`Unreviewed`]): how it
-    /// differs, and what the history holds of it.
-    pub edit: Option<(Change, Option<String>)>,
+    /// differs, and what the history holds of it, byte for byte.
+    pub edit: Option<(Change, Option<Vec<u8>>)>,
 }
 
 /// Everything awaiting a decision: the proposals, proposed nodes already in
@@ -1365,8 +1376,12 @@ fn check_fits(
 }
 
 fn write_atomic(path: &Path, text: &str) -> Result<()> {
+    write_bytes_atomic(path, text.as_bytes())
+}
+
+fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_extension("md.tmp");
-    std::fs::write(&tmp, text).with_context(|| format!("cannot write {}", tmp.display()))?;
+    std::fs::write(&tmp, bytes).with_context(|| format!("cannot write {}", tmp.display()))?;
     std::fs::rename(&tmp, path).with_context(|| format!("cannot write {}", path.display()))
 }
 
@@ -1599,7 +1614,7 @@ pub fn reject(dirs: &Dirs, id: &str) -> Result<Outcome> {
     };
     match &pending.edit {
         Some((_, Some(head))) => {
-            write_atomic(&pending.path, head)?;
+            write_bytes_atomic(&pending.path, head)?;
             outcome.written.push(pending.path.clone());
         }
         edit => {
@@ -2212,6 +2227,37 @@ mod tests {
             Status::Superseded
         );
         assert_eq!(loaded.get("new-way").unwrap().node.status, Status::Current);
+    }
+
+    /// A committed node that is not UTF-8 is a node that cannot be read,
+    /// never one read with its bytes replaced.
+    #[test]
+    fn a_committed_node_that_is_not_utf8_cannot_be_read() {
+        let sandbox = Sandbox::new("not-utf8");
+        std::fs::create_dir_all(&sandbox.dirs.mine).unwrap();
+        let file = sandbox.dirs.mine.join("odd.md");
+        let mut bytes: Vec<u8> = b"+++\nid = \"odd\"\nkind = \"decision\"\nstatus = \"current\"\n\
+            as_of = 2026-09-20\norigin = [\"a test\"]\n+++\nOdd \xff bytes.\n"
+            .to_vec();
+        std::fs::write(&file, &bytes).unwrap();
+        sandbox.commit(Outcome {
+            committed: vec![file.clone()],
+            ..Outcome::default()
+        });
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert!(loaded.get("odd").is_none(), "{:?}", loaded.nodes);
+        assert_eq!(loaded.broken.len(), 1, "{:?}", loaded.broken);
+        assert!(loaded.broken[0].reason.contains("not UTF-8"));
+        assert!(loaded.unreviewed.is_empty());
+        // An edit of it is put back as HEAD holds it, byte for byte.
+        bytes.extend(b"An edit.\n");
+        std::fs::write(&file, &bytes).unwrap();
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(loaded.unreviewed.len(), 1);
+        assert_eq!(
+            loaded.unreviewed[0].head.as_deref(),
+            Some(&bytes[..bytes.len() - 9])
+        );
     }
 
     #[test]
