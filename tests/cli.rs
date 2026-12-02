@@ -2043,6 +2043,68 @@ fn review_and_check_show_what_waits_in_every_repository_from_any_folder() {
     fixture.cleanup();
 }
 
+/// A hand edit is shown as what it changed against what the home's history
+/// holds, word by word, marked plainly (no color off a terminal), with a
+/// few words around each change and each front-matter field that changed;
+/// a node the history never held, whole.
+#[test]
+fn a_hand_edit_is_shown_as_what_it_changed() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("edit-diff");
+    let mine = fixture.home_dir().join("mine");
+    let start = "First come many words of a rule that nobody changed at all today, as a \
+                 lesson an agent wrote and a person accepted some weeks ago,";
+    let end = "and after it many more words that stay exactly as they were decided, \
+               which a person deciding the edit has read before.";
+    fixture.node(
+        &mine,
+        "long-rule",
+        "decision",
+        &format!("{start} so builds run in the VM {end}"),
+    );
+    fs::write(
+        mine.join("long-rule.md"),
+        format!(
+            "+++\nid = \"long-rule\"\nkind = \"decision\"\nstatus = \"current\"\n\
+             as_of = 2026-09-20\norigin = [\"a test\", \"a hand said so\"]\n+++\n\
+             {start} so builds run in the guest {end}\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        mine.join("fresh-rule.md"),
+        hand_written("fresh-rule", "A fresh rule, every word of it new."),
+    )
+    .unwrap();
+    let (stdout, stderr, code) =
+        output_of(fixture.ohjaa_in(&fixture.dir).args(["review", "--list"]));
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let changed = format!(
+        "\nlong-rule  [decision · mine]\n    \
+         changed, but not by a decision: its history holds another version: {}\n    \
+         what changed ([-removed-], {{+added+}}):\n      \
+         … builds run in the [-VM-]{{+guest+}} and after it many …\n      \
+         origin: {{+a hand said so+}}\n",
+        mine.join("long-rule.md").display()
+    );
+    assert!(stdout.contains(&changed), "{changed}\n---\n{stdout}");
+    assert!(
+        !stdout.contains("First come"),
+        "only what changed: {stdout}"
+    );
+    assert!(
+        stdout.contains("\nfresh-rule  [lesson · mine]\n    A fresh rule, every word of it new.\n"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains('\u{1b}'),
+        "no color off a terminal: {stdout:?}"
+    );
+    fixture.cleanup();
+}
+
 /// A node that cannot be read is never shown as fine: every command that
 /// reads the knowledge names it, and none says it is done or healthy (exit
 /// 4; check, whose job it is, counts it an error, exit 1).

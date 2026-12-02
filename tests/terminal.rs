@@ -1019,6 +1019,25 @@ fn a_lesson_changed_by_hand_is_decided_from_any_folder_as_in_its_repository() {
         fs::write(file(id), text.replace("as decided.", "as a hand wrote it.")).unwrap();
     }
 
+    // What a hand changed, word by word: painted at a terminal that can,
+    // marked plainly at one that cannot, or when NO_COLOR says not to.
+    let (code, said) = tty.run("TERM=xterm-256color ohjaa review --list");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains(
+            "Rule inside-rule as \u{1b}[31m[-decided.-]\u{1b}[0m\u{1b}[32m{+a hand wrote \
+             it.+}\u{1b}[0m"
+        ),
+        "{said:?}"
+    );
+    let (code, said) = tty.run("NO_COLOR=1 TERM=xterm-256color ohjaa review --list");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("Rule inside-rule as [-decided.-]{+a hand wrote it.+}"),
+        "{said:?}"
+    );
+    assert!(!said.contains("\u{1b}[31m"), "{said:?}");
+
     // From the home folder, by its id; in the repository, by review; from
     // the home folder again, by review.
     let (code, said) = tty.run(&format!(
@@ -1031,6 +1050,11 @@ fn a_lesson_changed_by_hand_is_decided_from_any_folder_as_in_its_repository() {
     assert!(
         said.contains("Accepted: Inside rule"),
         "its own first: {said}"
+    );
+    assert!(
+        said.contains("What changed against your history ([-removed-], {+added+}):")
+            && said.contains("    Rule inside-rule as [-decided.-]{+a hand wrote it.+}"),
+        "the card says what changed: {said}"
     );
     let (code, said) = tty.review_from(Some(&home), &["a", "r"]);
     assert_eq!(code, Some(0), "{said}");
