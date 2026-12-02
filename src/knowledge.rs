@@ -1385,12 +1385,18 @@ impl Outcome {
 
 /// Refuse to change a node whose file holds an edit its history does not:
 /// the edit would be lost, undecided. A file deleted by hand holds none, and
-/// a decision writes it back.
-fn refuse_unreviewed(loaded: &Loaded, id: &str, file: &Path) -> Result<()> {
+/// a decision writes it back; nor does one that holds exactly what the
+/// decision writes (`writes`), as a decision whose commit failed left it.
+fn refuse_unreviewed(loaded: &Loaded, id: &str, file: &Path, writes: Option<&Node>) -> Result<()> {
+    let lost = |edit: &Unreviewed| match (&edit.now, writes) {
+        (None, _) => false,
+        (Some(Ok(now)), Some(writes)) => now != writes,
+        (Some(_), _) => true,
+    };
     if loaded
         .unreviewed
         .iter()
-        .any(|edit| edit.path == file && edit.change != Change::Deleted)
+        .any(|edit| edit.path == file && lost(edit))
     {
         return refuse(format!(
             "`{id}` has an edit not in its history ({}): decide that first, with `ohjaa review`",
@@ -1514,9 +1520,9 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
             let (old, file) = loaded
                 .unique(target)?
                 .with_context(|| format!("supersedes `{target}`, which does not exist"))?;
-            refuse_unreviewed(&loaded, target, file)?;
             let mut old = old.clone();
             old.node.status = Status::Superseded;
+            refuse_unreviewed(&loaded, target, file, Some(&old.node))?;
             replaced.push(old);
             replaced_files.push(file.to_path_buf());
         }
@@ -1601,7 +1607,7 @@ fn amend(
     if located.node.status != Status::Current && !replaced_by_nothing {
         bail!("`{id}` is {}, not current", located.node.status.name());
     }
-    refuse_unreviewed(&loaded, id, &path)?;
+    refuse_unreviewed(&loaded, id, &path, None)?;
     let mut node = located.node.clone();
     change(&mut node)?;
     let repo = (located.scope == Scope::Repo)
@@ -2149,6 +2155,35 @@ mod tests {
                 ("staged", Change::Changed),
             ]
         );
+    }
+
+    /// A successor whose commit failed left two edits: itself, and the node
+    /// it marked superseded. Accepting it again takes both, as one decision.
+    #[test]
+    fn a_successor_accepted_again_after_its_commit_failed_takes_its_predecessor_along() {
+        let sandbox = Sandbox::new("successor-again");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "old-way"))
+            .unwrap();
+        sandbox.accept("old-way", date("2026-09-01")).unwrap();
+        let mut successor = sandbox.proposal(Scope::Mine, "new-way");
+        successor.supersedes = vec!["old-way".to_owned()];
+        sandbox.propose(successor).unwrap();
+        // Written, never committed: as a decision whose commit failed.
+        accept(&sandbox.dirs, "new-way", date("2026-09-24")).unwrap();
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(loaded.unreviewed.len(), 2, "{:?}", loaded.unreviewed);
+        assert_eq!(loaded.get("old-way").unwrap().node.status, Status::Current);
+
+        let outcome = sandbox.accept("new-way", date("2026-09-25")).unwrap();
+        assert_eq!(outcome.committed.len(), 2, "{:?}", outcome.committed);
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert!(loaded.unreviewed.is_empty(), "{:?}", loaded.unreviewed);
+        assert_eq!(
+            loaded.get("old-way").unwrap().node.status,
+            Status::Superseded
+        );
+        assert_eq!(loaded.get("new-way").unwrap().node.status, Status::Current);
     }
 
     #[test]
