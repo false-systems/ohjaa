@@ -427,6 +427,11 @@ pub fn write(at: &Path, dry_run: bool) -> Result<i32> {
     let (root, _) = gitconfig::repo_at(at)?;
     let dirs = Dirs::resolve(Some(&root))?;
     let loaded = knowledge::load(&dirs)?;
+    // Nothing read is not nothing accepted: AGENTS.md is left as it is.
+    if let Some(line) = knowledge::unread_line(&loaded, &dirs) {
+        eprintln!("ohjaa lessons: {line}; AGENTS.md is left as it is");
+        return Ok(crate::INCOMPLETE);
+    }
     let accepted = knowledge::accepted_dir(&dirs.lessons, &root);
     let broken: Vec<_> = loaded
         .broken

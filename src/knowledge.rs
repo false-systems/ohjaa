@@ -1270,6 +1270,10 @@ pub struct Proposal {
 /// Write a proposal where it waits for a person. It must be a valid node and must hold
 /// together with the Knowledge it names; nothing is written otherwise.
 pub fn propose(dirs: &Dirs, loaded: &Loaded, proposal: Proposal, today: Date) -> Result<PathBuf> {
+    // Whether its id is taken, or it holds together, cannot be told.
+    if let Some(line) = unread_line(loaded, dirs) {
+        bail!("nothing is proposed: {line}");
+    }
     let mut holds_while = Vec::new();
     for text in &proposal.holds_while {
         holds_while

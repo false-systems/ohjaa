@@ -401,6 +401,9 @@ struct Briefed {
     /// that cannot be read, or one its history does not hold as it is, each
     /// said on stderr.
     partial: bool,
+    /// Whether what the home's history holds could not be read at all: the
+    /// section is then no knowledge only because none could be read.
+    unread: bool,
 }
 
 /// The line that says the repository's AGENTS.md holds `count` of its
@@ -598,6 +601,7 @@ fn knowledge_briefing_for(
         text: within.text,
         source,
         partial: !unreviewed.is_empty() || broken,
+        unread: loaded.unread.is_some(),
     })
 }
 
@@ -653,16 +657,18 @@ fn source_line(
 /// are left to it, which the agent reads; a scoped repository's are
 /// carried, since the agent is not working there and need not read its
 /// AGENTS.md.
-/// The text, and whether some knowledge could not be delivered as it is.
+/// The text, whether some knowledge could not be delivered as it is, and
+/// whether none could be read at all.
 fn knowledge_for_work(
     dirs: &Dirs,
     scoped: &[PathBuf],
     agent: Option<(&str, &[String])>,
-) -> Result<(String, bool)> {
+) -> Result<(String, bool, bool)> {
     let Briefed {
         mut text,
         source,
         mut partial,
+        unread,
     } = knowledge_briefing_for(dirs, &knowledge::SCOPES, agent, true)?;
     for repo in scoped {
         let mut scoped_dirs = dirs.clone();
@@ -671,6 +677,7 @@ fn knowledge_for_work(
             text: knowledge,
             source: still,
             partial: scoped_partial,
+            ..
         } = knowledge_briefing_for(&scoped_dirs, &[Scope::Repo], None, false)?;
         partial |= scoped_partial;
         // The preamble is said once, before the first knowledge of all; each
@@ -711,7 +718,7 @@ fn knowledge_for_work(
         text.push_str(&source);
         text.push('\n');
     }
-    Ok((text, partial))
+    Ok((text, partial || unread, unread))
 }
 
 fn selected_perimeter(
@@ -759,6 +766,15 @@ fn cmd_brief(
             };
             let briefed = knowledge_briefing_for(&dirs, scopes, None, false)?;
             partial |= briefed.partial;
+            // Nothing read is not nothing known: no block is written.
+            if briefed.unread {
+                eprintln!(
+                    "ohjaa: not writing {}: no knowledge could be read",
+                    file.display()
+                );
+                partial = true;
+                continue;
+            }
             let knowledge = briefed.text;
             let text = if knowledge.is_empty() {
                 "No knowledge recorded yet.".to_owned()
@@ -784,13 +800,19 @@ fn cmd_brief(
         return Ok(if partial { INCOMPLETE } else { 0 });
     }
     let (scoped, unscoped) = scoped_repos(scope, dirs.repo_root.as_deref());
-    let (knowledge, partial) =
+    let (knowledge, partial, unread) =
         knowledge_for_work(&dirs, &scoped, agent.map(|agent| (agent, &[][..])))?;
     for path in &unscoped {
         eprintln!("ohjaa: --scope {path} is not inside a Git repository; no repository knowledge or context was read there");
     }
     let here = dirs.repo_root.clone().unwrap_or(std::env::current_dir()?);
-    if knowledge.is_empty() {
+    if unread {
+        println!(
+            "The knowledge could not be read: what the home's history holds cannot be read. \
+             Ask the person you work for to run `ohjaa check`."
+        );
+    }
+    if knowledge.is_empty() && !unread {
         println!("No knowledge recorded yet (`ohjaa propose`, then `ohjaa review`).");
     } else {
         print!("{knowledge}");
@@ -867,7 +889,7 @@ fn cmd_list(all: bool) -> Result<i32> {
             println!("{:<8} {status}", "");
         }
     }
-    if nodes.is_empty() {
+    if nodes.is_empty() && loaded.unread.is_none() {
         println!("no knowledge here yet");
     }
     for broken in &loaded.broken {

@@ -1749,6 +1749,35 @@ fn a_history_that_cannot_be_read_is_never_written_as_empty() {
         stdout.contains("DRIFT  what the home's history holds cannot be read"),
         "{stdout}"
     );
+    // Nor is it said, or written, as no knowledge.
+    let (repo, _) = sandbox.repo("acme", "widget", &[("AGENTS.md", "# Widget\n")]);
+    let notes = sandbox.dir.join("notes.md");
+    for args in [
+        vec!["list"],
+        vec!["brief", "--knowledge-only"],
+        vec!["lessons"],
+        vec!["brief", "--write", notes.to_str().unwrap()],
+    ] {
+        let output = sandbox.ohjaa_in(&repo, &args);
+        let (stdout, stderr) = text(&output);
+        assert_eq!(output.status.code(), Some(4), "{args:?}: {stdout}{stderr}");
+        assert!(
+            stderr.contains("what the home's history holds cannot be read"),
+            "{args:?}: {stderr}"
+        );
+        for none in [
+            "no knowledge here yet",
+            "No knowledge recorded yet",
+            "nothing to write",
+        ] {
+            assert!(!stdout.contains(none), "{args:?}: {stdout}");
+        }
+    }
+    assert!(!notes.exists(), "no block is written");
+    assert_eq!(
+        fs::read_to_string(repo.join("AGENTS.md")).unwrap(),
+        "# Widget\n"
+    );
 }
 
 /// A scope's folder that cannot be listed: what HEAD holds of it is still
