@@ -44,7 +44,10 @@
   ],
   "independent": "yes",
   "at": 1796214232,
-  "overruled": null,
+  "overruled": {
+    "why": "Edge cases only after 5 review rounds; every real finding fixed test first (ohjaa#113)",
+    "at": 1796214457
+  },
   "prompt": "sykli-review-prompt.v2",
   "addressed_reviewer": false,
   "verdict_like_lines": 0
