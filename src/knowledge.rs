@@ -317,6 +317,35 @@ pub struct Loaded {
     /// Node files not as the home's history holds them: not delivered as
     /// they are now.
     pub unreviewed: Vec<Unreviewed>,
+    /// Every other repository's lessons the home keeps, read only by
+    /// [`load_everywhere`], for what waits there for a decision.
+    pub elsewhere: Vec<Elsewhere>,
+    /// What [`load_everywhere`] could not list of them, and why: whether
+    /// something there waits cannot be told.
+    pub elsewhere_broken: Vec<Broken>,
+}
+
+/// The accepted lessons of a repository other than the one a command runs
+/// in, read beside the rest ([`load_everywhere`]) only for what waits there
+/// for a decision: they are never delivered, validated or flagged from
+/// here.
+#[derive(Debug, Clone)]
+pub struct Elsewhere {
+    /// The clone they are kept for ([`clone_key`]), as their folder in the
+    /// home names it. It may be gone ([`clone_is_here`]).
+    pub clone: PathBuf,
+    /// Their folder in the home, `lessons/<clone>/`.
+    pub folder: PathBuf,
+    /// The nodes the history holds there as proposed, each with its file.
+    pub proposed: Vec<(Node, PathBuf)>,
+    /// Their files not as the history holds them.
+    pub unreviewed: Vec<Unreviewed>,
+}
+
+/// Whether the clone `clone` names ([`clone_key`]) is a repository here
+/// now: its common git directory, which holds its HEAD.
+pub fn clone_is_here(clone: &Path) -> bool {
+    clone.join("HEAD").is_file()
 }
 
 impl Loaded {
@@ -389,12 +418,66 @@ fn node_from(path: &Path, text: &str) -> std::result::Result<Node, String> {
 /// HEAD holds of it is, and it is [`Unreviewed`]. A history that cannot be
 /// read is said ([`Loaded::broken`]), and none of its files is read.
 pub fn load(dirs: &Dirs) -> Result<Loaded> {
+    load_with(dirs, false)
+}
+
+/// As [`load`], and beside it every other repository's lessons the home
+/// keeps ([`Loaded::elsewhere`]), in the same one read of its history: what
+/// waits for a decision anywhere on this machine. A folder of the home's
+/// `lessons/` the history alone still holds is not read: what was in it
+/// waits for nothing.
+pub fn load_everywhere(dirs: &Dirs) -> Result<Loaded> {
+    load_with(dirs, true)
+}
+
+/// The folders of `lessons/` in the home, by name; none when there is no
+/// such folder, and why when it cannot be listed.
+fn lesson_folders(lessons: &Path) -> std::result::Result<Vec<PathBuf>, String> {
+    let entries = match std::fs::read_dir(lessons) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut folders = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let hidden = entry.file_name().to_string_lossy().starts_with('.');
+        if !hidden && entry.path().is_dir() {
+            folders.push(entry.path());
+        }
+    }
+    folders.sort();
+    Ok(folders)
+}
+
+fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
     let mut loaded = Loaded::default();
     let folders: Vec<(Scope, PathBuf)> = SCOPES
         .into_iter()
         .filter_map(|scope| dirs.scope_dir(scope).map(|dir| (scope, dir)))
         .collect();
-    let dirs_only: Vec<PathBuf> = folders.iter().map(|(_, dir)| dir.clone()).collect();
+    let mut others: Vec<PathBuf> = Vec::new();
+    if everywhere {
+        match lesson_folders(&dirs.lessons) {
+            Ok(found) => others.extend(
+                found
+                    .into_iter()
+                    .filter(|dir| !folders.iter().any(|(_, own)| own == dir)),
+            ),
+            Err(why) => loaded.elsewhere_broken.push(Broken {
+                path: dirs.lessons.clone(),
+                reason: format!(
+                    "cannot be listed ({why}): whether a repository's lessons wait for a \
+                     decision cannot be told"
+                ),
+            }),
+        }
+    }
+    let dirs_only: Vec<PathBuf> = folders
+        .iter()
+        .map(|(_, dir)| dir.clone())
+        .chain(others.iter().cloned())
+        .collect();
     let history::Snapshot { files, unreadable } =
         match history::read(Repository(&dirs.home), &dirs_only) {
             Ok(snapshot) => snapshot,
@@ -404,13 +487,58 @@ pub fn load(dirs: &Dirs) -> Result<Loaded> {
             }
         };
     for (dir, why) in unreadable {
-        loaded.broken.push(Broken {
-            path: dir,
+        let elsewhere = others.contains(&dir);
+        let broken = Broken {
             reason: format!(
                 "cannot be read ({why}): what the home's history holds of it is read, and \
                  whether a file there is an edit no decision made cannot be told"
             ),
-        });
+            path: dir,
+        };
+        if elsewhere {
+            loaded.elsewhere_broken.push(broken);
+        } else {
+            loaded.broken.push(broken);
+        }
+    }
+    let unreviewed = |scope: Scope, file: &history::File| {
+        file.change().map(|change| Unreviewed {
+            scope,
+            now: file
+                .now
+                .clone()
+                .map(|now| now.and_then(|bytes| node_from_bytes(&file.path, &bytes))),
+            path: file.path.clone(),
+            change,
+            head: file.head.clone(),
+        })
+    };
+    for folder in &others {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        let mut there = Elsewhere {
+            clone: decode_repo(&name),
+            folder: folder.clone(),
+            proposed: Vec::new(),
+            unreviewed: Vec::new(),
+        };
+        for file in files
+            .iter()
+            .filter(|file| file.path.parent() == Some(folder))
+        {
+            if let Some(Ok(node)) = file
+                .head
+                .as_deref()
+                .map(|head| node_from_bytes(&file.path, head))
+            {
+                if node.status == Status::Proposed {
+                    there.proposed.push((node, file.path.clone()));
+                }
+            }
+            there.unreviewed.extend(unreviewed(Scope::Repo, file));
+        }
+        if !there.proposed.is_empty() || !there.unreviewed.is_empty() {
+            loaded.elsewhere.push(there);
+        }
     }
     for (scope, dir) in &folders {
         for file in files.iter().filter(|file| file.path.parent() == Some(dir)) {
@@ -435,18 +563,7 @@ pub fn load(dirs: &Dirs) -> Result<Loaded> {
                 }),
                 None => {}
             }
-            if let Some(change) = file.change() {
-                loaded.unreviewed.push(Unreviewed {
-                    scope: *scope,
-                    now: file
-                        .now
-                        .clone()
-                        .map(|now| now.and_then(|bytes| node_from_bytes(&path, &bytes))),
-                    path,
-                    change,
-                    head: file.head.clone(),
-                });
-            }
+            loaded.unreviewed.extend(unreviewed(*scope, file));
         }
     }
     Ok(loaded)
@@ -1193,7 +1310,9 @@ pub struct Pending {
 
 /// Everything awaiting a decision: the proposals, proposed nodes already in
 /// a scope directory, and node files not as their history holds them
-/// ([`Unreviewed`]) that can be read.
+/// ([`Unreviewed`]) that can be read; with a [`load_everywhere`], those of
+/// every repository's lessons. The repository it runs in comes first, then
+/// mine and machine, then each other repository, by its path.
 pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken>)> {
     let mut found = Vec::new();
     let mut broken = Vec::new();
@@ -1229,40 +1348,79 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            // Filed by clone; one filed by a worktree, by the clone it is of.
-            take(
-                Scope::Repo,
-                Some(clone_key(&decode_repo(&name))),
-                &dir,
-                &mut found,
-            )?;
+            // Filed by clone; one filed by a worktree, by the clone it is
+            // of. One whose folder is gone keeps the name it was filed by:
+            // a folder above it is no clone of it.
+            let filed = decode_repo(&name);
+            let clone = if filed.exists() {
+                clone_key(&filed)
+            } else {
+                filed
+            };
+            take(Scope::Repo, Some(clone), &dir, &mut found)?;
         }
     }
     let repo_of = |scope: Scope| (scope == Scope::Repo).then(|| dirs.repo_clone()).flatten();
+    let nodes = loaded
+        .nodes
+        .iter()
+        .zip(&loaded.files)
+        .map(|(located, file)| (located.scope, &located.node, file.as_path()));
+    waiting_in(nodes, &loaded.unreviewed, repo_of, &mut found, &mut broken);
+    for there in &loaded.elsewhere {
+        let nodes = there
+            .proposed
+            .iter()
+            .map(|(node, file)| (Scope::Repo, node, file.as_path()));
+        let repo = |_| Some(there.clone.clone());
+        waiting_in(nodes, &there.unreviewed, repo, &mut found, &mut broken);
+    }
+    broken.extend(loaded.elsewhere_broken.iter().cloned());
+    // The repository it runs in, then mine and machine, then the rest.
+    let own = dirs.repo_clone();
+    let group = |pending: &Pending| match (&pending.repo, pending.scope) {
+        (Some(repo), Scope::Repo) if Some(repo) == own.as_ref() => (0, None),
+        (repo, Scope::Repo) => (2, repo.clone()),
+        _ => (1, None),
+    };
+    found.sort_by_key(group);
+    Ok((found, broken))
+}
+
+/// What waits among `nodes` the history holds (each with its scope and
+/// file) and the files of `unreviewed`: a proposed node whose file is not
+/// edited, and an edit that can be read; `repo` names the repository of a
+/// repo one.
+fn waiting_in<'a>(
+    nodes: impl Iterator<Item = (Scope, &'a Node, &'a Path)>,
+    unreviewed: &[Unreviewed],
+    repo: impl Fn(Scope) -> Option<PathBuf>,
+    found: &mut Vec<Pending>,
+    broken: &mut Vec<Broken>,
+) {
     // A proposed node whose file was deleted by hand still waits: its
     // history holds it, and a decision commits what becomes of it.
     let edited = |file: &Path| {
-        loaded
-            .unreviewed
+        unreviewed
             .iter()
             .any(|edit| edit.path == file && edit.change != Change::Deleted)
     };
-    for (located, file) in loaded.nodes.iter().zip(&loaded.files) {
-        if located.node.status == Status::Proposed && !edited(file) {
+    for (scope, node, file) in nodes {
+        if node.status == Status::Proposed && !edited(file) {
             found.push(Pending {
-                scope: located.scope,
-                repo: repo_of(located.scope),
-                path: file.clone(),
-                node: located.node.clone(),
+                scope,
+                repo: repo(scope),
+                path: file.to_path_buf(),
+                node: node.clone(),
                 edit: None,
             });
         }
     }
-    for edit in &loaded.unreviewed {
+    for edit in unreviewed {
         match &edit.now {
             Some(Ok(node)) => found.push(Pending {
                 scope: edit.scope,
-                repo: repo_of(edit.scope),
+                repo: repo(edit.scope),
                 path: edit.path.clone(),
                 node: node.clone(),
                 edit: Some((edit.change, edit.head.clone())),
@@ -1274,7 +1432,6 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
             None => {}
         }
     }
-    Ok((found, broken))
 }
 
 /// What an agent wants to become Knowledge.
@@ -1533,26 +1690,71 @@ fn target_dir(dirs: &Dirs, scope: Scope, repo: Option<&Path>) -> Result<PathBuf>
     }
 }
 
-/// The one pending node with this id. Two proposals sharing an id are refused
-/// rather than guessed between.
-fn one_pending(dirs: &Dirs, loaded: &Loaded, id: &str) -> Result<Pending> {
+/// Which waiting item a decision is on.
+#[derive(Debug, Clone, Copy)]
+pub enum Which<'a> {
+    /// The one with this id among those with a home where the decision
+    /// runs (every proposal, and the knowledge of mine, machine and the
+    /// repository it runs in); when none is, among every other repository's
+    /// lessons. Two of one id there are refused, never guessed between.
+    Id(&'a str),
+    /// The one in this file, as review shows it.
+    File(&'a Path),
+}
+
+/// The one pending node `which` names ([`Which`]).
+fn one_pending(dirs: &Dirs, loaded: &Loaded, which: Which) -> Result<Pending> {
     let (waiting, _) = pending(dirs, loaded)?;
-    let mut matching = waiting.into_iter().filter(|p| p.node.id == id);
-    let first = matching
-        .next()
-        .with_context(|| format!("nothing named `{id}` is waiting for a decision"))?;
-    if matching.next().is_some() {
+    let id = match which {
+        Which::File(path) => {
+            return waiting
+                .into_iter()
+                .find(|p| p.path == path)
+                .with_context(|| format!("{} no longer waits for a decision", path.display()))
+        }
+        Which::Id(id) => id,
+    };
+    let elsewhere = |p: &Pending| {
+        loaded
+            .elsewhere
+            .iter()
+            .any(|there| p.path.parent() == Some(there.folder.as_path()))
+    };
+    let (here, there): (Vec<Pending>, Vec<Pending>) = waiting
+        .into_iter()
+        .filter(|p| p.node.id == id)
+        .partition(|p| !elsewhere(p));
+    if here.len() > 1 {
         return refuse(format!(
             "more than one proposal is named `{id}`; remove all but one by hand first"
         ));
     }
-    Ok(first)
+    if let Some(first) = here.into_iter().next() {
+        return Ok(first);
+    }
+    if there.len() > 1 {
+        let repos: Vec<String> = there
+            .iter()
+            .filter_map(|p| p.repo.as_deref())
+            .map(|repo| clone_checkout(repo).display().to_string())
+            .collect();
+        return refuse(format!(
+            "`{id}` waits in more than one repository ({}): decide it with `ohjaa review`, or \
+             run this in the repository it is of",
+            repos.join(", ")
+        ));
+    }
+    there
+        .into_iter()
+        .next()
+        .with_context(|| format!("nothing named `{id}` is waiting for a decision"))
 }
 
 /// What a decision is made against: what the home's history holds, which
-/// must be readable, or nothing is decided.
-fn decidable(dirs: &Dirs) -> Result<Loaded> {
-    let loaded = load(dirs)?;
+/// must be readable, or nothing is decided. `everywhere`, with every
+/// repository's lessons beside it ([`load_everywhere`]), to find what waits.
+fn decidable(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
+    let loaded = load_with(dirs, everywhere)?;
     if let Some(why) = &loaded.unread {
         bail!(
             "what the home's history holds cannot be read ({}: {why}); nothing is decided",
@@ -1564,16 +1766,26 @@ fn decidable(dirs: &Dirs) -> Result<Loaded> {
 
 /// Make a pending node current, as of `today`. Nodes it supersedes become
 /// `superseded` in the same step; if the result would not hold, nothing changes.
-pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
-    let loaded = decidable(dirs)?;
-    let pending = one_pending(dirs, &loaded, id)?;
+pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
+    let loaded = decidable(dirs, true)?;
+    let pending = one_pending(dirs, &loaded, which)?;
+    let id = pending.node.id.as_str();
 
     // A repo proposal is for a clone that is still here, and one for
     // another repository is decided against that one. A clone is known by
     // its common git directory, which holds its HEAD: a folder that is no
     // repository (a worktree's path made again as a plain folder) is none.
     if let (Some(clone), Scope::Repo) = (&pending.repo, pending.scope) {
-        if !clone.join("HEAD").is_file() {
+        if !clone_is_here(clone) && pending.edit.is_some() {
+            return refuse(format!(
+                "`{id}` is a lesson of {}, which is no repository here now: reject it, which \
+                 puts back what the home's history holds of {}, or removes it when the \
+                 history holds none",
+                clone_checkout(clone).display(),
+                pending.path.display()
+            ));
+        }
+        if !clone_is_here(clone) {
             return refuse(format!(
                 "`{id}` waits for {}, which is no repository here now: reject it, or move \
                  {} among the proposals of the clone it is for",
@@ -1586,7 +1798,7 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
         (Some(repo), Scope::Repo) if Some(repo) != dirs.repo_clone().as_ref() => {
             let mut there = dirs.clone();
             there.repo_root = Some(clone_checkout(repo));
-            decidable(&there)?
+            decidable(&there, false)?
         }
         _ => loaded,
     };
@@ -1672,9 +1884,9 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
 /// Drop a proposal that never became Knowledge, or undo an edit no decision
 /// made: a file the history never held goes, and one it holds is put back
 /// as it holds it.
-pub fn reject(dirs: &Dirs, id: &str) -> Result<Outcome> {
-    let loaded = decidable(dirs)?;
-    let pending = one_pending(dirs, &loaded, id)?;
+pub fn reject(dirs: &Dirs, which: Which) -> Result<Outcome> {
+    let loaded = decidable(dirs, true)?;
+    let pending = one_pending(dirs, &loaded, which)?;
     let mut outcome = Outcome {
         decided: Some(Located {
             scope: pending.scope,
@@ -1717,7 +1929,7 @@ fn amend(
     retiring: bool,
     change: impl FnOnce(&mut Node) -> Result<()>,
 ) -> Result<Outcome> {
-    let loaded = decidable(dirs)?;
+    let loaded = decidable(dirs, false)?;
     let (located, path) = loaded
         .unique(id)?
         .with_context(|| format!("no knowledge named `{id}`"))?;
@@ -1838,11 +2050,11 @@ mod tests {
         }
 
         fn accept(&self, id: &str, today: Date) -> Result<Outcome> {
-            accept(&self.dirs, id, today).map(|outcome| self.commit(outcome))
+            accept(&self.dirs, Which::Id(id), today).map(|outcome| self.commit(outcome))
         }
 
         fn reject(&self, id: &str) -> Result<Outcome> {
-            reject(&self.dirs, id).map(|outcome| self.commit(outcome))
+            reject(&self.dirs, Which::Id(id)).map(|outcome| self.commit(outcome))
         }
 
         fn retire(&self, id: &str, why: &str, today: Date) -> Result<Outcome> {
@@ -2121,6 +2333,116 @@ mod tests {
         );
     }
 
+    /// A repository's lesson a hand changed waits for a decision wherever
+    /// one is made: decided from another folder, it is what deciding it in
+    /// its repository is, the same file written, the same commit. An id two
+    /// repositories share is the one of the repository a decision runs in,
+    /// and from anywhere else is refused, naming both; review decides the
+    /// very file it shows.
+    #[test]
+    fn a_lesson_edited_in_any_repository_is_decided_from_any_folder() {
+        let sandbox = Sandbox::new("everywhere");
+        let here = sandbox.dirs.repo_root.clone().unwrap();
+        let other = sandbox.root.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        git(&other, &["init", "-q"]);
+        for (repo, id) in [
+            (&here, "same"),
+            (&here, "own-here"),
+            (&other, "same"),
+            (&other, "own-there"),
+        ] {
+            let mut proposal = sandbox.proposal(Scope::Repo, id);
+            proposal.repo = Some(repo.clone());
+            sandbox.propose(proposal).unwrap();
+            sandbox.accept(id, date("2026-09-24")).unwrap();
+        }
+        let lesson = |repo: &Path, id: &str| {
+            accepted_dir(&sandbox.dirs.lessons, repo).join(format!("{id}.md"))
+        };
+        let decided = std::fs::read_to_string(lesson(&other, "same")).unwrap();
+        for (repo, id) in [(&here, "same"), (&other, "same"), (&other, "own-there")] {
+            let text = std::fs::read_to_string(lesson(repo, id)).unwrap();
+            std::fs::write(lesson(repo, id), text.replace("Knowledge", "Edited")).unwrap();
+        }
+        let in_other = Dirs {
+            repo_root: Some(other.clone()),
+            ..sandbox.dirs.clone()
+        };
+        let outside = Dirs {
+            repo_root: None,
+            ..sandbox.dirs.clone()
+        };
+        let today = date("2026-10-01");
+
+        // Listed from anywhere, each with its repository.
+        let (waiting, broken) = pending(&outside, &load_everywhere(&outside).unwrap()).unwrap();
+        assert!(broken.is_empty(), "{broken:?}");
+        let mut seen: Vec<(String, Option<PathBuf>)> = waiting
+            .iter()
+            .map(|p| (p.node.id.clone(), p.repo.clone()))
+            .collect();
+        seen.sort();
+        assert_eq!(
+            seen,
+            [
+                ("own-there".to_owned(), Some(clone_key(&other))),
+                ("same".to_owned(), Some(clone_key(&other))),
+                ("same".to_owned(), Some(clone_key(&here))),
+            ]
+        );
+
+        // Accepted from outside, as in its repository: decided in each,
+        // then put back to the hand's text, both outcomes the same.
+        let edited = std::fs::read_to_string(lesson(&other, "own-there")).unwrap();
+        let mut decisions = Vec::new();
+        for dirs in [&in_other, &outside] {
+            let outcome = accept(dirs, Which::Id("own-there"), today).unwrap();
+            decisions.push((
+                outcome.written.clone(),
+                outcome.removed.clone(),
+                outcome.committed.clone(),
+                outcome.repo.clone(),
+                outcome.decided.clone(),
+                decision_message("accept", "own-there", &outcome, None),
+                std::fs::read_to_string(lesson(&other, "own-there")).unwrap(),
+            ));
+            std::fs::write(lesson(&other, "own-there"), &edited).unwrap();
+        }
+        assert_eq!(decisions[0], decisions[1]);
+        assert_eq!(decisions[1].2, [lesson(&other, "own-there")]);
+        let checkout = |repo: &Path| clone_checkout(&clone_key(repo)).display().to_string();
+        assert!(
+            decisions[1]
+                .5
+                .contains(&format!("decision, repo {}:", checkout(&other))),
+            "{}",
+            decisions[1].5
+        );
+
+        // An id two repositories share: the one where the decision runs;
+        // from anywhere else, refused, naming both.
+        let error = accept(&outside, Which::Id("same"), today).unwrap_err();
+        assert!(error.downcast_ref::<Refused>().is_some(), "{error:#}");
+        for repo in [&here, &other] {
+            assert!(format!("{error:#}").contains(&checkout(repo)), "{error:#}");
+        }
+        let taken = sandbox.commit(accept(&in_other, Which::Id("same"), today).unwrap());
+        assert_eq!(taken.committed, [lesson(&other, "same")]);
+        // Review decides the very file it shows.
+        let undone = sandbox.commit(reject(&outside, Which::File(&lesson(&here, "same"))).unwrap());
+        assert_eq!(undone.committed, [lesson(&here, "same")]);
+        // Both were accepted alike: what the history holds of the one here
+        // is the other's text as it was decided.
+        assert_eq!(
+            std::fs::read_to_string(lesson(&here, "same")).unwrap(),
+            decided
+        );
+        let (waiting, _) = pending(&outside, &load_everywhere(&outside).unwrap()).unwrap();
+        let left: Vec<&str> = waiting.iter().map(|p| p.node.id.as_str()).collect();
+        assert_eq!(left, ["own-there"]);
+    }
+
     /// A proposal for a clone that is no longer here is refused, never
     /// accepted into a folder no repository reads.
     #[test]
@@ -2309,7 +2631,7 @@ mod tests {
         successor.supersedes = vec!["old-way".to_owned()];
         sandbox.propose(successor).unwrap();
         // Written, never committed: as a decision whose commit failed.
-        accept(&sandbox.dirs, "new-way", date("2026-09-24")).unwrap();
+        accept(&sandbox.dirs, Which::Id("new-way"), date("2026-09-24")).unwrap();
         let loaded = load(&sandbox.dirs).unwrap();
         assert_eq!(loaded.unreviewed.len(), 2, "{:?}", loaded.unreviewed);
         assert_eq!(loaded.get("old-way").unwrap().node.status, Status::Current);
@@ -2417,7 +2739,7 @@ mod tests {
             ..Outcome::default()
         });
         // Rejected, never committed.
-        reject(&sandbox.dirs, "waiting").unwrap();
+        reject(&sandbox.dirs, Which::Id("waiting")).unwrap();
         assert!(!file.exists());
         let loaded = load(&sandbox.dirs).unwrap();
         let (waiting, _) = pending(&sandbox.dirs, &loaded).unwrap();

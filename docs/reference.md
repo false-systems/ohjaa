@@ -122,6 +122,12 @@ ohjaa review
   history does not hold as it is: accepting it makes it what agents get
   (current as of today, unless the file retires the node), and rejecting it
   removes a new file, or puts back what the history holds.
+- It does so from any folder, for everything waiting on this machine: the
+  proposals of every scope and of every repository, and every repository's
+  lessons in the home (`lessons/<clone>/`) that a hand changed or wrote.
+  Inside a repository, that repository's come first, then mine and machine,
+  then each other repository's. Deciding a repository's item from another
+  folder writes and commits exactly what deciding it in that repository does.
 - `ohjaa review` (but `review --list`), `accept`, `reject`, `retire` and
   `confirm` refuse to run unless stdin and stdout are terminals. That is the whole check: it refuses
   an agent run without a terminal, as agents usually run, and proves no
@@ -150,6 +156,12 @@ scope, the complete rule and its sources, and what accepting it does.
 Original spacing and code indentation are kept. Replacements, refinements and
 possible duplicates are shown before the choice.
 
+Each item is labelled with its scope and, for a repository's, the working
+copy of its clone: `beta-docs  [lesson · repo · /home/you/projects/beta]`.
+One whose clone is gone is still listed, marked `(no repository here now)`:
+accepting it is refused, and rejecting it removes the proposal, or puts back
+what the home's history holds of a lesson.
+
 - Type `a` to accept, `r` to dismiss, `s` or Enter to leave it for later,
   `d` for the original identifier and proposal file, or `q` to stop. Full
   action names and uppercase work too.
@@ -157,6 +169,12 @@ possible duplicates are shown before the choice.
   stops without skipping the rest.
 - Each decision is saved at once, with a short confirmation. A failure to
   write the history or an agent's instruction file is shown.
+- Review decides the very file it shows. `ohjaa accept <id>` and `reject
+  <id>` take the one of that id among the proposals and the knowledge with a
+  home where they run (mine, machine, the repository it runs in); only when
+  none is, the one among every other repository's lessons. Two of one id
+  there are refused, naming their repositories: decide them with `ohjaa
+  review`, or in the repository.
 - The final summary counts the decisions and the proposals still waiting.
 - `review --list` is read-only.
 - Unreadable proposals make the review incomplete (exit 4), never an empty
@@ -560,6 +578,12 @@ what may no longer hold:
   repository, its briefing over its budget of 12,000 (`--budget` sets that
   one; see [The budget](#the-budget)).
 
+Check also counts and names what waits for a decision, from any folder, as
+`ohjaa review --list` does: a `waiting` line each, labelled the same way, and
+the summary's count. A node file of the home not as its history holds it,
+in any repository's lessons too, is an `edit` line, a lesson's with its
+repository, and check then exits 4.
+
 A flag never hides a node. The briefing shows the node with the flag beside
 it. `check --strict` exits non-zero on flags too, not only on errors. Ohjaa
 never changes a node itself: rewording, confirming and retiring stay a
@@ -658,6 +682,8 @@ Git is slow to start, so ohjaa counts the git processes it starts.
   `commit` when the decision changed nothing there), and one more once, the
   home's `git init`. A decision reads the knowledge before it, and again
   after its commit, for the agents' blocks.
+- `review` and `check` read every repository's lessons in the home with
+  that same one process, never one a repository.
 - The agents' instruction files are read and written without git.
 - `brief` and `lessons` find the repository from its layout, and ask git
   only when the layout does not say.

@@ -103,8 +103,8 @@ The commands, in the order a person meets them:
   all back.
 - `ohjaa propose --scope mine --id <id> --kind lesson --origin "<why>" "<text>"`:
   propose knowledge. It waits until a person decides.
-- `ohjaa review`: go through the proposals, one at a time, and accept or
-  dismiss each. A decision takes effect once it is committed in the home,
+- `ohjaa review`: go through what waits for a decision on this machine, from
+  any folder, one at a time, and accept or dismiss each. A decision takes effect once it is committed in the home,
   which review does. It runs only at an interactive terminal, which keeps
   agents out by convention (see below).
 - `ohjaa list`: the knowledge that applies where you are.

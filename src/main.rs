@@ -200,7 +200,9 @@ enum Cmd {
         #[arg(required = true, num_args = 1..)]
         body: Vec<String>,
     },
-    /// Go through proposals and decide each one (a person, at a terminal).
+    /// Go through what waits for a decision on this machine, from any folder,
+    /// and decide each (a person, at a terminal): the proposals of every
+    /// scope, and every repository's lessons a hand changed or wrote.
     #[command(after_help = concat!(
         "Exit codes:\n  \
         0  reviewed, or nothing waits\n  \
@@ -274,8 +276,10 @@ enum Cmd {
         0  every node is valid; a flag is said, and does not count without --strict\n  \
         1  it could not run, or it found errors (with --strict, flags too)\n",
         "  2  wrong usage: an argument that is not what it names\n",
-        "  4  every node is valid, but a node file is not as its history holds it:\n     \
-           each is an `edit` line, saying how to resolve it\n\n\
+        "  4  every node is valid, but a node file is not as its history holds it (any\n     \
+           repository's lessons too): each is an `edit` line, saying how to resolve it\n\n\
+        Each item waiting for a decision anywhere on this machine is a `waiting` line,\n\
+        named as `ohjaa review --list` names it.\n\n\
         Two budgets, each measured on a `budget` line and flagged when over. Every agent\n\
         loads this knowledge before its first task, in every session, and a short list\n\
         is followed more reliably; the numbers are chosen, not measured.\n  \
@@ -1060,8 +1064,14 @@ fn cmd_decide(action: &str, id: &str, why: Option<&str>) -> Result<i32> {
     let dirs = dirs()?;
     let today = knowledge::today();
     let (outcome, done) = match action {
-        "accept" => (knowledge::accept(&dirs, id, today)?, "accepted"),
-        "reject" => (knowledge::reject(&dirs, id)?, "rejected"),
+        "accept" => (
+            knowledge::accept(&dirs, knowledge::Which::Id(id), today)?,
+            "accepted",
+        ),
+        "reject" => (
+            knowledge::reject(&dirs, knowledge::Which::Id(id))?,
+            "rejected",
+        ),
         "retire" => (
             knowledge::retire(&dirs, id, why.unwrap_or(""), today)?,
             "retired",
@@ -1135,6 +1145,47 @@ fn after_decision(
     in_effect
 }
 
+/// A repository a waiting item is of, for a person: its working copy, and
+/// said so when it is no repository here now.
+fn repository_label(clone: &Path) -> String {
+    let checkout = knowledge::clone_checkout(clone).display().to_string();
+    if knowledge::clone_is_here(clone) {
+        checkout
+    } else {
+        format!("{checkout} (no repository here now)")
+    }
+}
+
+/// A waiting item as review and check name it: its id, its kind, its
+/// scope and, for a repo one, its repository.
+fn waiting_label(pending: &knowledge::Pending) -> String {
+    let place = match &pending.repo {
+        Some(repo) => format!("{} · {}", pending.scope.name(), repository_label(repo)),
+        None => pending.scope.name().to_owned(),
+    };
+    format!(
+        "{}  [{} · {}]",
+        pending.node.id,
+        pending.node.kind.name(),
+        place
+    )
+}
+
+/// A file that could not be read for what waits: a proposal, or a folder
+/// of lessons that could not be listed.
+fn unreadable_line(loaded: &knowledge::Loaded, broken: &knowledge::Broken) -> String {
+    let what = if loaded
+        .elsewhere_broken
+        .iter()
+        .any(|b| b.path == broken.path)
+    {
+        ""
+    } else {
+        "proposal "
+    };
+    format!("{what}{}: {}", broken.path.display(), broken.reason)
+}
+
 fn show_pending(
     pending: &knowledge::Pending,
     duplicate_of: Option<&str>,
@@ -1142,15 +1193,7 @@ fn show_pending(
     waiting: &[knowledge::Pending],
 ) {
     let node = &pending.node;
-    let place = match &pending.repo {
-        Some(repo) => format!(
-            "{} · {}",
-            pending.scope.name(),
-            knowledge::clone_checkout(repo).display()
-        ),
-        None => pending.scope.name().to_owned(),
-    };
-    println!("\n{}  [{} · {}]", node.id, node.kind.name(), place);
+    println!("\n{}", waiting_label(pending));
     for line in node.body.lines() {
         println!("    {line}");
     }
@@ -1264,8 +1307,8 @@ fn show_review_card(pending: &knowledge::Pending, index: usize, total: usize) {
         ),
         Scope::Repo => (
             "Repository",
-            "Accept to keep it for this repository; `ohjaa lessons` then writes it into its \
-             AGENTS.md, for you to commit.",
+            "Accept to keep it for the repository named below; `ohjaa lessons` in a working \
+             copy of it then writes it into its AGENTS.md, for you to commit.",
         ),
         other => (other.name(), "Accept to make it current."),
     };
@@ -1300,16 +1343,14 @@ fn show_review_card(pending: &knowledge::Pending, index: usize, total: usize) {
     }
     review_text("  ", effect);
     if let Some(repo) = &pending.repo {
-        review_text(
-            "  Repository: ",
-            &knowledge::clone_checkout(repo).display().to_string(),
-        );
+        review_text("  Repository: ", &repository_label(repo));
     }
 }
 
 fn cmd_review(list: bool) -> Result<i32> {
     let dirs = dirs()?;
-    let loaded = knowledge::load(&dirs)?;
+    // What waits anywhere on this machine: every repository's too.
+    let loaded = knowledge::load_everywhere(&dirs)?;
     // What waits beside the history cannot be told, nor decided against it.
     if let Some(line) = knowledge::unread_line(&loaded, &dirs) {
         eprintln!("ohjaa: nothing is reviewed: {line}");
@@ -1320,11 +1361,7 @@ fn cmd_review(list: bool) -> Result<i32> {
     let marks = duplicates::possible_duplicates(&loaded, &waiting, dirs.repo_clone().as_deref());
     let reviewed = duplicates::review_order(waiting.iter().cloned().zip(marks).collect());
     for broken in &broken {
-        eprintln!(
-            "ohjaa: unreadable proposal {}: {}",
-            broken.path.display(),
-            broken.reason
-        );
+        eprintln!("ohjaa: unreadable {}", unreadable_line(&loaded, broken));
     }
     if waiting.is_empty() {
         if broken.is_empty() {
@@ -1356,7 +1393,7 @@ fn cmd_review(list: bool) -> Result<i32> {
     let (mut accepted, mut rejected, mut skipped) = (0, 0, 0);
     'proposals: for (index, (pending, of)) in reviewed.iter().enumerate() {
         // Earlier choices may have made a referenced proposal current.
-        let current = knowledge::load(&dirs)?;
+        let current = knowledge::load_everywhere(&dirs)?;
         let (still_waiting, _) = knowledge::pending(&dirs, &current)?;
         show_review_card(pending, index + 1, reviewed.len());
         show_pending_relationships(pending, of.as_deref(), &current, &still_waiting, true);
@@ -1386,10 +1423,12 @@ fn cmd_review(list: bool) -> Result<i32> {
         // Held for the decision, never while the person thinks.
         let lock = decision_lock();
         let action = if accepting { "accept" } else { "reject" };
+        // The very file shown: another repository may wait with its id too.
+        let which = knowledge::Which::File(&pending.path);
         let result = if accepting {
-            knowledge::accept(&dirs, id, today)
+            knowledge::accept(&dirs, which, today)
         } else {
-            knowledge::reject(&dirs, id)
+            knowledge::reject(&dirs, which)
         };
         match result {
             Ok(outcome) => {
@@ -1423,7 +1462,8 @@ fn cmd_review(list: bool) -> Result<i32> {
             }
         }
     }
-    let (remaining, unreadable) = knowledge::pending(&dirs, &knowledge::load(&dirs)?)?;
+    let now = knowledge::load_everywhere(&dirs)?;
+    let (remaining, unreadable) = knowledge::pending(&dirs, &now)?;
     println!("\nReview finished: {accepted} accepted, {rejected} rejected, {skipped} skipped; {} still waiting.", remaining.len());
     if !unreadable.is_empty() {
         println!(
@@ -1433,11 +1473,7 @@ fn cmd_review(list: bool) -> Result<i32> {
     }
     for broken in unreadable {
         incomplete = true;
-        eprintln!(
-            "ohjaa: unreadable proposal {}: {}",
-            broken.path.display(),
-            broken.reason
-        );
+        eprintln!("ohjaa: unreadable {}", unreadable_line(&now, &broken));
     }
     if !remaining.is_empty() {
         println!("Continue with `ohjaa review`.");
@@ -1457,7 +1493,9 @@ fn own_commands() -> Vec<String> {
 
 fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
     let dirs = dirs()?;
-    let loaded = knowledge::load(&dirs)?;
+    // Every repository's lessons beside, for what waits there: only this
+    // repository's knowledge, mine and machine are checked.
+    let loaded = knowledge::load_everywhere(&dirs)?;
     let mut errors = 0;
     for broken in &loaded.broken {
         println!("error    {}: {}", broken.path.display(), broken.reason);
@@ -1467,8 +1505,27 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
         println!("error    {line}");
         errors += 1;
     }
-    // A node file not as its history holds it: not delivered as it is.
-    let unreviewed = knowledge::unreviewed_lines(&loaded, &dirs);
+    // A node file not as its history holds it: not delivered as it is. A
+    // lesson's is named with its repository, this one's and every other's.
+    let edit_line = |edit: &knowledge::Unreviewed, repo: Option<&Path>| {
+        let path = edit.path.display();
+        let what = edit.describe(&dirs.home);
+        match repo {
+            Some(repo) => format!("{path} (lesson of {}): {what}", repository_label(repo)),
+            None => format!("{path}: {what}"),
+        }
+    };
+    let own = dirs.repo_clone();
+    let mut unreviewed: Vec<String> = loaded
+        .unreviewed
+        .iter()
+        .map(|edit| edit_line(edit, own.as_deref().filter(|_| edit.scope == Scope::Repo)))
+        .collect();
+    for there in &loaded.elsewhere {
+        for edit in &there.unreviewed {
+            unreviewed.push(edit_line(edit, Some(&there.clone)));
+        }
+    }
     for line in &unreviewed {
         println!("edit     {line}");
     }
@@ -1514,17 +1571,23 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
     let over = usize::from(block_over) + usize::from(briefing_over);
     let (waiting, broken_proposals) = knowledge::pending(&dirs, &loaded)?;
     // An edit that cannot be read is said on its `edit` line.
-    let edited = |path: &Path| loaded.unreviewed.iter().any(|edit| edit.path == path);
+    let edited = |path: &Path| {
+        loaded
+            .unreviewed
+            .iter()
+            .chain(loaded.elsewhere.iter().flat_map(|there| &there.unreviewed))
+            .any(|edit| edit.path == path)
+    };
     for broken in broken_proposals
         .iter()
         .filter(|broken| !edited(&broken.path))
     {
-        println!(
-            "error    proposal {}: {}",
-            broken.path.display(),
-            broken.reason
-        );
+        println!("error    {}", unreadable_line(&loaded, broken));
         errors += 1;
+    }
+    // Each waiting for a decision, named as `ohjaa review --list` names it.
+    for pending in &waiting {
+        println!("waiting  {}", waiting_label(pending));
     }
     let current = loaded
         .nodes
