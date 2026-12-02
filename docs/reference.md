@@ -198,9 +198,11 @@ never pushes it.
 - A commit holds the files its decision or apply changed, named one by one,
   and nothing else: no stray file, no edit no decision made, nothing staged
   by hand.
-- A decision whose commit fails (another git holds the index, no identity)
-  is not in effect. It is said, and exits 4; what it wrote waits as a file
-  the history does not hold, for `ohjaa review` to decide again.
+- A decision that changed the home and whose commit fails (another git
+  holds the index, no identity) is not in effect. It is said, and exits 4;
+  what it wrote waits as a file the history does not hold, for `ohjaa
+  review` to decide again. A rejected proposal changed nothing there: it
+  stands, and that its commit failed is said.
 - `git -C ~/.config/ohjaa log` is the history of what you decided.
 
 One change happens at a time. Each decision, with its write, its commit and
