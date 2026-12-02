@@ -1605,3 +1605,68 @@ fn an_unreadable_node_fails_every_command_that_reads_it() {
         .contains("- decision: Fine."));
     fixture.cleanup();
 }
+
+/// What `check` flags across nodes, each said plainly: a current node that
+/// refines one no longer current; a superseded node whose every successor
+/// is retired, so nothing replaces it; and a proposed node kept in `mine/`
+/// that supersedes one still current. Flags, never errors: `--strict` fails
+/// on them. The second is resolved by retiring it.
+#[test]
+fn check_flags_what_no_longer_holds_together() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("check-set");
+    let repo = fixture.make_git_repo("work");
+    let mine = fixture.home_dir().join("mine");
+    let write = |id: &str, status: &str, extra: &str| {
+        let file = mine.join(format!("{id}.md"));
+        fs::create_dir_all(&mine).unwrap();
+        fs::write(
+            &file,
+            format!(
+                "+++\nid = \"{id}\"\nkind = \"decision\"\nstatus = \"{status}\"\n\
+                 as_of = 2026-09-20\norigin = [\"a test\"]\n{extra}+++\nRule {id}.\n"
+            ),
+        )
+        .unwrap();
+        fixture.commit_home(&file);
+    };
+    write("base", "retired", "");
+    write("narrower", "current", "refines = \"base\"\n");
+    write("first", "superseded", "");
+    write("second", "retired", "supersedes = [\"first\"]\n");
+    write("live", "current", "");
+    write("waiting", "proposed", "supersedes = [\"live\"]\n");
+    let (stdout, stderr, code) = output_of(fixture.ohjaa().arg("check").current_dir(&repo));
+    assert_eq!(code, Some(0), "flags are not errors: {stdout}{stderr}");
+    for said in [
+        "flag     narrower: refines `base`, which is retired: it may no longer hold",
+        "flag     first: superseded only by `second`, which is retired: nothing replaces it \
+         now; retire it too (`ohjaa retire first --why <why>`), or propose it again if it holds",
+        "flag     waiting: proposed, and kept in mine/ instead of among the proposals; it \
+         supersedes `live`, still current: decide it with `ohjaa review`",
+    ] {
+        assert!(stdout.contains(said), "{said}\n{stdout}");
+    }
+    assert!(stdout.contains(", 3 flag(s),"), "{stdout}");
+    let (_, _, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["check", "--strict"])
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(1));
+    // The briefing shows the flag beside the node it is of.
+    let (brief, _, _) = output_of(
+        fixture
+            .ohjaa()
+            .args(["brief", "--knowledge-only"])
+            .current_dir(&repo),
+    );
+    assert!(
+        brief.contains("  ! refines `base`, which is retired: it may no longer hold"),
+        "{brief}"
+    );
+    fixture.cleanup();
+}

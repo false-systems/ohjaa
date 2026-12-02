@@ -567,7 +567,8 @@ pub fn parse_date(text: &str) -> Option<Date> {
 
 // ---- flags ------------------------------------------------------------------
 
-/// Why a current node may no longer hold. A flag never hides a node.
+/// Why a node may no longer hold, or the nodes no longer hold together. A
+/// flag never hides a node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Flag {
     /// A `holds_while` predicate is false right now.
@@ -576,12 +577,41 @@ pub enum Flag {
     Stale { id: String, days: i64 },
     /// The body names, in backticks, an `ohjaa` command this ohjaa lacks.
     NoCommand { id: String, command: String },
+    /// A current node refines one that is no longer current.
+    RefinesGone {
+        id: String,
+        base: String,
+        status: Status,
+    },
+    /// A superseded node whose every successor is retired: nothing replaces
+    /// it now ([`ends_in_nothing`]).
+    ReplacedByNothing { id: String, by: Vec<String> },
+    /// A proposed node kept in a scope's folder, not among the proposals,
+    /// that supersedes nodes still current.
+    SupersedesWhileWaiting {
+        id: String,
+        scope: Scope,
+        live: Vec<String>,
+    },
+}
+
+/// `ids` in backticks, joined for a sentence.
+fn named(ids: &[String]) -> String {
+    ids.iter()
+        .map(|id| format!("`{id}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl Flag {
     pub fn id(&self) -> &str {
         match self {
-            Flag::Failing { id, .. } | Flag::Stale { id, .. } | Flag::NoCommand { id, .. } => id,
+            Flag::Failing { id, .. }
+            | Flag::Stale { id, .. }
+            | Flag::NoCommand { id, .. }
+            | Flag::RefinesGone { id, .. }
+            | Flag::ReplacedByNothing { id, .. }
+            | Flag::SupersedesWhileWaiting { id, .. } => id,
         }
     }
 
@@ -592,8 +622,40 @@ impl Flag {
             Flag::NoCommand { command, .. } => {
                 format!("names `ohjaa {command}`, which this ohjaa does not have")
             }
+            Flag::RefinesGone { base, status, .. } => format!(
+                "refines `{base}`, which is {}: it may no longer hold; retire it, or propose it \
+                 again on what holds now",
+                status.name()
+            ),
+            Flag::ReplacedByNothing { id, by } => format!(
+                "superseded only by {}, which {} retired: nothing replaces it now; retire it too \
+                 (`ohjaa retire {id} --why <why>`), or propose it again if it holds",
+                named(by),
+                if by.len() == 1 { "is" } else { "are" }
+            ),
+            Flag::SupersedesWhileWaiting { scope, live, .. } => format!(
+                "proposed, and kept in {}/ instead of among the proposals; it supersedes {}, \
+                 still current: decide it with `ohjaa review`",
+                scope.name(),
+                named(live)
+            ),
         }
     }
+}
+
+/// The successors of the superseded node `id` when every one is retired, so
+/// that nothing replaces it now; `None` otherwise.
+pub fn ends_in_nothing(loaded: &Loaded, id: &str) -> Option<Vec<String>> {
+    let by: Vec<&Located> = loaded
+        .nodes
+        .iter()
+        .filter(|located| located.node.supersedes.iter().any(|old| old == id))
+        .collect();
+    (!by.is_empty()
+        && by
+            .iter()
+            .all(|located| located.node.status == Status::Retired))
+    .then(|| by.iter().map(|located| located.node.id.clone()).collect())
 }
 
 fn holds(predicate: &Predicate, repo_root: Option<&Path>) -> bool {
@@ -641,8 +703,50 @@ pub fn flags(loaded: &Loaded, repo_root: Option<&Path>, today: Date, own: &[Stri
     let mut out = Vec::new();
     for located in &loaded.nodes {
         let node = &located.node;
-        if node.status != Status::Current {
-            continue;
+        match node.status {
+            Status::Current => {}
+            Status::Superseded => {
+                if let Some(by) = ends_in_nothing(loaded, &node.id) {
+                    out.push(Flag::ReplacedByNothing {
+                        id: node.id.clone(),
+                        by,
+                    });
+                }
+                continue;
+            }
+            Status::Proposed => {
+                let live: Vec<String> = node
+                    .supersedes
+                    .iter()
+                    .filter(|old| {
+                        loaded
+                            .get(old)
+                            .is_some_and(|old| old.node.status == Status::Current)
+                    })
+                    .cloned()
+                    .collect();
+                if !live.is_empty() {
+                    out.push(Flag::SupersedesWhileWaiting {
+                        id: node.id.clone(),
+                        scope: located.scope,
+                        live,
+                    });
+                }
+                continue;
+            }
+            Status::Retired => continue,
+        }
+        if let Some(base) = node
+            .refines
+            .as_ref()
+            .and_then(|base| loaded.get(base))
+            .filter(|base| base.node.status != Status::Current)
+        {
+            out.push(Flag::RefinesGone {
+                id: node.id.clone(),
+                base: base.node.id.clone(),
+                status: base.node.status,
+            });
         }
         for predicate in &node.holds_while {
             if !holds(predicate, repo_root) {
@@ -1596,14 +1700,24 @@ pub fn reject(dirs: &Dirs, id: &str) -> Result<Outcome> {
     Ok(outcome.record(dirs))
 }
 
-/// Change one current node in place: retire it, or re-confirm it as of today.
-fn amend(dirs: &Dirs, id: &str, change: impl FnOnce(&mut Node) -> Result<()>) -> Result<Outcome> {
+/// Change one current node in place: retire it, or re-confirm it as of
+/// today. `retiring` may also retire a superseded node that nothing replaces
+/// now, its every successor retired ([`ends_in_nothing`]).
+fn amend(
+    dirs: &Dirs,
+    id: &str,
+    retiring: bool,
+    change: impl FnOnce(&mut Node) -> Result<()>,
+) -> Result<Outcome> {
     let loaded = load(dirs)?;
     let (located, path) = loaded
         .unique(id)?
         .with_context(|| format!("no knowledge named `{id}`"))?;
     let (located, path) = (located.clone(), path.to_path_buf());
-    if located.node.status != Status::Current {
+    let replaced_by_nothing = retiring
+        && located.node.status == Status::Superseded
+        && ends_in_nothing(&loaded, id).is_some();
+    if located.node.status != Status::Current && !replaced_by_nothing {
         bail!("`{id}` is {}, not current", located.node.status.name());
     }
     refuse_unreviewed(&loaded, id, &path)?;
@@ -1651,7 +1765,7 @@ pub fn retire(dirs: &Dirs, id: &str, why: &str, today: Date) -> Result<Outcome> 
     if why.trim().is_empty() {
         bail!("say why it no longer applies: retired knowledge keeps its why");
     }
-    amend(dirs, id, |node| {
+    amend(dirs, id, true, |node| {
         node.status = Status::Retired;
         node.origin
             .push(format!("{today}: retired: {}", why.trim()));
@@ -1661,7 +1775,7 @@ pub fn retire(dirs: &Dirs, id: &str, why: &str, today: Date) -> Result<Outcome> 
 
 /// A person re-confirms that a node still holds.
 pub fn confirm(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
-    amend(dirs, id, |node| {
+    amend(dirs, id, false, |node| {
         node.as_of = today;
         Ok(())
     })
@@ -2211,6 +2325,42 @@ mod tests {
         let loaded = load(&sandbox.dirs).unwrap();
         assert_eq!(loaded.get("gone").unwrap().node.status, Status::Retired);
         assert!(loaded.unreviewed.is_empty());
+    }
+
+    /// A node superseded only by one since retired is flagged, and a person
+    /// can retire it too; one whose successor still holds cannot be.
+    #[test]
+    fn a_superseded_node_nothing_replaces_now_is_flagged_and_can_be_retired() {
+        let sandbox = Sandbox::new("ends");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "first"))
+            .unwrap();
+        sandbox.accept("first", date("2026-09-01")).unwrap();
+        let mut second = sandbox.proposal(Scope::Mine, "second");
+        second.supersedes = vec!["first".to_owned()];
+        sandbox.propose(second).unwrap();
+        sandbox.accept("second", date("2026-09-02")).unwrap();
+        let today = date("2026-09-24");
+        let refused = sandbox.retire("first", "gone", today).unwrap_err();
+        assert!(format!("{refused:#}").contains("is superseded, not current"));
+        assert!(flags(&load(&sandbox.dirs).unwrap(), None, today, &[]).is_empty());
+
+        sandbox.retire("second", "no longer", today).unwrap();
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(
+            flags(&loaded, None, today, &[]),
+            [Flag::ReplacedByNothing {
+                id: "first".to_owned(),
+                by: vec!["second".to_owned()],
+            }]
+        );
+        sandbox
+            .retire("first", "nothing replaces it", today)
+            .unwrap();
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(loaded.get("first").unwrap().node.status, Status::Retired);
+        assert!(fk::validate_set(&loaded.nodes).is_empty());
+        assert!(flags(&loaded, None, today, &[]).is_empty());
     }
 
     #[test]

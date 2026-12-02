@@ -89,7 +89,7 @@ concepts mean.
 | `ohjaa propose` | Proposes a node. It waits until a person decides. |
 | `ohjaa review` | Goes through the proposals, one at a time. A person only. `--list` only lists them. |
 | `ohjaa accept <id>`, `reject <id>` | Decide one proposal. A person only. |
-| `ohjaa retire <id> --why <why>` | Retires a node. It is kept, with its why. A person only. |
+| `ohjaa retire <id> --why <why>` | Retires a current node, or a superseded one whose every successor is retired. It is kept, with its why. A person only. |
 | `ohjaa confirm <id>` | Confirms that a node still holds, as of today. A person only. |
 | `ohjaa list` | Lists the knowledge that applies here. `--all` includes superseded and retired nodes. |
 | `ohjaa check` | Validates every node, and flags what may no longer hold. `--strict`, `--budget`. |
@@ -522,6 +522,13 @@ what may no longer hold:
 - a **fact** not confirmed for 90 days (`ohjaa confirm <id>`);
 - a node whose text names, in backticks, an `ohjaa` command that this ohjaa
   does not have: the rule asks for what no agent can do;
+- a current node that refines one no longer current: what it builds on is
+  gone;
+- a superseded node whose every successor is retired: nothing replaces it
+  now. Retire it too (`ohjaa retire` takes a superseded node then), or
+  propose it again;
+- a proposed node kept in a scope's folder instead of among the proposals
+  that supersedes a node still current: decide it with `ohjaa review`;
 - a briefing over the budget (`--budget`, 8,000 bytes by default).
 
 A flag never hides a node. The briefing shows the node with the flag beside
@@ -529,9 +536,9 @@ it. `check --strict` exits non-zero on flags too, not only on errors. Ohjaa
 never changes a node itself: rewording, confirming and retiring stay a
 person's.
 
-What check does not detect: it checks the format and the set rules (one id
+What check does not detect: it checks the format, the set rules (one id
 across the scopes, references that exist, supersession within a scope, no
-cycles), never what nodes say. Two current nodes that contradict each other
+cycles) and the flags above, never what nodes say. Two current nodes that contradict each other
 pass, and so do two current nodes that both supersede the same node.
 
 ## Boundaries in full
