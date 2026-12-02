@@ -17,13 +17,45 @@ use crate::process;
 
 /// The environment a git run of ohjaa's own must not inherit from whatever
 /// started ohjaa (git sets these for its hooks and aliases): it would point
-/// git at another repository.
-pub const REPO_ENV: [&str; 4] = [
+/// git at another repository, index or object store. The one list every git
+/// of ohjaa's own clears ([`isolate`]).
+pub const REPOSITORY_VARS: [&str; 8] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_COMMON_DIR",
     "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
 ];
+
+/// Config the environment gives git as `git -c` does, named outright.
+const INJECTED_CONFIG: [&str; 3] = ["GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"];
+
+/// Remove from `command` what would point ohjaa's git elsewhere: every one
+/// of [`REPOSITORY_VARS`], and config the environment injects (a parent
+/// git's `-c`, `GIT_CONFIG_KEY_<n>`). Where the person keeps their own
+/// config (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`)
+/// stays theirs: their identity is read from it.
+pub fn isolate(command: &mut Command) -> &mut Command {
+    for var in REPOSITORY_VARS.iter().chain(&INJECTED_CONFIG) {
+        command.env_remove(var);
+    }
+    for (var, _) in std::env::vars_os() {
+        if injected_config(&var.to_string_lossy()) {
+            command.env_remove(var);
+        }
+    }
+    command
+}
+
+/// Whether `name` gives git config from the environment, as `git -c` does.
+fn injected_config(name: &str) -> bool {
+    INJECTED_CONFIG.contains(&name)
+        || name.starts_with("GIT_CONFIG_KEY_")
+        || name.starts_with("GIT_CONFIG_VALUE_")
+}
 
 /// One setting of a `git config -z --list` listing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,9 +148,7 @@ impl GlobalFacts {
         ];
         let mut command = Command::new("git");
         command.args(args).current_dir("/");
-        for var in REPO_ENV {
-            command.env_remove(var);
-        }
+        isolate(&mut command);
         let files = global_files()?;
         let listing = match listing_of(command, &args)? {
             Ok(text) => Listing::parse(&text, true),
@@ -231,11 +261,7 @@ pub fn common_dir_in(cwd: &Path) -> Option<PathBuf> {
 /// directory. `None` when that directory is not inside a repository.
 pub fn repo_of(path: &Path) -> Option<PathBuf> {
     let dir = path.ancestors().find(|dir| dir.is_dir())?;
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(dir)
-        .args(["rev-parse", "--show-toplevel"]);
+    let mut command = repo_of_command(dir);
     let output = process::run(&mut command, None, process::LOCAL).ok()?;
     if !output.status.success() {
         return None;
@@ -243,9 +269,66 @@ pub fn repo_of(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(output.stdout_text().trim()).ok()
 }
 
+/// `git rev-parse --show-toplevel` in `dir`, isolated: the folder named is
+/// the one asked about, never the repository the environment names.
+fn repo_of_command(dir: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"]);
+    isolate(&mut command);
+    command
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cleared(command: &Command, var: &str) -> bool {
+        command
+            .get_envs()
+            .any(|(key, value)| key == var && value.is_none())
+    }
+
+    /// Whatever the environment points git at (a hook's `GIT_DIR`, its
+    /// object store, config given with `-c`), ohjaa's own git takes none of
+    /// it; where the person keeps their own config stays theirs.
+    #[test]
+    fn ohjaas_git_takes_no_repository_or_injected_config_from_the_environment() {
+        let mut command = Command::new("git");
+        isolate(&mut command);
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_COMMON_DIR",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_NAMESPACE",
+            "GIT_PREFIX",
+            "GIT_CONFIG",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT",
+        ] {
+            assert!(cleared(&command, var), "{var} is cleared");
+        }
+        for (var, injected) in [
+            ("GIT_CONFIG_KEY_0", true),
+            ("GIT_CONFIG_VALUE_12", true),
+            ("GIT_CONFIG_GLOBAL", false),
+            ("GIT_CONFIG_SYSTEM", false),
+            ("GIT_CONFIG_NOSYSTEM", false),
+        ] {
+            assert_eq!(injected_config(var), injected, "{var}");
+        }
+        // The `--repo` lookup is ohjaa's own git.
+        assert!(cleared(&repo_of_command(Path::new("/")), "GIT_DIR"));
+        assert!(cleared(
+            &repo_of_command(Path::new("/")),
+            "GIT_OBJECT_DIRECTORY"
+        ));
+    }
 
     #[test]
     fn the_common_dir_is_read_from_the_layout_git_wrote() {

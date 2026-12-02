@@ -110,16 +110,20 @@ impl Repository<'_> {
         !in_files && !packed && !moved && !common.join("reftable").exists()
     }
 
-    fn cat_file(&self, requests: &[String]) -> Result<Vec<Option<Object>>> {
+    /// `git cat-file --batch` on the home's repository.
+    fn command(&self) -> Command {
         let mut command = Command::new("git");
         command
             .arg("--git-dir")
             .arg(self.0.join(".git"))
             .args(["cat-file", "--batch"])
             .current_dir(self.root());
-        for var in crate::gitconfig::REPO_ENV {
-            command.env_remove(var);
-        }
+        crate::gitconfig::isolate(&mut command);
+        command
+    }
+
+    fn cat_file(&self, requests: &[String]) -> Result<Vec<Option<Object>>> {
+        let mut command = self.command();
         let input: String = requests
             .iter()
             .map(|request| format!("{request}\n"))
@@ -391,6 +395,21 @@ fn parse_batch(bytes: &[u8]) -> Result<Vec<Option<Object>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The history is read from the home's own repository, whatever the
+    /// environment points git at (a hook's object store, say).
+    #[test]
+    fn the_history_reader_takes_no_repository_from_the_environment() {
+        let command = Repository(Path::new("/h")).command();
+        for var in ["GIT_DIR", "GIT_OBJECT_DIRECTORY", "GIT_CONFIG_PARAMETERS"] {
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(key, value)| key == var && value.is_none()),
+                "{var} is cleared"
+            );
+        }
+    }
 
     #[test]
     fn a_batch_is_read_object_by_object() {

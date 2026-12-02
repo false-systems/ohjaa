@@ -1875,9 +1875,10 @@ mod tests {
         parse_date(text).unwrap()
     }
 
-    /// `git <args>` in `dir`, as a person with no config of their own.
-    fn git(dir: &Path, args: &[&str]) {
-        let output = std::process::Command::new("git")
+    /// git in `dir`, as a person with no config of their own.
+    fn test_git(dir: &Path) -> std::process::Command {
+        let mut command = std::process::Command::new("git");
+        command
             .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
             .args([
                 "-c",
@@ -1887,16 +1888,31 @@ mod tests {
             ])
             .arg("-C")
             .arg(dir)
-            .args(args)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_COMMON_DIR")
-            .output()
-            .unwrap();
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        crate::gitconfig::isolate(&mut command);
+        command
+    }
+
+    /// `git <args>` in `dir`: [`test_git`].
+    fn git(dir: &Path, args: &[&str]) {
+        let output = test_git(dir).args(args).output().unwrap();
         assert!(output.status.success(), "git {args:?}: {output:?}");
+    }
+
+    /// The tests' own git takes nothing from the environment it runs under:
+    /// no repository, object store or injected config.
+    #[test]
+    fn the_tests_own_git_takes_no_repository_from_the_environment() {
+        let command = test_git(Path::new("/"));
+        for var in ["GIT_DIR", "GIT_OBJECT_DIRECTORY", "GIT_CONFIG_PARAMETERS"] {
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(key, value)| key == var && value.is_none()),
+                "{var} is cleared"
+            );
+        }
     }
 
     #[test]

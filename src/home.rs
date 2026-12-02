@@ -216,9 +216,7 @@ fn person_excludes(home: &Path) -> Result<String> {
         .arg(home.join(".git"))
         .args(args)
         .current_dir(home);
-    for var in REPOSITORY_VARS {
-        command.env_remove(var);
-    }
+    crate::gitconfig::isolate(&mut command);
     let file = match value_of(&mut command, &args)? {
         Some(file) => Some(PathBuf::from(file)),
         None => std::env::var_os("XDG_CONFIG_HOME")
@@ -236,18 +234,6 @@ fn person_excludes(home: &Path) -> Result<String> {
         None => Ok(String::new()),
     }
 }
-
-/// The variables that would point git at another repository than the home.
-const REPOSITORY_VARS: &[&str] = &[
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_COMMON_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_NAMESPACE",
-    "GIT_PREFIX",
-];
 
 /// What the home's git is run with, every time, so that nothing it can start
 /// beside itself outlives it: the home's lock is held by that git
@@ -305,9 +291,7 @@ fn home_git(
         command.args(["-c", setting]);
     }
     command.args(args).current_dir(home);
-    for var in REPOSITORY_VARS {
-        command.env_remove(var);
-    }
+    crate::gitconfig::isolate(&mut command);
     let output = match lock {
         Some(lock) => {
             let stdin = lock.as_stdin().context("cannot give git the home's lock")?;
