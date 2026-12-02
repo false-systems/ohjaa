@@ -1335,8 +1335,9 @@ pub fn propose(dirs: &Dirs, loaded: &Loaded, proposal: Proposal, today: Date) ->
     Ok(path)
 }
 
-/// Refuse a change whose result would break a set rule involving `node`.
-/// `beside` joins the set unjudged: proposals `node` builds on.
+/// Refuse a change whose result would break a set rule the set did not
+/// break before, at `node` or any other. `beside` joins the set unjudged:
+/// proposals `node` builds on.
 fn check_fits(
     loaded: &Loaded,
     scope: Scope,
@@ -1358,12 +1359,12 @@ fn check_fits(
         scope,
         node: node.clone(),
     });
-    let touched: Vec<&str> = std::iter::once(node.id.as_str())
-        .chain(replaced.iter().map(|r| r.node.id.as_str()))
-        .collect();
+    // Every problem the change brings, at whatever node it shows: one the
+    // set had before is not this change's.
+    let before = fk::validate_set(&loaded.nodes);
     let problems: Vec<String> = fk::validate_set(&set)
         .into_iter()
-        .filter(|error| touched.contains(&error.id.as_str()))
+        .filter(|error| !before.contains(error))
         .map(|error| error.to_string())
         .collect();
     if !problems.is_empty() {
@@ -2257,6 +2258,37 @@ mod tests {
         assert_eq!(
             loaded.unreviewed[0].head.as_deref(),
             Some(&bytes[..bytes.len() - 9])
+        );
+    }
+
+    /// An edit is refused whatever node it breaks the set at: one that drops
+    /// a successor's only `supersedes` leaves its predecessor superseded by
+    /// nothing.
+    #[test]
+    fn an_edit_that_breaks_the_set_at_another_node_is_refused() {
+        let sandbox = Sandbox::new("breaks-elsewhere");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "old-way"))
+            .unwrap();
+        sandbox.accept("old-way", date("2026-09-01")).unwrap();
+        let mut successor = sandbox.proposal(Scope::Mine, "new-way");
+        successor.supersedes = vec!["old-way".to_owned()];
+        sandbox.propose(successor).unwrap();
+        sandbox.accept("new-way", date("2026-09-02")).unwrap();
+        let file = sandbox.dirs.mine.join("new-way.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let dropped: String = text
+            .lines()
+            .filter(|line| !line.starts_with("supersedes"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_ne!(dropped, text);
+        std::fs::write(&file, dropped).unwrap();
+        let refused = sandbox.accept("new-way", date("2026-09-24")).unwrap_err();
+        assert!(refused.downcast_ref::<Refused>().is_some(), "{refused:#}");
+        assert!(
+            format!("{refused:#}").contains("unexplained-supersession (old-way)"),
+            "{refused:#}"
         );
     }
 
