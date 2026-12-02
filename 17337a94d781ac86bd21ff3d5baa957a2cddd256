@@ -1,0 +1,43 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "17337a94d781ac86bd21ff3d5baa957a2cddd256",
+  "head": "50d6254aaf00ccda281e54d5fd211b5a55eb78cd",
+  "base": "2888a9221cb8bb3daab28de3874d1056932bf7ec",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/history.rs:170 A home whose HEAD no longer resolves can return `missing` for every requested path, so `apply` can erase delivered knowledge and report success because the batch never verifies that HEAD itself is readable."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1363 Accepting a new `machine/rule.md` when `mine/rule.md` is already committed removes the mine node from the set being validated, so the decision can commit a duplicate ID that `ohjaa check` then rejects."
+    },
+    {
+      "level": "blocking",
+      "text": "src/main.rs:1276 `review --list` ignores the history read failure and can report that nothing is waiting with exit 0 even when the unread history contains proposals."
+    },
+    {
+      "level": "blocking",
+      "text": "tests/cli.rs:263 The new fixture helper inherits Git repository overrides such as `GIT_DIR`, so its `git init` can touch the caller’s real repository despite the contributor rule requiring isolated test state."
+    },
+    {
+      "level": "look",
+      "text": "src/knowledge.rs:1275 `propose` reports unreadable history through a generic error that exits 1, although the change promises exit 4 for that case."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:606 The migration command commits every staged change in the home, so moving lessons can also commit and deliver unrelated staged knowledge."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796213409,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
