@@ -612,7 +612,17 @@ fn instruction_steps(record: &Record) -> Result<(Vec<Step>, Vec<String>, Vec<Str
         compact,
         broken,
         mut unreviewed,
+        unread,
     } = crate::instructions::home_knowledge()?;
+    // Nothing read is not nothing known: no block is written, and the
+    // agents keep the one they have.
+    if let Some(line) = unread {
+        return Ok((
+            Vec::new(),
+            Vec::new(),
+            vec![format!("the knowledge blocks are not written: {line}")],
+        ));
+    }
     // A node that cannot be read is not in the agents' block: apply is not
     // done while it stays.
     unreviewed.extend(broken.iter().map(|broken| {

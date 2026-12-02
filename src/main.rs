@@ -446,6 +446,7 @@ fn knowledge_briefing_for(
         .zip(&loaded.unreviewed)
         .filter(|(_, edit)| scopes.contains(&edit.scope))
         .map(|(line, _)| line)
+        .chain(knowledge::unread_line(&loaded, dirs))
         .collect();
     for line in &unreviewed {
         eprintln!("ohjaa: not delivered as it is: {line}");
@@ -876,7 +877,10 @@ fn cmd_list(all: bool) -> Result<i32> {
             broken.reason
         );
     }
-    let unreviewed = knowledge::unreviewed_lines(&loaded, &dirs);
+    let unreviewed: Vec<String> = knowledge::unreviewed_lines(&loaded, &dirs)
+        .into_iter()
+        .chain(knowledge::unread_line(&loaded, &dirs))
+        .collect();
     for line in &unreviewed {
         eprintln!("ohjaa: not listed as it is: {line}");
     }
@@ -1392,6 +1396,10 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
     let mut errors = 0;
     for broken in &loaded.broken {
         println!("error    {}: {}", broken.path.display(), broken.reason);
+        errors += 1;
+    }
+    if let Some(line) = knowledge::unread_line(&loaded, &dirs) {
+        println!("error    {line}");
         errors += 1;
     }
     // A node file not as its history holds it: not delivered as it is.

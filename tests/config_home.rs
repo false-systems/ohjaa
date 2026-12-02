@@ -1702,3 +1702,73 @@ fn an_older_ignore_block_is_upgraded_in_place_and_undo_is_exact() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output).1);
     assert_eq!(sandbox.read("config/git/ignore"), "*.swp\n");
 }
+
+/// When what the home's history holds cannot be read, nothing is shown as
+/// if it were empty: apply writes no knowledge block (the agents keep the
+/// one they have), says why, and is not done (4); doctor counts it drift.
+#[test]
+fn a_history_that_cannot_be_read_is_never_written_as_empty() {
+    let sandbox = Sandbox::new("history-unread");
+    let mine = sandbox.config().join("mine");
+    sandbox.accepted(&mine, "rust", "decision", "Rust.");
+    sandbox.agent_file(".claude/CLAUDE.md");
+    sandbox.apply();
+    let claude = sandbox.home().join(".claude/CLAUDE.md");
+    assert!(fs::read_to_string(&claude)
+        .unwrap()
+        .contains("- decision: Rust.\n"));
+    // The files gone by hand, and git unable to read the history.
+    fs::remove_file(mine.join("rust.md")).unwrap();
+    write_executable(
+        &sandbox.dir.join("bin/git"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in\n  *\" cat-file \"*) echo 'fatal: bad object' >&2; \
+             exit 128;;\nesac\nexec '{}' \"$@\"\n",
+            system_git().display()
+        ),
+    );
+    for args in [&["apply"][..], &["apply", "--dry-run"][..]] {
+        let output = sandbox.ohjaa(args);
+        let (stdout, stderr) = text(&output);
+        assert_eq!(output.status.code(), Some(4), "{args:?}: {stdout}{stderr}");
+        assert!(
+            stdout.contains("what the home's history holds cannot be read"),
+            "{args:?}: {stdout}"
+        );
+        assert!(
+            fs::read_to_string(&claude)
+                .unwrap()
+                .contains("- decision: Rust.\n"),
+            "{args:?}: the block is kept"
+        );
+    }
+    let output = sandbox.ohjaa(&["doctor"]);
+    let (stdout, _) = text(&output);
+    assert_eq!(output.status.code(), Some(4), "{stdout}");
+    assert!(
+        stdout.contains("DRIFT  what the home's history holds cannot be read"),
+        "{stdout}"
+    );
+}
+
+/// A scope's folder that cannot be listed: what HEAD holds of it is still
+/// read, and the folder is named, since whether a file there is an edit no
+/// decision made cannot be told (4).
+#[test]
+fn a_folder_that_cannot_be_listed_is_said_and_its_history_still_read() {
+    let sandbox = Sandbox::new("folder-unread");
+    let mine = sandbox.config().join("mine");
+    sandbox.accepted(&mine, "rust", "decision", "Rust.");
+    knowledge_node(&mine, "sneaky", "decision", "Sneaky.");
+    fs::set_permissions(&mine, fs::Permissions::from_mode(0o000)).unwrap();
+    let output = sandbox.ohjaa(&["list"]);
+    fs::set_permissions(&mine, fs::Permissions::from_mode(0o755)).unwrap();
+    let (stdout, stderr) = text(&output);
+    assert_eq!(output.status.code(), Some(4), "{stdout}{stderr}");
+    assert!(stdout.contains("rust"), "{stdout}");
+    assert!(!stdout.contains("sneaky"), "{stdout}");
+    assert!(
+        stderr.contains(&format!("{}: cannot be read", mine.display())),
+        "{stderr}"
+    );
+}

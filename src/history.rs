@@ -109,21 +109,40 @@ struct Object {
     id_len: usize,
 }
 
+/// What [`read`] found.
+#[derive(Debug, Default, Clone)]
+pub struct Snapshot {
+    pub files: Vec<File>,
+    /// Each folder that could not be listed, and why: what HEAD holds of it
+    /// is read as it is, and whether a file there is an edit cannot be told.
+    pub unreadable: Vec<(PathBuf, String)>,
+}
+
 /// The node files of each of `folders` (inside the repository's root), as
 /// HEAD holds them and as each folder holds them now, folder by folder,
 /// each in name order. A file is a `*.md` of the folder itself whose name
 /// does not begin with a dot ([`node_name`]). A home with no history holds
 /// none of them, and no git is run.
-pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Vec<File>> {
+pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
     let root = repository.root();
-    let on_disk: Vec<Vec<String>> = folders.iter().map(|dir| names_in(dir)).collect();
+    let mut unreadable: Vec<(PathBuf, String)> = Vec::new();
+    let on_disk: Vec<Vec<String>> = folders
+        .iter()
+        .map(|dir| {
+            names_in(dir).unwrap_or_else(|why| {
+                unreadable.push((dir.clone(), why));
+                Vec::new()
+            })
+        })
+        .collect();
+    let blind = |path: &Path| unreadable.iter().any(|(dir, _)| path.parent() == Some(dir));
     let now = |path: &Path| match std::fs::read(path) {
         Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => Some(Err(error.to_string())),
     };
     if !repository.born() {
-        return Ok(folders
+        let files = folders
             .iter()
             .zip(&on_disk)
             .flat_map(|(dir, names)| {
@@ -136,7 +155,8 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Vec<File>> {
                     }
                 })
             })
-            .collect());
+            .collect();
+        return Ok(Snapshot { files, unreadable });
     }
     let relative = |path: &Path| -> String {
         path.strip_prefix(root)
@@ -201,26 +221,38 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Vec<File>> {
             .collect();
         for (at, object) in gone.iter().zip(repository.cat_file(&requests)?) {
             files[*at].head = blob(object);
+            // A folder that could not be listed: its files taken as HEAD
+            // holds them, which is what is read either way.
+            if blind(&files[*at].path) {
+                files[*at].now = files[*at].head.clone().map(Ok);
+            }
         }
         // A name the tree holds that is no file after all holds nothing.
         files.retain(|file| file.head.is_some() || file.now.is_some());
     }
-    Ok(files)
+    Ok(Snapshot { files, unreadable })
 }
 
-/// The node file names of the folder `dir`, sorted.
-fn names_in(dir: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
+/// The node file names of the folder `dir`, sorted; none when there is no
+/// such folder, and why when it cannot be listed.
+fn names_in(dir: &Path) -> std::result::Result<Vec<String>, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
     };
-    let mut names: Vec<String> = entries
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.path().is_file())
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| node_name(name))
-        .collect();
+    let mut names: Vec<String> = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if node_name(&name) && entry.path().is_file() {
+            names.push(name);
+        }
+    }
     names.sort();
-    names
+    Ok(names)
 }
 
 /// Whether `name` can be a node's file name: a `*.md` whose name does not

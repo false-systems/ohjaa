@@ -412,6 +412,9 @@ pub struct HomeKnowledge {
     /// Each node file not as the home's history holds it, which the block
     /// holds as the history does, and what to do (`<path>: <what>`).
     pub unreviewed: Vec<String>,
+    /// Why what the home's history holds cannot be read at all: then the
+    /// block, which would hold nothing, is never written.
+    pub unread: Option<String>,
 }
 
 pub fn home_knowledge() -> Result<HomeKnowledge> {
@@ -421,6 +424,7 @@ pub fn home_knowledge() -> Result<HomeKnowledge> {
     Ok(HomeKnowledge {
         compact,
         unreviewed: knowledge::unreviewed_lines(&loaded, &dirs),
+        unread: knowledge::unread_line(&loaded, &dirs),
         broken: loaded.broken,
     })
 }
@@ -432,6 +436,12 @@ pub fn home_knowledge() -> Result<HomeKnowledge> {
 /// partial instruction coverage are still shown, never treated as success.
 pub fn sync(concise: bool) -> Vec<String> {
     let compact = match home_knowledge() {
+        Ok(HomeKnowledge {
+            unread: Some(line), ..
+        }) => {
+            eprintln!("ohjaa: warning: the agents' instruction files are not rewritten: {line}");
+            return Vec::new();
+        }
         Ok(known) => {
             for broken in &known.broken {
                 eprintln!(

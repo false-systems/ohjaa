@@ -258,6 +258,17 @@ impl Unreviewed {
     }
 }
 
+/// What is said when what the home's history holds cannot be read at all.
+pub fn unread_line(loaded: &Loaded, dirs: &Dirs) -> Option<String> {
+    loaded.unread.as_ref().map(|why| {
+        format!(
+            "what the home's history holds cannot be read, so none of its knowledge is read \
+             ({}: {why})",
+            dirs.home.display()
+        )
+    })
+}
+
 /// Each file of `loaded` not as its history holds it, and what to do: one
 /// line each, `<path>: <what>`.
 pub fn unreviewed_lines(loaded: &Loaded, dirs: &Dirs) -> Vec<String> {
@@ -275,6 +286,10 @@ pub struct Loaded {
     /// The file each node was read from, index for index with `nodes`.
     pub files: Vec<PathBuf>,
     pub broken: Vec<Broken>,
+    /// Why what the home's history holds could not be read at all; then no
+    /// node of the home is read, and none may be written as if there were
+    /// none.
+    pub unread: Option<String>,
     /// Node files not as the home's history holds them: not delivered as
     /// they are now.
     pub unreviewed: Vec<Unreviewed>,
@@ -350,23 +365,23 @@ pub fn load(dirs: &Dirs) -> Result<Loaded> {
         .filter_map(|scope| dirs.scope_dir(scope).map(|dir| (scope, dir)))
         .collect();
     let dirs_only: Vec<PathBuf> = folders.iter().map(|(_, dir)| dir.clone()).collect();
-    let files = match history::read(Repository(&dirs.home), &dirs_only) {
-        Ok(files) => files,
-        Err(error) => {
-            for (_, dir) in &folders {
-                if !markdown_files(dir)?.is_empty() {
-                    loaded.broken.push(Broken {
-                        path: dir.clone(),
-                        reason: format!(
-                            "none of its knowledge is read: what the home's history holds \
-                             cannot be told: {error:#}"
-                        ),
-                    });
-                }
+    let history::Snapshot { files, unreadable } =
+        match history::read(Repository(&dirs.home), &dirs_only) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                loaded.unread = Some(format!("{error:#}"));
+                return Ok(loaded);
             }
-            return Ok(loaded);
-        }
-    };
+        };
+    for (dir, why) in unreadable {
+        loaded.broken.push(Broken {
+            path: dir,
+            reason: format!(
+                "cannot be read ({why}): what the home's history holds of it is read, and \
+                 whether a file there is an edit no decision made cannot be told"
+            ),
+        });
+    }
     for (scope, dir) in &folders {
         for file in files.iter().filter(|file| file.path.parent() == Some(dir)) {
             let path = file.path.clone();
@@ -1478,10 +1493,23 @@ fn one_pending(dirs: &Dirs, loaded: &Loaded, id: &str) -> Result<Pending> {
     Ok(first)
 }
 
+/// What a decision is made against: what the home's history holds, which
+/// must be readable, or nothing is decided.
+fn decidable(dirs: &Dirs) -> Result<Loaded> {
+    let loaded = load(dirs)?;
+    if let Some(why) = &loaded.unread {
+        bail!(
+            "what the home's history holds cannot be read ({}: {why}); nothing is decided",
+            dirs.home.display()
+        );
+    }
+    Ok(loaded)
+}
+
 /// Make a pending node current, as of `today`. Nodes it supersedes become
 /// `superseded` in the same step; if the result would not hold, nothing changes.
 pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
-    let loaded = load(dirs)?;
+    let loaded = decidable(dirs)?;
     let pending = one_pending(dirs, &loaded, id)?;
 
     // A repo proposal is for a clone that is still here, and one for
@@ -1500,7 +1528,7 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
         (Some(repo), Scope::Repo) if Some(repo) != dirs.repo_clone().as_ref() => {
             let mut there = dirs.clone();
             there.repo_root = Some(clone_checkout(repo));
-            load(&there)?
+            decidable(&there)?
         }
         _ => loaded,
     };
@@ -1559,7 +1587,7 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
 /// made: a file the history never held goes, and one it holds is put back
 /// as it holds it.
 pub fn reject(dirs: &Dirs, id: &str) -> Result<Outcome> {
-    let loaded = load(dirs)?;
+    let loaded = decidable(dirs)?;
     let pending = one_pending(dirs, &loaded, id)?;
     let mut outcome = Outcome {
         decided: Some(Located {
@@ -1596,7 +1624,7 @@ fn amend(
     retiring: bool,
     change: impl FnOnce(&mut Node) -> Result<()>,
 ) -> Result<Outcome> {
-    let loaded = load(dirs)?;
+    let loaded = decidable(dirs)?;
     let (located, path) = loaded
         .unique(id)?
         .with_context(|| format!("no knowledge named `{id}`"))?;

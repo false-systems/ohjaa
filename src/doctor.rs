@@ -37,6 +37,12 @@ impl Findings {
 /// person fixes it; a block apply did not write is the person's.
 fn check_instructions(found: &mut Findings) {
     let compact = match crate::instructions::home_knowledge() {
+        Ok(crate::instructions::HomeKnowledge {
+            unread: Some(line), ..
+        }) => {
+            found.drift(line);
+            return;
+        }
         Ok(known) => {
             // What the block holds is what the home's history holds: a
             // file it does not hold as it is reaches no agent.
