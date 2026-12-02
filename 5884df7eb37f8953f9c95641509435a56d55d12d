@@ -1,0 +1,55 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "5884df7eb37f8953f9c95641509435a56d55d12d",
+  "head": "8bbb52b6bb4b7a3dd9f659d4a0c6c30963688bab",
+  "base": "226f59e7ae8c61a4b40f9eb51968315e536a59f8",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1938 — When a mine, machine, or proposals directory is unreadable, `accept` and `reject` can fall back to another repository’s lesson even though the unreadable directory may contain the intended item."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1765 — The decision’s link check omits the `.md.tmp` path, so a symlink there can redirect the write and overwrite a file outside the home."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1577 — A committed proposal behind a symlink can still appear in the review queue because the history fallback makes it look unchanged, even though neither decision can act on it."
+    },
+    {
+      "level": "blocking",
+      "text": "src/main.rs:1721 — When the home’s history cannot be read, `check` reports a complete-looking waiting count because it omits that history failure from `not_read`."
+    },
+    {
+      "level": "blocking",
+      "text": "src/main.rs:1705 — `check` filters unreadable lesson edits out of its error count, so an unreadable edited lesson can return exit 4 where the reference promises exit 1 for an unreadable file."
+    },
+    {
+      "level": "look",
+      "text": "src/duplicates.rs:151 — Duplicate ordering matches by bare ID, so a proposal can be moved next to an unrelated repository’s item and break the promised repository-first order."
+    },
+    {
+      "level": "look",
+      "text": "src/word_diff.rs:155 — The review diff drops trailing spaces, so it can omit a Markdown hard-break change even when it shows other edits to the same body."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796223416,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.13.1/bin/node",
+      "sha256": "a56388d53be92f39c69f60e25f18ef2d6c84b9692c67ac03fe4f9f208c40c208"
+    }
+  }
+}
