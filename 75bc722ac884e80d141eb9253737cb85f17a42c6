@@ -1,0 +1,59 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "75bc722ac884e80d141eb9253737cb85f17a42c6",
+  "head": "d120b193b2d4502c28233b3a32ac5ceaddddf4d8",
+  "base": "226f59e7ae8c61a4b40f9eb51968315e536a59f8",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:480 — Following symlinked lesson directories lets `review` or `reject <id>` delete a file outside the ohjaa home by treating it as a new lesson, before Git can reject the path."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1833 — The fallback ignores unreadable committed nodes in `loaded.broken` and unreadable matches in other repositories, so `accept <id>` or `reject <id>` can decide the wrong lesson when a file with the same ID cannot be read."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:451 — Discovering lesson directories only from the working tree hides committed proposals and hand deletions when an entire directory is removed, allowing `review --list` and `check` to report an empty queue from outside that repository."
+    },
+    {
+      "level": "blocking",
+      "text": "src/main.rs:1552 — If the home’s history becomes unreadable during interactive review, the final scan ignores `now.unread` and can report zero remaining with exit 0."
+    },
+    {
+      "level": "blocking",
+      "text": "src/main.rs:1712 — An unreadable lesson directory is a coverage failure, but `check` returns exit 1 and prints an unqualified waiting total instead of reporting partial coverage with exit 4."
+    },
+    {
+      "level": "look",
+      "text": "src/main.rs:1437 — Duplicate detection omits accepted lessons from other repositories, so the same proposal can lose its duplicate warning when reviewed from outside its repository."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:710 — The one-process claim does not hold when a tracked lesson is missing from disk, because `history::read` starts a second `git cat-file` to retrieve it."
+    },
+    {
+      "level": "look",
+      "text": "src/word_diff.rs:155 — The review diff omits trailing spaces even where they change Markdown rendering, so a change that adds or removes a hard line break can appear as layout only."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796221600,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.13.1/bin/node",
+      "sha256": "a56388d53be92f39c69f60e25f18ef2d6c84b9692c67ac03fe4f9f208c40c208"
+    }
+  }
+}
