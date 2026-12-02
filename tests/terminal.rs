@@ -801,35 +801,31 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
     assert_eq!(code, Some(0), "{said}");
     let history = tty.history();
     assert_eq!(history.len(), 7, "{history:#?}");
-    for (at, (decided, file)) in [
-        ("accept be-brief: Be brief.", "mine/be-brief.md"),
-        (
-            "accept short-answers: Short answers.",
-            "mine/short-answers.md",
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    // Each of the last two commits holds its own node's file, and only it.
+    let mut subjects = Vec::new();
+    for at in 0..2 {
         let output = Command::new("git")
-            .args(["show", "--stat", "--format=%s", &format!("HEAD~{at}")])
+            .args(["show", "--name-only", "--format=%s", &format!("HEAD~{at}")])
             .current_dir(tty.config())
             .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .unwrap();
         let shown = String::from_utf8_lossy(&output.stdout).into_owned();
-        let files: Vec<&str> = shown.lines().filter(|line| line.contains(" | ")).collect();
-        assert!(
-            history.iter().any(|commit| commit.starts_with(decided)),
-            "{history:#?}"
-        );
-        assert_eq!(files.len(), 1, "{shown}");
-        assert!(
-            shown.contains("mine/be-brief.md") || shown.contains("mine/short-answers.md"),
-            "{shown} ({file})"
-        );
+        let mut lines = shown.lines().filter(|line| !line.is_empty());
+        let subject = lines.next().unwrap_or_default().to_owned();
+        let files: Vec<&str> = lines.collect();
+        let own = match subject.as_str() {
+            "accept be-brief: Be brief." => "mine/be-brief.md",
+            "accept short-answers: Short answers." => "mine/short-answers.md",
+            other => panic!("HEAD~{at} is `{other}`: {shown}"),
+        };
+        assert_eq!(files, [own], "HEAD~{at}: {shown}");
+        subjects.push(subject);
     }
+    subjects.sort();
+    subjects.dedup();
+    assert_eq!(subjects.len(), 2, "{subjects:?}");
     assert!(fs::read_to_string(&claude)
         .unwrap()
         .contains("- taste: Short answers.\n"));
