@@ -715,7 +715,7 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
     // Its git: the repository here is found from its layout, and the home
     // has no history to read yet; the home's first commit (`init`, `add`,
     // `commit`, and no maintenance after it); then what the history holds
-    // (`status`), for the agents' block.
+    // (`cat-file`), for the agents' block.
     let starts = tty.git_starts(&trace);
     let has = |starts: &[String], word: &str| {
         starts
@@ -726,7 +726,7 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
         has(&starts, "init") && has(&starts, "add") && has(&starts, "commit"),
         "{starts:#?}"
     );
-    assert!(has(&starts, "status"), "{starts:#?}");
+    assert!(has(&starts, "cat-file"), "{starts:#?}");
     assert!(!has(&starts, "maintenance"), "{starts:#?}");
     assert_eq!(starts.len(), 3 + 1, "{starts:#?}");
 
@@ -741,7 +741,7 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
     assert_eq!(code, Some(0), "{said}");
     let starts = tty.git_starts(&trace);
     assert!(
-        has(&starts, "commit") && has(&starts, "status") && !has(&starts, "init"),
+        has(&starts, "commit") && has(&starts, "cat-file") && !has(&starts, "init"),
         "{starts:#?}"
     );
     assert_eq!(starts.len(), 2 + 1, "a decision's budget: {starts:#?}");

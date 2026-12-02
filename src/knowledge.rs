@@ -352,15 +352,14 @@ fn markdown_files(dir: &Path) -> Result<Vec<PathBuf>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error).with_context(|| format!("cannot read {}", dir.display())),
     };
-    // A name that begins with a dot is an editor's or the system's (`.#x.md`,
-    // an Emacs lock), never a node: an id begins with a letter or a digit.
     let mut files: Vec<PathBuf> = entries
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "md"))
         .filter(|path| {
-            !path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(history::node_name)
         })
         .collect();
     files.sort();
@@ -368,21 +367,22 @@ fn markdown_files(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn read_node(path: &Path) -> std::result::Result<Node, String> {
+    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    node_from(path, &text)
+}
+
+/// `text` read as the node of the file at `path`.
+fn node_from(path: &Path, text: &str) -> std::result::Result<Node, String> {
     let stem = path
         .file_stem()
         .and_then(|stem| stem.to_str())
         .ok_or_else(|| "file name is not UTF-8".to_owned())?;
-    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    fk::parse_node(stem, &text).map_err(|error| error.to_string())
+    fk::parse_node(stem, text).map_err(|error| error.to_string())
 }
 
-/// A path inside `root`, as git takes it from there: relative, and literal.
-fn pathspec(root: &Path, path: &Path) -> String {
-    format!(
-        ":(literal){}",
-        path.strip_prefix(root).unwrap_or(path).display()
-    )
-}
+/// A folder of knowledge, what its history holds of it, and the checkout
+/// whose history that is (`None` for the home's).
+type Folder<'a> = (PathBuf, &'a Result<Vec<history::File>>, Option<PathBuf>);
 
 /// Every node of [`SCOPES`] that has a home here, as its history holds it.
 /// Mine, machine and the repository's accepted lessons are what the home's
@@ -398,12 +398,11 @@ pub fn load(dirs: &Dirs) -> Result<Loaded> {
         .repo_root
         .as_deref()
         .map(|root| accepted_dir(&dirs.lessons, root));
-    let asked: Vec<String> = [&dirs.mine, &dirs.machine]
+    let folders: Vec<PathBuf> = [dirs.mine.clone(), dirs.machine.clone()]
         .into_iter()
-        .chain(&lessons)
-        .map(|dir| pathspec(&dirs.home, dir))
+        .chain(lessons.clone())
         .collect();
-    let home = history::read(Repository::Home(&dirs.home), &asked);
+    let home = history::read(Repository::Home(&dirs.home), &folders);
     let legacy = dirs
         .repo_root
         .as_deref()
@@ -411,11 +410,11 @@ pub fn load(dirs: &Dirs) -> Result<Loaded> {
         .filter(|(_, dir)| dir.is_dir());
     let checkout = legacy
         .as_ref()
-        .map(|(root, dir)| history::read(Repository::Checkout(root), &[pathspec(root, dir)]));
+        .map(|(root, dir)| history::read(Repository::Checkout(root), std::slice::from_ref(dir)));
     for scope in SCOPES {
         // The home's lessons first: a node it holds is the one, and a copy
-        // of it left untracked in the checkout is shadowed.
-        let mut homes: Vec<(PathBuf, &Result<history::Snapshot>, Option<PathBuf>)> = Vec::new();
+        // of it left in the checkout is shadowed.
+        let mut homes: Vec<Folder> = Vec::new();
         match scope {
             Scope::Repo => {
                 homes.extend(lessons.clone().map(|dir| (dir, &home, None)));
@@ -428,11 +427,10 @@ pub fn load(dirs: &Dirs) -> Result<Loaded> {
             Scope::Ours => {}
         }
         for (at, (dir, view, checkout)) in homes.into_iter().enumerate() {
-            let files = markdown_files(&dir)?;
-            let view = match view {
-                Ok(view) => view,
+            let files = match view {
+                Ok(files) => files,
                 Err(error) => {
-                    if !files.is_empty() {
+                    if !markdown_files(&dir)?.is_empty() {
                         loaded.broken.push(Broken {
                             path: dir.clone(),
                             reason: format!(
@@ -450,65 +448,47 @@ pub fn load(dirs: &Dirs) -> Result<Loaded> {
                 .filter(|located| located.scope == scope)
                 .map(|located| located.node.id.clone())
                 .collect();
-            let deliver =
-                |loaded: &mut Loaded, path: PathBuf, read: std::result::Result<Node, String>| {
-                    match read {
-                        Ok(node) => {
-                            loaded.nodes.push(Located { scope, node });
-                            loaded.files.push(path);
-                        }
-                        Err(reason) => loaded.broken.push(Broken { path, reason }),
-                    }
-                };
-            for path in files {
-                let Some(differs) = view.of(&path) else {
-                    let read = read_node(&path);
-                    match &read {
-                        Ok(node) if at > 0 && held.contains(&node.id) => loaded.shadowed.push(path),
-                        _ => deliver(&mut loaded, path, read),
-                    }
-                    continue;
-                };
-                let now = read_node(&path);
-                if at > 0 && now.as_ref().is_ok_and(|node| held.contains(&node.id)) {
+            let shadowed = |now: &std::result::Result<Node, String>| {
+                at > 0 && now.as_ref().is_ok_and(|node| held.contains(&node.id))
+            };
+            for file in files.iter().filter(|file| file.path.parent() == Some(&dir)) {
+                let path = file.path.clone();
+                let now = file
+                    .now
+                    .clone()
+                    .map(|now| now.and_then(|text| node_from(&path, &text)));
+                // As its history holds it, which is what is read: the file
+                // or the history, they are one.
+                let head = file.head.as_deref().map(|head| node_from(&path, head));
+                if now.as_ref().is_some_and(shadowed) {
                     loaded.shadowed.push(path);
                     continue;
                 }
-                if let Some(head) = &differs.head {
-                    deliver(&mut loaded, path.clone(), node_from(&path, head));
+                match head {
+                    Some(Ok(node)) => {
+                        loaded.nodes.push(Located { scope, node });
+                        loaded.files.push(path.clone());
+                    }
+                    Some(Err(reason)) => loaded.broken.push(Broken {
+                        path: path.clone(),
+                        reason,
+                    }),
+                    None => {}
                 }
-                loaded.unreviewed.push(Unreviewed {
-                    scope,
-                    path,
-                    change: differs.change,
-                    now: Some(now),
-                    head: differs.head.clone(),
-                    checkout: checkout.clone(),
-                });
-            }
-            for (path, head) in view.deleted_in(&dir) {
-                deliver(&mut loaded, path.to_path_buf(), node_from(path, head));
-                loaded.unreviewed.push(Unreviewed {
-                    scope,
-                    path: path.to_path_buf(),
-                    change: Change::Deleted,
-                    now: None,
-                    head: Some(head.to_owned()),
-                    checkout: checkout.clone(),
-                });
+                if let Some(change) = file.change() {
+                    loaded.unreviewed.push(Unreviewed {
+                        scope,
+                        path,
+                        change,
+                        now,
+                        head: file.head.clone(),
+                        checkout: checkout.clone(),
+                    });
+                }
             }
         }
     }
     Ok(loaded)
-}
-
-/// `text` (a history's) read as the node of the file at `path`.
-fn node_from(path: &Path, text: &str) -> std::result::Result<Node, String> {
-    let stem = path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .ok_or_else(|| "file name is not UTF-8".to_owned())?;
-    fk::parse_node(stem, text).map_err(|error| format!("as its history holds it: {error}"))
 }
 
 // ---- time -------------------------------------------------------------------
@@ -2361,6 +2341,58 @@ mod tests {
         assert_eq!(loaded.get("first").unwrap().node.status, Status::Retired);
         assert!(fk::validate_set(&loaded.nodes).is_empty());
         assert!(flags(&loaded, None, today, &[]).is_empty());
+    }
+
+    /// What is delivered is what HEAD holds, whatever the index says: an edit
+    /// git is told to look past (`assume-unchanged`, `skip-worktree`), or one
+    /// only staged, is still an edit no decision made.
+    #[test]
+    fn an_edit_the_index_hides_or_stages_is_still_not_delivered() {
+        let sandbox = Sandbox::new("index-tricks");
+        for id in ["assumed", "skipped", "staged"] {
+            sandbox.propose(sandbox.proposal(Scope::Mine, id)).unwrap();
+            sandbox.accept(id, date("2026-09-24")).unwrap();
+            let file = sandbox.dirs.mine.join(format!("{id}.md"));
+            let text = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(&file, text.replace("Knowledge", "Smuggled")).unwrap();
+        }
+        let home = &sandbox.dirs.home;
+        git(
+            home,
+            &["update-index", "--assume-unchanged", "mine/assumed.md"],
+        );
+        git(
+            home,
+            &["update-index", "--skip-worktree", "mine/skipped.md"],
+        );
+        git(home, &["add", "mine/staged.md"]);
+        let loaded = load(&sandbox.dirs).unwrap();
+        for id in ["assumed", "skipped", "staged"] {
+            assert_eq!(
+                loaded.get(id).unwrap().node.body,
+                format!("Knowledge {id}."),
+                "what HEAD holds"
+            );
+        }
+        let mut edited: Vec<(&str, Change)> = loaded
+            .unreviewed
+            .iter()
+            .map(|edit| {
+                (
+                    edit.path.file_stem().unwrap().to_str().unwrap(),
+                    edit.change,
+                )
+            })
+            .collect();
+        edited.sort_by_key(|(name, _)| *name);
+        assert_eq!(
+            edited,
+            [
+                ("assumed", Change::Changed),
+                ("skipped", Change::Changed),
+                ("staged", Change::Changed),
+            ]
+        );
     }
 
     #[test]

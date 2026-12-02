@@ -608,12 +608,12 @@ Accepted knowledge is in the home, never in the state folder.
 
 Git is slow to start, so ohjaa counts the git processes it starts.
 
-- Reading the knowledge costs one: `git status` of the home, for what its
-  history holds (`brief` reads it once more for each repository `--scope`
-  names). Only when a node file differs from it, one more, `git
-  cat-file`, for what the history holds of it. A home with no history yet
-  costs none. A checkout's `.ohjaa/knowledge/`, where there is one, costs
-  the same in that repository.
+- Reading the knowledge costs one: `git cat-file --batch` in the home, for
+  what its HEAD holds, read from HEAD itself and never from the index
+  (`brief` reads it once more for each repository `--scope` names). Only
+  when HEAD holds a node file the folder no longer does, one more. A home
+  with no history yet costs none. A checkout's `.ohjaa/knowledge/`, where
+  there is one, costs the same in that repository.
 - `apply` and `doctor` read git's global config in one process, then the
   knowledge, and no clone.
 - The home's history costs two per commit (`add` and `commit`; only

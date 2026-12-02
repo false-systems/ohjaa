@@ -4,11 +4,13 @@
 //! The home delivers what its HEAD holds: a node takes effect only once it
 //! is committed there ([`crate::home::commit`]), so a file written into
 //! `mine/` by hand, or edited after it was committed, reaches no agent until
-//! a person decides it. One `git status` says which files differ from HEAD,
-//! and, only when one does, one `git cat-file --batch` reads what HEAD holds
-//! of each.
+//! a person decides it. What HEAD holds is read from HEAD itself, never from
+//! the index, so nothing the index says (an edit staged, or one git is told
+//! to look past with `assume-unchanged` or `skip-worktree`) passes for
+//! committed: one `git cat-file --batch` reads each folder's tree and each
+//! file in it, and a second, only when HEAD holds a file the folder no
+//! longer does, reads that one.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,56 +21,36 @@ use crate::process;
 /// How a file differs from what HEAD holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
-    /// HEAD holds no such file: it was never committed (untracked, ignored,
-    /// or only staged).
+    /// HEAD holds no such file: it was never committed.
     New,
-    /// HEAD holds the file, and the folder (or the index) holds another text.
+    /// HEAD holds the file, and the folder holds another text.
     Changed,
     /// HEAD holds the file, and the folder does not.
     Deleted,
 }
 
-/// One file that is not as HEAD holds it.
+/// One node file of a folder asked about: what HEAD holds of it, and what
+/// the folder holds now.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Differs {
-    pub change: Change,
-    /// HEAD's text of it, for [`Change::Changed`] and [`Change::Deleted`].
+pub struct File {
+    pub path: PathBuf,
+    /// HEAD's text; `None` when HEAD holds no such file.
     pub head: Option<String>,
+    /// The folder's text; `None` when the folder holds none, an error when
+    /// it cannot be read.
+    pub now: Option<std::result::Result<String, String>>,
 }
 
-/// What differs from HEAD under the paths asked about, by absolute path.
-#[derive(Debug, Default, Clone)]
-pub struct Snapshot {
-    /// False when the repository has no history yet: every file is new.
-    pub born: bool,
-    pub differs: BTreeMap<PathBuf, Differs>,
-    /// Folders git lists whole, HEAD holding nothing in them.
-    pub new_folders: Vec<PathBuf>,
-}
-
-/// What [`Snapshot::of`] says of a file in a folder HEAD holds nothing of.
-const NEW: Differs = Differs {
-    change: Change::New,
-    head: None,
-};
-
-impl Snapshot {
-    /// How `path` differs from HEAD; `None` when it is as HEAD holds it.
-    /// With no history, every file is new.
-    pub fn of(&self, path: &Path) -> Option<&Differs> {
-        if !self.born || self.new_folders.iter().any(|dir| path.starts_with(dir)) {
-            return Some(&NEW);
+impl File {
+    /// How the folder's file differs from HEAD's; `None` when it is as HEAD
+    /// holds it.
+    pub fn change(&self) -> Option<Change> {
+        match (&self.head, &self.now) {
+            (None, _) => Some(Change::New),
+            (Some(_), None) => Some(Change::Deleted),
+            (Some(head), Some(Ok(now))) if head == now => None,
+            (Some(_), Some(_)) => Some(Change::Changed),
         }
-        self.differs.get(path)
-    }
-
-    /// The files HEAD holds that the folder `dir` no longer does.
-    pub fn deleted_in<'a>(&'a self, dir: &'a Path) -> impl Iterator<Item = (&'a Path, &'a str)> {
-        self.differs.iter().filter_map(move |(path, differs)| {
-            let head = differs.head.as_deref()?;
-            (differs.change == Change::Deleted && path.parent() == Some(dir))
-                .then_some((path.as_path(), head))
-        })
     }
 }
 
@@ -76,7 +58,7 @@ impl Snapshot {
 /// encloses it), or the checkout a folder is in.
 #[derive(Debug, Clone, Copy)]
 pub enum Repository<'a> {
-    /// `<home>/.git`, with `<home>` its work tree.
+    /// `<home>/.git`.
     Home(&'a Path),
     /// The repository `git -C <root>` finds.
     Checkout(&'a Path),
@@ -89,148 +71,210 @@ impl Repository<'_> {
         }
     }
 
-    fn git(&self) -> Command {
-        let mut command = Command::new("git");
+    /// Whether there is a history to read: a home with no `.git` has none.
+    fn born(&self) -> bool {
         match self {
             Repository::Home(home) => {
-                command
-                    .arg("--git-dir")
-                    .arg(home.join(".git"))
-                    .arg("--work-tree")
-                    .arg(home);
+                let dot_git = home.join(".git");
+                dot_git.is_file() || dot_git.join("HEAD").exists()
             }
-            Repository::Checkout(root) => {
-                command.arg("-C").arg(root);
-            }
+            Repository::Checkout(_) => true,
         }
-        // Read only: no index refresh written, no fsmonitor started.
+    }
+
+    fn cat_file(&self, requests: &[String]) -> Result<Vec<Option<Object>>> {
+        let mut command = Command::new("git");
+        match self {
+            Repository::Home(home) => command.arg("--git-dir").arg(home.join(".git")),
+            Repository::Checkout(root) => command.arg("-C").arg(root),
+        };
         command
-            .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+            .args(["cat-file", "--batch"])
             .current_dir(self.root());
         for var in crate::gitconfig::REPO_ENV {
             command.env_remove(var);
         }
-        command
+        let input: String = requests
+            .iter()
+            .map(|request| format!("{request}\n"))
+            .collect();
+        let output = process::run(&mut command, Some(input.as_bytes()), process::LOCAL)
+            .context("cannot run git")?;
+        if !output.status.success() {
+            bail!("git cat-file failed: {}", output.failure_detail());
+        }
+        let objects = parse_batch(&output.stdout)?;
+        if objects.len() != requests.len() {
+            bail!(
+                "git cat-file answered {} of {} requests",
+                objects.len(),
+                requests.len()
+            );
+        }
+        Ok(objects)
     }
 }
 
-/// What differs from HEAD under `paths` (relative to the repository's root):
-/// one `git status`, and a `git cat-file --batch` when a file HEAD holds
-/// differs. A home with no `.git` has no history, and no git is run.
-pub fn read(repository: Repository, paths: &[String]) -> Result<Snapshot> {
+/// An object `git cat-file --batch` printed: its type, its bytes, and how
+/// long an object id is, in bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Object {
+    kind: String,
+    bytes: Vec<u8>,
+    id_len: usize,
+}
+
+/// The node files of each of `folders` (inside the repository's root), as
+/// HEAD holds them and as each folder holds them now, folder by folder,
+/// each in name order. A file is a `*.md` of the folder itself whose name
+/// does not begin with a dot ([`node_name`]). A home with no history holds
+/// none of them, and no git is run.
+pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Vec<File>> {
     let root = repository.root();
-    if let Repository::Home(home) = repository {
-        let dot_git = home.join(".git");
-        if !dot_git.is_file() && !dot_git.join("HEAD").exists() {
-            return Ok(Snapshot::default());
-        }
-    }
-    let mut status = repository.git();
-    status.args([
-        "status",
-        "--porcelain=v2",
-        "-z",
-        "--untracked-files=all",
-        // Each ignored file by name, not its folder.
-        "--ignored=traditional",
-        "--no-renames",
-        "--ignore-submodules=all",
-        "--",
-    ]);
-    status.args(paths);
-    let output = process::run(&mut status, None, process::LOCAL).context("cannot run git")?;
-    if !output.status.success() {
-        bail!("git status failed: {}", output.failure_detail());
-    }
-    let entries = parse_status(&output.stdout_text());
-    let mut snapshot = Snapshot {
-        born: true,
-        ..Snapshot::default()
+    let on_disk: Vec<Vec<String>> = folders.iter().map(|dir| names_in(dir)).collect();
+    let now = |path: &Path| match std::fs::read(path) {
+        Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| "not UTF-8".to_owned())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => Some(Err(error.to_string())),
     };
-    let mut wanted: Vec<(PathBuf, String)> = Vec::new();
-    for (relative, in_head) in entries {
-        let path = root.join(&relative);
-        if relative.ends_with('/') {
-            snapshot.new_folders.push(path);
-            continue;
-        }
-        let on_disk = path.exists();
-        let change = match (in_head, on_disk) {
-            (false, _) => Change::New,
-            (true, true) => Change::Changed,
-            (true, false) => Change::Deleted,
-        };
-        if change != Change::New && !relative.contains('\n') {
-            wanted.push((path.clone(), relative));
-        }
-        snapshot
-            .differs
-            .insert(path, Differs { change, head: None });
+    if !repository.born() {
+        return Ok(folders
+            .iter()
+            .zip(&on_disk)
+            .flat_map(|(dir, names)| {
+                names.iter().map(|name| {
+                    let path = dir.join(name);
+                    File {
+                        now: now(&path),
+                        path,
+                        head: None,
+                    }
+                })
+            })
+            .collect());
     }
-    if wanted.is_empty() {
-        return Ok(snapshot);
+    let relative = |path: &Path| -> String {
+        path.strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned()
+    };
+    // Each folder's tree, then each file the folder holds now.
+    let mut requests: Vec<String> = Vec::new();
+    for (dir, names) in folders.iter().zip(&on_disk) {
+        requests.push(format!("HEAD:{}", relative(dir)));
+        for name in names {
+            requests.push(format!("HEAD:{}", relative(&dir.join(name))));
+        }
     }
-    let mut cat = repository.git();
-    cat.args(["cat-file", "--batch"]);
-    let input: String = wanted
+    let blob = |object: Option<Object>| {
+        object
+            .filter(|object| object.kind == "blob")
+            .map(|object| String::from_utf8_lossy(&object.bytes).into_owned())
+    };
+    let mut answers = repository.cat_file(&requests)?.into_iter();
+    let mut files: Vec<File> = Vec::new();
+    for (dir, names) in folders.iter().zip(&on_disk) {
+        let tree = answers
+            .next()
+            .flatten()
+            .filter(|object| object.kind == "tree");
+        let held = tree
+            .map(|tree| tree_names(&tree))
+            .transpose()?
+            .unwrap_or_default();
+        let mut folder: Vec<File> = Vec::new();
+        for name in names {
+            let path = dir.join(name);
+            folder.push(File {
+                now: now(&path),
+                head: blob(answers.next().flatten()),
+                path,
+            });
+        }
+        // What HEAD holds that the folder no longer does: read below.
+        for name in held.iter().filter(|name| !names.contains(name)) {
+            folder.push(File {
+                path: dir.join(name),
+                head: None,
+                now: None,
+            });
+        }
+        folder.sort_by(|a, b| a.path.cmp(&b.path));
+        files.extend(folder);
+    }
+    let gone: Vec<usize> = files
         .iter()
-        .map(|(_, relative)| format!("HEAD:{relative}\n"))
+        .enumerate()
+        .filter(|(_, file)| file.head.is_none() && file.now.is_none())
+        .map(|(at, _)| at)
         .collect();
-    let output =
-        process::run(&mut cat, Some(input.as_bytes()), process::LOCAL).context("cannot run git")?;
-    if !output.status.success() {
-        bail!("git cat-file failed: {}", output.failure_detail());
-    }
-    for ((path, _), text) in wanted.iter().zip(parse_batch(&output.stdout)?) {
-        let differs = snapshot.differs.get_mut(path).expect("asked for it");
-        match text {
-            Some(text) => differs.head = Some(text),
-            // HEAD holds no such file after all (an unmerged one): new.
-            None => differs.change = Change::New,
+    if !gone.is_empty() {
+        let requests: Vec<String> = gone
+            .iter()
+            .map(|at| format!("HEAD:{}", relative(&files[*at].path)))
+            .collect();
+        for (at, object) in gone.iter().zip(repository.cat_file(&requests)?) {
+            files[*at].head = blob(object);
         }
+        // A name the tree holds that is no file after all holds nothing.
+        files.retain(|file| file.head.is_some() || file.now.is_some());
     }
-    Ok(snapshot)
+    Ok(files)
 }
 
-/// Each path `git status --porcelain=v2 -z` lists, and whether HEAD holds it.
-fn parse_status(text: &str) -> Vec<(String, bool)> {
-    let mut out = Vec::new();
-    let mut tokens = text.split('\0').filter(|token| !token.is_empty());
-    while let Some(token) = tokens.next() {
-        let (kind, rest) = token.split_once(' ').unwrap_or((token, ""));
-        match kind {
-            // `1 XY sub mH mI mW hH hI path`
-            "1" => {
-                let fields: Vec<&str> = rest.splitn(8, ' ').collect();
-                if let [_, _, _, _, _, head, _, path] = fields[..] {
-                    out.push((path.to_owned(), head.bytes().any(|byte| byte != b'0')));
-                }
-            }
-            // `2 XY sub mH mI mW hH hI Xscore path`, then the path it came
-            // from: renames are off, and one is taken as changed all the same.
-            "2" => {
-                let fields: Vec<&str> = rest.splitn(9, ' ').collect();
-                if let [_, _, _, _, _, head, _, _, path] = fields[..] {
-                    out.push((path.to_owned(), head.bytes().any(|byte| byte != b'0')));
-                }
-                tokens.next();
-            }
-            // `u XY sub m1 m2 m3 mW h1 h2 h3 path`: unmerged, HEAD asked.
-            "u" => {
-                if let Some(path) = rest.splitn(10, ' ').nth(9) {
-                    out.push((path.to_owned(), true));
-                }
-            }
-            "?" | "!" => out.push((rest.to_owned(), false)),
-            _ => {}
-        }
-    }
-    out
+/// The node file names of the folder `dir`, sorted.
+fn names_in(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| node_name(name))
+        .collect();
+    names.sort();
+    names
 }
 
-/// The text of each object `git cat-file --batch` printed, in order; `None`
-/// for one it says is missing.
-fn parse_batch(bytes: &[u8]) -> Result<Vec<Option<String>>> {
+/// Whether `name` can be a node's file name: a `*.md` whose name does not
+/// begin with a dot (an editor's or the system's, `.#x.md`, never a node:
+/// an id begins with a letter or a digit).
+pub fn node_name(name: &str) -> bool {
+    name.ends_with(".md") && !name.starts_with('.') && !name.contains('\n')
+}
+
+/// The node file names a tree object holds: each blob entry (a file, plain
+/// or executable) whose name can be a node's.
+fn tree_names(tree: &Object) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    let mut rest = tree.bytes.as_slice();
+    while !rest.is_empty() {
+        let space = rest
+            .iter()
+            .position(|byte| *byte == b' ')
+            .context("a tree entry without its mode")?;
+        let mode = String::from_utf8_lossy(&rest[..space]).into_owned();
+        rest = &rest[space + 1..];
+        let nul = rest
+            .iter()
+            .position(|byte| *byte == 0)
+            .context("a tree entry without its name's end")?;
+        let name = String::from_utf8_lossy(&rest[..nul]).into_owned();
+        rest = rest
+            .get(nul + 1 + tree.id_len..)
+            .context("a tree entry cut short")?;
+        if matches!(mode.as_str(), "100644" | "100755") && node_name(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// Each object `git cat-file --batch` printed, in order; `None` for one it
+/// says is missing.
+fn parse_batch(bytes: &[u8]) -> Result<Vec<Option<Object>>> {
     let mut out = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
@@ -241,19 +285,24 @@ fn parse_batch(bytes: &[u8]) -> Result<Vec<Option<String>>> {
             .context("git cat-file printed half a header")?;
         let header = String::from_utf8_lossy(&bytes[at..end]).into_owned();
         at = end + 1;
-        let fields: Vec<&str> = header.split(' ').collect();
-        match fields[..] {
-            [_, "blob", size] => {
-                let size: usize = size.parse().context("git cat-file printed no size")?;
-                let body = bytes
-                    .get(at..at + size)
-                    .context("git cat-file printed less than it said")?;
-                out.push(Some(String::from_utf8_lossy(body).into_owned()));
-                at += size + 1;
-            }
-            [.., "missing"] | [.., "ambiguous"] => out.push(None),
-            _ => bail!("git cat-file printed `{header}`"),
+        if header.ends_with(" missing") || header.ends_with(" ambiguous") {
+            out.push(None);
+            continue;
         }
+        let fields: Vec<&str> = header.split(' ').collect();
+        let [id, kind, size] = fields[..] else {
+            bail!("git cat-file printed `{header}`");
+        };
+        let size: usize = size.parse().context("git cat-file printed no size")?;
+        let body = bytes
+            .get(at..at + size)
+            .context("git cat-file printed less than it said")?;
+        out.push(Some(Object {
+            kind: kind.to_owned(),
+            bytes: body.to_vec(),
+            id_len: id.len() / 2,
+        }));
+        at += size + 1;
     }
     Ok(out)
 }
@@ -263,32 +312,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn status_says_which_paths_head_holds() {
-        let text = "1 .D N... 100644 100644 000000 28ce 28ce machine/m.md\0\
-                    1 .M N... 100644 100644 100644 587b 587b mine/a b.md\0\
-                    1 A. N... 000000 100644 100644 0000000000 b478 mine/s.md\0\
-                    ? mine/b.md\0! mine/ig.md\0\
-                    u UU N... 100644 100644 100644 100644 h1 h2 h3 mine/u.md\0";
-        assert_eq!(
-            parse_status(text),
-            [
-                ("machine/m.md".to_owned(), true),
-                ("mine/a b.md".to_owned(), true),
-                ("mine/s.md".to_owned(), false),
-                ("mine/b.md".to_owned(), false),
-                ("mine/ig.md".to_owned(), false),
-                ("mine/u.md".to_owned(), true),
-            ]
-        );
+    fn a_batch_is_read_object_by_object() {
+        let bytes = b"587b blob 2\nx\n\nHEAD:mine/no pe.md missing\n28ce blob 3\nm\nn\n";
+        let objects = parse_batch(bytes).unwrap();
+        let texts: Vec<Option<&[u8]>> = objects
+            .iter()
+            .map(|object| object.as_ref().map(|object| object.bytes.as_slice()))
+            .collect();
+        assert_eq!(texts, [Some(&b"x\n"[..]), None, Some(&b"m\nn"[..])]);
+        assert!(parse_batch(b"587b blob 9\nx\n").is_err());
     }
 
     #[test]
-    fn a_batch_is_read_object_by_object() {
-        let bytes = b"587b blob 2\nx\n\nHEAD:mine/nope.md missing\n28ce blob 3\nm\nn\n";
-        assert_eq!(
-            parse_batch(bytes).unwrap(),
-            [Some("x\n".to_owned()), None, Some("m\nn".to_owned())]
-        );
-        assert!(parse_batch(b"587b blob 9\nx\n").is_err());
+    fn a_tree_names_its_node_files() {
+        let id = [7u8; 20];
+        let mut bytes = Vec::new();
+        for (mode, name) in [
+            ("100644", "a.md"),
+            ("40000", "dir.md"),
+            ("100755", "b.md"),
+            ("100644", ".#c.md"),
+            ("120000", "link.md"),
+            ("100644", "notes.txt"),
+        ] {
+            bytes.extend(format!("{mode} {name}\0").as_bytes());
+            bytes.extend(id);
+        }
+        let tree = Object {
+            kind: "tree".to_owned(),
+            bytes,
+            id_len: 20,
+        };
+        assert_eq!(tree_names(&tree).unwrap(), ["a.md", "b.md"]);
+        let cut = Object {
+            bytes: tree.bytes[..tree.bytes.len() - 3].to_vec(),
+            ..tree
+        };
+        assert!(tree_names(&cut).is_err());
+    }
+
+    #[test]
+    fn a_file_differs_from_head_by_its_text() {
+        let file = |head: Option<&str>, now: Option<&str>| File {
+            path: PathBuf::from("/h/mine/x.md"),
+            head: head.map(str::to_owned),
+            now: now.map(|now| Ok(now.to_owned())),
+        };
+        assert_eq!(file(Some("a"), Some("a")).change(), None);
+        assert_eq!(file(Some("a"), Some("b")).change(), Some(Change::Changed));
+        assert_eq!(file(Some("a"), None).change(), Some(Change::Deleted));
+        assert_eq!(file(None, Some("a")).change(), Some(Change::New));
     }
 }

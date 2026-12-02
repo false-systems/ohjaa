@@ -1611,7 +1611,7 @@ fn every_command_stays_within_its_git_budget() {
     assert!(!started(&starts, "maintenance"), "{starts:#?}");
     budget("ohjaa apply (first run)", starts.len(), 1 + 3);
     // apply with nothing to change: git's global config, once, and what the
-    // home's history holds (`status`), once.
+    // home's history holds (`cat-file`), once.
     let (starts, output) = sandbox.git_starts(&mut ohjaa_here(&["apply"]));
     assert!(
         text(&output).0.contains("nothing to change"),
@@ -1619,7 +1619,7 @@ fn every_command_stays_within_its_git_budget() {
         text(&output).0
     );
     assert!(started(&starts, "--global"), "{starts:#?}");
-    assert!(started(&starts, "status"), "{starts:#?}");
+    assert!(started(&starts, "cat-file"), "{starts:#?}");
     budget("ohjaa apply (no change)", starts.len(), 2);
 
     // doctor: the same two; no clone is read.
@@ -1627,7 +1627,7 @@ fn every_command_stays_within_its_git_budget() {
     let (stdout, _) = text(&output);
     assert!(stdout.contains("ohjaa doctor: healthy"), "{stdout}");
     assert!(started(&starts, "--global"), "{starts:#?}");
-    assert!(started(&starts, "status"), "{starts:#?}");
+    assert!(started(&starts, "cat-file"), "{starts:#?}");
     budget("ohjaa doctor", starts.len(), 2);
 
     // brief in a clone: what the home's history holds, once; the repository
@@ -1638,7 +1638,7 @@ fn every_command_stays_within_its_git_budget() {
         stdout.contains("No knowledge recorded yet"),
         "{stdout}{stderr}"
     );
-    assert!(started(&starts, "status"), "{starts:#?}");
+    assert!(started(&starts, "cat-file"), "{starts:#?}");
     budget("ohjaa brief", starts.len(), 1);
 
     let over: Vec<_> = report
