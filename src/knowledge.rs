@@ -1480,7 +1480,9 @@ pub fn decision_message(action: &str, id: &str, outcome: &Outcome, why: Option<&
     let mut message = format!("{action} {id}: {title}\n\n{}, {scope}", node.kind.name());
     match action {
         "accept" => {
-            let _ = writeln!(message, ": current as of {}", node.as_of);
+            // What it is now: current, or, for an edit taken as it stands,
+            // the status the edit gave it.
+            let _ = writeln!(message, ": {} as of {}", node.status.name(), node.as_of);
             if !node.supersedes.is_empty() {
                 let _ = writeln!(message, "supersedes: {}", node.supersedes.join(", "));
             }
@@ -2539,6 +2541,31 @@ mod tests {
         }
         let (waiting, _) = pending(&sandbox.dirs, &load(&sandbox.dirs).unwrap()).unwrap();
         assert_eq!(waiting.len(), 2, "both still wait");
+    }
+
+    /// The commit of an accepted edit that retires a node says it is
+    /// retired, never that it became current.
+    #[test]
+    fn accepting_an_edit_that_retires_a_node_says_retired() {
+        let sandbox = Sandbox::new("retire-edit");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "old"))
+            .unwrap();
+        sandbox.accept("old", date("2026-09-01")).unwrap();
+        let file = sandbox.dirs.mine.join("old.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(
+            &file,
+            text.replace("status = \"current\"", "status = \"retired\""),
+        )
+        .unwrap();
+        let outcome = sandbox.accept("old", date("2026-09-24")).unwrap();
+        let message = decision_message("accept", "old", &outcome, None);
+        assert!(
+            message.contains("decision, mine: retired as of 2026-09-01"),
+            "{message}"
+        );
+        assert!(!message.contains("current"), "{message}");
     }
 
     #[test]
