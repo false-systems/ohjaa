@@ -449,7 +449,7 @@ pub fn apply(dry_run: bool) -> Result<i32> {
     // A node file the home's history does not hold as it is: the block
     // holds what the history holds, and apply is not done while it stays.
     for line in &unreviewed {
-        println!("ohjaa apply: not delivered as it is: {line}");
+        println!("ohjaa apply: not delivered: {line}");
     }
     let except = (!not_written.is_empty()).then(|| {
         format!(
@@ -464,14 +464,24 @@ pub fn apply(dry_run: bool) -> Result<i32> {
     } else {
         0
     };
+    let undelivered = (!unreviewed.is_empty()).then(|| {
+        format!(
+            "not done: {} knowledge file{} not delivered, named above",
+            unreviewed.len(),
+            if unreviewed.len() == 1 { "" } else { "s" }
+        )
+    });
 
     if steps.is_empty() {
-        match &except {
-            None => println!(
+        match (&except, &undelivered) {
+            (None, None) => println!(
                 "ohjaa apply: nothing to change; the workflow is applied from {}",
                 home.display()
             ),
-            Some(except) => println!("ohjaa apply: nothing else to change; {except}"),
+            (Some(except), _) => println!("ohjaa apply: nothing else to change; {except}"),
+            (None, Some(undelivered)) => {
+                println!("ohjaa apply: nothing else to change; {undelivered}")
+            }
         }
         return Ok(code);
     }
@@ -601,15 +611,17 @@ fn instruction_steps(record: &Record) -> Result<(Vec<Step>, Vec<String>, Vec<Str
     let crate::instructions::HomeKnowledge {
         compact,
         broken,
-        unreviewed,
+        mut unreviewed,
     } = crate::instructions::home_knowledge()?;
-    for broken in &broken {
-        eprintln!(
-            "ohjaa apply: warning: unreadable knowledge {}: {}; it is not in the agents' block",
+    // A node that cannot be read is not in the agents' block: apply is not
+    // done while it stays.
+    unreviewed.extend(broken.iter().map(|broken| {
+        format!(
+            "{}: cannot be read as a node ({}), so it is not in the agents' block: fix the file",
             broken.path.display(),
             broken.reason
-        );
-    }
+        )
+    }));
     if compact.more > 0 || compact.text.len() > crate::knowledge::DEFAULT_BUDGET {
         eprintln!(
             "ohjaa apply: warning: the knowledge for agents' own files (mine and machine) is over the {} bytes an \

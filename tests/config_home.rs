@@ -920,7 +920,7 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
     assert_eq!(output.status.code(), Some(4), "{stdout}{stderr}");
     assert!(
         stdout.contains(&format!(
-            "ohjaa apply: not delivered as it is: {}: not in the home's history, so no agent \
+            "ohjaa apply: not delivered: {}: not in the home's history, so no agent \
              gets it: decide it with `ohjaa review`, or remove the file",
             mine.join("short.md").display()
         )),

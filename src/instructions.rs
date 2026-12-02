@@ -432,7 +432,17 @@ pub fn home_knowledge() -> Result<HomeKnowledge> {
 /// partial instruction coverage are still shown, never treated as success.
 pub fn sync(concise: bool) -> Vec<String> {
     let compact = match home_knowledge() {
-        Ok(known) => known.compact,
+        Ok(known) => {
+            for broken in &known.broken {
+                eprintln!(
+                    "ohjaa: warning: {} cannot be read as a node ({}), so it is not in the \
+                     agents' block",
+                    broken.path.display(),
+                    broken.reason
+                );
+            }
+            known.compact
+        }
         Err(error) => {
             eprintln!("ohjaa: warning: the agents' instruction files are not rewritten: {error:#}");
             return Vec::new();

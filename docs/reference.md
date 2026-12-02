@@ -99,7 +99,9 @@ concepts mean.
 Exit codes mean the same everywhere: `0` done; `1` it could not run, or
 `check` found errors; `2` wrong usage; `3` refused; `4` done in part, or
 something could not be read. Ohjaa never shows a failed read as an empty
-result.
+result, or as done: a node that cannot be read is named by every command
+that reads it, and `list`, `brief`, `apply` and `doctor` exit 4 (`check`
+counts it an error).
 
 ## Agents propose, a person decides
 

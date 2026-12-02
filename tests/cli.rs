@@ -1550,3 +1550,58 @@ fn only_what_the_homes_history_holds_reaches_an_agent() {
     );
     fixture.cleanup();
 }
+
+/// A node that cannot be read is never shown as fine: every command that
+/// reads the knowledge names it, and none says it is done or healthy (exit
+/// 4; check, whose job it is, counts it an error, exit 1).
+#[test]
+fn an_unreadable_node_fails_every_command_that_reads_it() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("unreadable");
+    let repo = fixture.make_git_repo("work");
+    let mine = fixture.home_dir().join("mine");
+    fixture.node(&mine, "fine", "decision", "Fine.");
+    let bad = mine.join("bad.md");
+    fs::write(&bad, "+++\nid = \"bad\"\nkind = \"decision\"\n").unwrap();
+    fixture.commit_home(&bad);
+    let claude = fixture.dir.join("home/.claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    fs::write(&claude, "# Mine\n").unwrap();
+    let named = |text: &str| text.contains(&bad.display().to_string());
+    let identity = |command: &mut Command| {
+        command
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+    };
+    for (args, code_wanted) in [
+        (&["list"][..], 4),
+        (&["brief", "--knowledge-only"][..], 4),
+        (&["brief"][..], 4),
+        (&["apply"][..], 4),
+        (&["apply"][..], 4),
+        (&["doctor"][..], 4),
+        (&["check"][..], 1),
+    ] {
+        let mut command = fixture.ohjaa();
+        command.args(args).current_dir(&repo);
+        identity(&mut command);
+        let (stdout, stderr, code) = output_of(&mut command);
+        assert_eq!(code, Some(code_wanted), "{args:?}: {stdout}{stderr}");
+        assert!(
+            named(&stdout) || named(&stderr),
+            "{args:?}: {stdout}{stderr}"
+        );
+        assert!(
+            !stdout.contains("ohjaa doctor: healthy") && !stdout.contains("nothing to change;"),
+            "{args:?}: {stdout}"
+        );
+    }
+    assert!(fs::read_to_string(&claude)
+        .unwrap()
+        .contains("- decision: Fine."));
+    fixture.cleanup();
+}

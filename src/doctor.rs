@@ -43,6 +43,14 @@ fn check_instructions(found: &mut Findings) {
             for line in &known.unreviewed {
                 found.drift(format!("not delivered as it is: {line}"));
             }
+            for broken in &known.broken {
+                found.drift(format!(
+                    "{}: cannot be read as a node ({}), so it is not in the agents' block: fix \
+                     the file",
+                    broken.path.display(),
+                    broken.reason
+                ));
+            }
             known.compact
         }
         Err(error) => {

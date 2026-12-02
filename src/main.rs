@@ -117,8 +117,9 @@ enum Cmd {
         0  printed, or written\n  \
         1  it could not run, or a file could not be written\n",
         "  2  wrong usage: an argument that is not what it names\n",
-        "  4  printed, but not all of it could be seen: a knowledge file its history\n     \
-           does not hold as it is (agents get what the history holds), a --scope\n     \
+        "  4  printed, but not all of it could be seen: a knowledge file that cannot be\n     \
+           read, or that its history does not hold as it is (agents get what the\n     \
+           history holds), a --scope\n     \
            that is in no repository, a repository whose role toimija cannot say, or\n     \
            sessions toimija could list only in part; each is said"
     ))]
@@ -144,10 +145,10 @@ enum Cmd {
     #[command(after_help = concat!(
         "Exit codes:\n  \
         0  listed\n  \
-        1  it could not run, or a node file could not be read: each is named\n",
+        1  it could not run\n",
         "  2  wrong usage: an argument that is not what it names\n",
-        "  4  listed, but a node file is not as its history holds it: listed as the\n     \
-           history holds it, and named"
+        "  4  listed in part: a node file could not be read, or is not as its history\n     \
+           holds it (listed as the history holds it); each is named"
     ))]
     List {
         /// Include superseded and retired knowledge.
@@ -397,7 +398,8 @@ struct Briefed {
     /// are, said once after all the knowledge.
     source: Option<String>,
     /// Whether some knowledge could not be delivered as its file is: a file
-    /// its history does not hold as it is, each said on stderr.
+    /// that cannot be read, or one its history does not hold as it is, each
+    /// said on stderr.
     partial: bool,
 }
 
@@ -591,10 +593,17 @@ fn knowledge_briefing_for(
         (Some(lessons), Some(source)) => Some(format!("{lessons}\n{source}")),
         (lessons, source) => lessons.or(source),
     };
+    // A file that cannot be read, of what this briefing holds: a section of
+    // repo knowledge alone holds no mine or machine.
+    let personal = |path: &Path| path.starts_with(&dirs.mine) || path.starts_with(&dirs.machine);
+    let broken = loaded
+        .broken
+        .iter()
+        .any(|broken| !personal(&broken.path) || scopes.iter().any(|scope| *scope != Scope::Repo));
     Ok(Briefed {
         text: within.text,
         source,
-        partial: !unreviewed.is_empty(),
+        partial: !unreviewed.is_empty() || broken,
     })
 }
 
@@ -878,12 +887,11 @@ fn cmd_list(all: bool) -> Result<i32> {
     for line in &unreviewed {
         eprintln!("ohjaa: not listed as it is: {line}");
     }
-    Ok(if !loaded.broken.is_empty() {
-        1
-    } else if !unreviewed.is_empty() {
-        INCOMPLETE
-    } else {
+    // Something could not be read, or not as it is: listed in part.
+    Ok(if loaded.broken.is_empty() && unreviewed.is_empty() {
         0
+    } else {
+        INCOMPLETE
     })
 }
 
