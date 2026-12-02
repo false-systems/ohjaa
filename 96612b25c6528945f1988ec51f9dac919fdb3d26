@@ -1,0 +1,51 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "96612b25c6528945f1988ec51f9dac919fdb3d26",
+  "head": "1516e110c1b0b32a90265bbc86e0e753fe7f073d",
+  "base": "2888a9221cb8bb3daab28de3874d1056932bf7ec",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:357 A failed Git history read is reported only when a scope still has Markdown files on disk, so deleting the working-copy files and then losing access to Git can make `apply` replace the agents’ knowledge block with an empty one and exit 0."
+    },
+    {
+      "level": "blocking",
+      "text": "src/history.rs:158 Lossy UTF-8 decoding lets a committed node with invalid bytes in its body pass validation and reach agents with replacement characters."
+    },
+    {
+      "level": "blocking",
+      "text": "src/history.rs:213 A scope directory that cannot be read is treated as empty, so an unreadable directory containing only uncommitted nodes can make `list` and `check` exit 0 without reporting the failed scan."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1340 Accepting an edit that removes a successor’s only `supersedes` reference can leave its predecessor superseded with no successor, because validation discards the error attached to the predecessor."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1217 Rejecting a committed proposal whose commit fails leaves a working-copy deletion that `review` and `reject` both ignore, so the retry instruction cannot complete the rejection."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1490 A proposal filed under the old worktree path can still be accepted after the worktree is removed and its path recreated as an ordinary directory, leaving the accepted lesson under a key no checkout reads."
+    },
+    {
+      "level": "blocking",
+      "text": "src/gitconfig.rs:215 A plain directory with a `.git` folder containing only a `HEAD` file still passes repository detection, so `propose --repo` can file knowledge for a path Git rejects."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:602 The storage change leaves previously accepted lessons in `$XDG_STATE_HOME/ohjaa/lessons/` on disk but invisible to Ohjaa, and the reference gives existing users no cutover instructions."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796212791,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
