@@ -163,6 +163,10 @@ pub struct Snapshot {
     pub unreadable: Vec<(PathBuf, String)>,
     /// The folders HEAD holds in the parent [`read_beside`] asked about.
     pub held_folders: Vec<PathBuf>,
+    /// Each link met: a folder asked about, a folder above it inside the
+    /// repository, or a node file. Nothing is read through one: what HEAD
+    /// holds of what lies past it is read as it is.
+    pub links: Vec<PathBuf>,
 }
 
 /// The node files of each of `folders` (inside the repository's root), as
@@ -184,26 +188,48 @@ pub fn read_beside(
 ) -> Result<Snapshot> {
     let root = repository.root();
     let mut unreadable: Vec<(PathBuf, String)> = Vec::new();
-    let on_disk: Vec<Vec<String>> = folders
-        .iter()
-        .map(|dir| {
-            names_in(dir).unwrap_or_else(|why| {
+    let mut links: Vec<PathBuf> = Vec::new();
+    // Folders behind a link are not listed, and a node file that is one is
+    // not read: what HEAD holds of them is what is read.
+    let mut linked: Vec<PathBuf> = Vec::new();
+    let mut on_disk: Vec<Vec<String>> = Vec::new();
+    for dir in folders {
+        if let Some(link) = link_on_way(root, dir) {
+            if !links.contains(&link) {
+                links.push(link);
+            }
+            linked.push(dir.clone());
+            on_disk.push(Vec::new());
+            continue;
+        }
+        match names_in(dir) {
+            Ok((names, file_links)) => {
+                for name in file_links {
+                    links.push(dir.join(&name));
+                    linked.push(dir.join(name));
+                }
+                on_disk.push(names);
+            }
+            Err(why) => {
                 unreadable.push((dir.clone(), why));
-                Vec::new()
+                on_disk.push(Vec::new());
+            }
+        }
+    }
+    let blind = |path: &Path| {
+        linked.iter().any(|link| path == link)
+            || path.parent().is_some_and(|dir| {
+                linked.iter().any(|link| link == dir)
+                    || unreadable.iter().any(|(unread, _)| unread == dir)
             })
-        })
-        .collect();
-    let blind = |path: &Path| unreadable.iter().any(|(dir, _)| path.parent() == Some(dir));
-    let now = |path: &Path| match std::fs::read(path) {
-        Ok(bytes) => Some(Ok(bytes)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => Some(Err(error.to_string())),
     };
+    let now = |path: &Path| read_no_link(path);
     if !repository.born() {
         return Ok(Snapshot {
             files: unborn(folders, &on_disk, now),
             unreadable,
             held_folders: Vec::new(),
+            links,
         });
     }
     let relative = |path: &Path| -> String {
@@ -237,6 +263,7 @@ pub fn read_beside(
                 files: unborn(folders, &on_disk, now),
                 unreadable,
                 held_folders: Vec::new(),
+                links,
             });
         }
         bail!("its HEAD does not resolve to a commit");
@@ -298,8 +325,8 @@ pub fn read_beside(
             .collect();
         for (at, object) in gone.iter().zip(repository.cat_file(&requests)?) {
             files[*at].head = blob(object);
-            // A folder that could not be listed: its files taken as HEAD
-            // holds them, which is what is read either way.
+            // A folder that could not be listed, or a link: its files taken
+            // as HEAD holds them, which is what is read either way.
             if blind(&files[*at].path) {
                 files[*at].now = files[*at].head.clone().map(Ok);
             }
@@ -311,7 +338,50 @@ pub fn read_beside(
         files,
         unreadable,
         held_folders,
+        links,
     })
+}
+
+/// The first link on the way from `root` down to `path`, `path` itself
+/// included: the folders between them, or it. `None` past what exists, or
+/// when `path` is not inside `root`.
+pub fn link_on_way(root: &Path, path: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(root).ok()?;
+    let mut at = root.to_path_buf();
+    for part in rest.components() {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return Some(at),
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// The bytes of the file at `path`, never through a link: one is an error
+/// that says so; `None` when there is no such file.
+fn read_no_link(path: &Path) -> Option<std::result::Result<Vec<u8>, String>> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path);
+    let mut file = match opened {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Some(Err("is a link, which is not read".to_owned()))
+        }
+        Err(error) => return Some(Err(error.to_string())),
+    };
+    let mut bytes = Vec::new();
+    Some(
+        file.read_to_end(&mut bytes)
+            .map(|_| bytes)
+            .map_err(|error| error.to_string()),
+    )
 }
 
 /// The files of `folders` as a home with no history holds them: each one
@@ -337,26 +407,38 @@ fn unborn(
         .collect()
 }
 
-/// The node file names of the folder `dir`, sorted; none when there is no
-/// such folder, and why when it cannot be listed.
-fn names_in(dir: &Path) -> std::result::Result<Vec<String>, String> {
+/// The node file names of the folder `dir`, sorted, and apart those that
+/// are links; none when there is no such folder, and why when it cannot be
+/// listed.
+fn names_in(dir: &Path) -> std::result::Result<(Vec<String>, Vec<String>), String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), Vec::new()))
+        }
         Err(error) => return Err(error.to_string()),
     };
     let mut names: Vec<String> = Vec::new();
+    let mut links: Vec<String> = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| error.to_string())?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if node_name(&name) && entry.path().is_file() {
+        if !node_name(&name) {
+            continue;
+        }
+        // What the entry itself is: a link is never followed.
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_symlink() {
+            links.push(name);
+        } else if kind.is_file() {
             names.push(name);
         }
     }
     names.sort();
-    Ok(names)
+    links.sort();
+    Ok((names, links))
 }
 
 /// Whether `name` can be a node's file name: a `*.md` whose name does not

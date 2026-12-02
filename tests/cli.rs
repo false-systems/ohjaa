@@ -2073,6 +2073,178 @@ fn review_and_check_show_what_waits_in_every_repository_from_any_folder() {
     fixture.cleanup();
 }
 
+/// No link in the home is followed: `mine/`, `lessons/`, a clone's folder
+/// of lessons, a node file. Each is named as a link (exit 4: check too),
+/// nothing it leads to is read, delivered or offered for a decision.
+#[test]
+fn no_link_in_the_home_is_followed() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("links");
+    let repo = fixture.make_git_repo("work");
+    let root = fs::canonicalize(&fixture.dir).unwrap();
+    let outside = root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(
+        outside.join("outside-rule.md"),
+        hand_written("outside-rule", "Outside the home."),
+    )
+    .unwrap();
+    fs::write(
+        outside.join("outside-file.md"),
+        hand_written("outside-file", "Outside the home too."),
+    )
+    .unwrap();
+    let home = fixture.home_dir();
+    let machine = home.join("machine");
+    fixture.node(&machine, "kept", "decision", "Kept as decided.");
+    // A node file that is a link, and a whole scope's folder that is one.
+    std::os::unix::fs::symlink(
+        outside.join("outside-file.md"),
+        machine.join("outside-file.md"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&outside, home.join("mine")).unwrap();
+    let said = |text: &str, link: &Path| text.contains(&format!("{}: is a link", link.display()));
+    let links = [home.join("mine"), machine.join("outside-file.md")];
+    for (args, code) in [
+        (&["list"][..], 4),
+        (&["brief", "--knowledge-only"][..], 4),
+        (&["check"][..], 4),
+        (&["review", "--list"][..], 4),
+    ] {
+        let (stdout, stderr, got) = output_of(fixture.ohjaa().args(args).current_dir(&repo));
+        assert_eq!(got, Some(code), "{args:?}: {stdout}{stderr}");
+        for link in &links {
+            assert!(
+                said(&format!("{stdout}{stderr}"), link),
+                "{args:?} {link:?}: {stdout}{stderr}"
+            );
+        }
+        // Named, never read: neither what the folder link leads to nor the
+        // file link's text.
+        assert!(
+            !stdout.contains("Outside the home") && !stdout.contains("outside-rule"),
+            "{args:?}: {stdout}"
+        );
+    }
+    // `lessons/` itself, and this repository's folder in it, from outside
+    // and inside.
+    fs::remove_file(home.join("mine")).unwrap();
+    fs::remove_file(machine.join("outside-file.md")).unwrap();
+    let lessons = home.join("lessons");
+    std::os::unix::fs::symlink(&outside, &lessons).unwrap();
+    for cwd in [&fixture.dir, &repo] {
+        for (args, code) in [(&["review", "--list"][..], 4), (&["check"][..], 4)] {
+            let (stdout, stderr, got) = output_of(fixture.ohjaa_in(cwd).args(args));
+            assert_eq!(got, Some(code), "{args:?}: {stdout}{stderr}");
+            assert!(
+                said(&format!("{stdout}{stderr}"), &lessons),
+                "{args:?}: {stdout}{stderr}"
+            );
+            assert!(!stdout.contains("outside-"), "{args:?}: {stdout}");
+        }
+    }
+    fs::remove_file(&lessons).unwrap();
+    fs::create_dir_all(&lessons).unwrap();
+    let own = fixture.lessons_of(&repo);
+    std::os::unix::fs::symlink(&outside, &own).unwrap();
+    for args in [&["review", "--list"][..], &["check"][..], &["list"][..]] {
+        let (stdout, stderr, got) = output_of(fixture.ohjaa().args(args).current_dir(&repo));
+        assert_eq!(got, Some(4), "{args:?}: {stdout}{stderr}");
+        assert!(
+            said(&format!("{stdout}{stderr}"), &own),
+            "{args:?}: {stdout}{stderr}"
+        );
+        assert!(!stdout.contains("outside-"), "{args:?}: {stdout}");
+    }
+    fixture.cleanup();
+}
+
+/// A folder of proposals that cannot be listed is a gap: review and check
+/// name it and say the queue is partial (4), never empty.
+#[test]
+fn a_folder_of_proposals_that_cannot_be_listed_is_a_gap() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("proposals-gap");
+    let beta = fixture.make_git_repo("beta");
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&fixture.dir)
+            .args([
+                "propose",
+                "--scope",
+                "repo",
+                "--repo",
+                beta.to_str().unwrap(),
+            ])
+            .args([
+                "--id",
+                "beta-proposal",
+                "--kind",
+                "lesson",
+                "--origin",
+                "a test",
+            ])
+            .arg("A proposal."),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let repos = fixture.dir.join("state/ohjaa/proposals/repo");
+    let clone = fs::read_dir(&repos)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    for folder in [&clone, &repos] {
+        make_mode(folder, 0o000);
+        let runs = [
+            output_of(fixture.ohjaa_in(&fixture.dir).args(["review", "--list"])),
+            output_of(fixture.ohjaa_in(&fixture.dir).arg("check")),
+        ];
+        make_mode(folder, 0o755);
+        for (stdout, stderr, code) in runs {
+            assert_eq!(code, Some(4), "{}: {stdout}{stderr}", folder.display());
+            assert!(
+                format!("{stdout}{stderr}")
+                    .contains(&format!("{}: cannot be listed", folder.display())),
+                "{}: {stdout}{stderr}",
+                folder.display()
+            );
+            assert!(!stdout.contains("nothing is waiting"), "{stdout}");
+        }
+    }
+    fixture.cleanup();
+}
+
+/// check keeps exit 1 for a file it cannot read, and says its waiting
+/// count is partial, naming what it did not read.
+#[test]
+fn checks_waiting_count_says_it_is_partial_and_what_was_not_read() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("partial-count");
+    let repo = fixture.make_git_repo("work");
+    let waiting = fixture.dir.join("state/ohjaa/proposals/mine");
+    fs::create_dir_all(&waiting).unwrap();
+    fs::write(waiting.join("half.md"), "+++\nid = \"half\"\n").unwrap();
+    waiting_proposal(&waiting, "whole", "A whole proposal.");
+    let (stdout, _, code) = output_of(fixture.ohjaa().arg("check").current_dir(&repo));
+    assert_eq!(code, Some(1), "{stdout}");
+    assert!(
+        stdout.contains(&format!(
+            ", 1 waiting for a decision (partial: not read: {}),",
+            waiting.join("half.md").display()
+        )),
+        "{stdout}"
+    );
+    fixture.cleanup();
+}
+
 /// A lesson of another repository whose committed text cannot be read is
 /// said from any folder: review and check never list what waits as if it
 /// were all.
@@ -2120,10 +2292,15 @@ fn a_lesson_that_cannot_be_read_in_any_repository_is_said_from_any_folder() {
     }
     assert!(!stdout.contains("nothing is waiting"), "{stdout}");
     let (stdout, stderr, code) = output_of(fixture.ohjaa_in(&fixture.dir).arg("check"));
+    // The file it cannot read is an error; each link is named a link.
     assert_eq!(code, Some(1), "{stdout}{stderr}");
-    for path in [&bad, &dangling, &linked] {
+    assert!(
+        stdout.contains(&format!("error    {}: ", bad.display())),
+        "{stdout}"
+    );
+    for path in [&dangling, &linked] {
         assert!(
-            stdout.contains(&format!("error    {}: ", path.display())),
+            stdout.contains(&format!("link     {}: is a link", path.display())),
             "{stdout}"
         );
     }

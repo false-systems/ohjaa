@@ -197,7 +197,10 @@ shown whole, as a proposal is.
   home where they run (mine, machine, the repository it runs in); only when
   none is, the one among every other repository's lessons. Two of one id
   there are refused, naming their repositories: decide them with `ohjaa
-  review`, or in the repository.
+  review`, or in the repository. So is any, not done (exit 4), while a
+  folder of lessons it would search, or a file of that name, cannot be read.
+- A folder of proposals that cannot be listed is a gap: review names it and
+  exits 4, never an empty queue.
 - The final summary counts the decisions and the proposals still waiting.
 - `review --list` is read-only.
 - Unreadable proposals make the review incomplete (exit 4), never an empty
@@ -264,6 +267,12 @@ and so does apply. Decisions made at once become one commit each, in turn.
   `applied.toml`. The home holds no `.gitignore`. A `.DS_Store`, an editor's
   swap file or a file of your own beside them is never committed. A file
   whose name begins with a dot is never read as a node.
+
+No link in the home is followed: `mine/`, `machine/`, `lessons/`, a clone's
+folder of lessons, or a node file. Each is named as a link, and every command
+that reads the knowledge exits 4; what the home's history holds of what lies
+past it is read, nothing through it, nothing past it is offered for a
+decision, and no decision writes or removes through one (not done, exit 4).
 
 A home whose `.git` is a file (a worktree) keeps the lock in the folder that
 file names. A linked worktree keeps the allowlist there too, as
@@ -606,7 +615,10 @@ Check also counts and names what waits for a decision, from any folder, as
 `ohjaa review --list` does: a `waiting` line each, labelled the same way, and
 the summary's count. A node file of the home not as its history holds it,
 in any repository's lessons too, is an `edit` line, a lesson's with its
-repository, and check then exits 4.
+repository, and check then exits 4. So does a folder it cannot list (an
+`unread` line) or a link (a `link` line); a file it cannot read stays an
+error (exit 1). Whatever it could not read, the count says it is partial and
+names it: `3 waiting for a decision (partial: not read: <path>)`.
 
 A flag never hides a node. The briefing shows the node with the flag beside
 it. `check --strict` exits non-zero on flags too, not only on errors. Ohjaa
@@ -709,8 +721,7 @@ Git is slow to start, so ohjaa counts the git processes it starts.
 - `review` and `check` read every repository's lessons in the home with
   that same one process, never one a repository: two more only when a
   repository's folder there was removed whole, which the history still
-  holds. A folder of `lessons/` that is a link is not followed: it is said,
-  as what cannot be read.
+  holds.
 - The agents' instruction files are read and written without git.
 - `brief` and `lessons` find the repository from its layout, and ask git
   only when the layout does not say.

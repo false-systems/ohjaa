@@ -190,12 +190,28 @@ fn decode_repo(name: &str) -> PathBuf {
     PathBuf::from(format!("/{}", name.replace("%2F", "/").replace("%25", "%")))
 }
 
-/// A file that could not be read as a node, and why.
+/// What could not be read, and why.
 #[derive(Debug, Clone)]
 pub struct Broken {
     pub path: PathBuf,
     pub reason: String,
+    pub kind: Unread,
 }
+
+/// What kind of thing a [`Broken`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// A file whose text cannot be read as a node.
+    File,
+    /// A folder that cannot be listed: what is in it is not known.
+    Folder,
+    /// A link, which ohjaa neither reads nor writes through.
+    Link,
+}
+
+/// What is said of a link in the home.
+pub const LINK_REASON: &str = "is a link: ohjaa reads and writes nothing through it, and reads \
+                               what the home's history holds of what lies past it";
 
 /// A change ohjaa refuses to make: a person-only decision attempted without a
 /// person, or a result that would not hold together. Exit code 3, distinct
@@ -397,14 +413,18 @@ impl Loaded {
     }
 }
 
-fn markdown_files(dir: &Path) -> Result<Vec<PathBuf>> {
+fn markdown_files(dir: &Path) -> std::result::Result<Vec<PathBuf>, String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error).with_context(|| format!("cannot read {}", dir.display())),
+        Err(error) => return Err(error.to_string()),
     };
+    let entries = entries
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<std::io::Result<Vec<PathBuf>>>()
+        .map_err(|error| error.to_string())?;
     let mut files: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .into_iter()
         .filter(|path| {
             path.is_file()
                 && path
@@ -461,6 +481,15 @@ pub fn load_everywhere(dirs: &Dirs) -> Result<Loaded> {
 /// kind cannot be told (a link that leads nowhere, say), with why; none
 /// when there is no such folder, and why when it cannot be listed.
 fn lesson_folders(lessons: &Path) -> std::result::Result<(Vec<PathBuf>, Vec<Broken>), String> {
+    // `lessons/` itself a link: nothing past it is listed.
+    if std::fs::symlink_metadata(lessons).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        let link = Broken {
+            path: lessons.to_path_buf(),
+            reason: LINK_REASON.to_owned(),
+            kind: Unread::Link,
+        };
+        return Ok((Vec::new(), vec![link]));
+    }
     let entries = match std::fs::read_dir(lessons) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -475,6 +504,7 @@ fn lesson_folders(lessons: &Path) -> std::result::Result<(Vec<PathBuf>, Vec<Brok
         reason: format!(
             "{why}: whether a repository's lessons there wait for a decision cannot be told"
         ),
+        kind: Unread::Folder,
     };
     for entry in entries {
         let entry = entry.map_err(|error| error.to_string())?;
@@ -485,10 +515,11 @@ fn lesson_folders(lessons: &Path) -> std::result::Result<(Vec<PathBuf>, Vec<Brok
         // lie outside the home: a failure is never "not a folder".
         match entry.file_type() {
             Ok(kind) if kind.is_dir() => folders.push(entry.path()),
-            Ok(kind) if kind.is_symlink() => unknown.push(cannot(
-                entry.path(),
-                "is a link, and what it leads to is not read as the home's".to_owned(),
-            )),
+            Ok(kind) if kind.is_symlink() => unknown.push(Broken {
+                path: entry.path(),
+                reason: LINK_REASON.to_owned(),
+                kind: Unread::Link,
+            }),
             Ok(_) => {}
             Err(error) => unknown.push(cannot(entry.path(), format!("cannot be read ({error})"))),
         }
@@ -523,6 +554,7 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
                     "cannot be listed ({why}): whether a repository's lessons wait for a \
                      decision cannot be told"
                 ),
+                kind: Unread::Folder,
             }),
         }
     }
@@ -537,6 +569,7 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
         mut files,
         mut unreadable,
         held_folders,
+        mut links,
     } = match history::read_beside(home, &dirs_only, parent) {
         Ok(snapshot) => snapshot,
         Err(error) => {
@@ -557,6 +590,7 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             Ok(more) => {
                 files.extend(more.files);
                 unreadable.extend(more.unreadable);
+                links.extend(more.links);
                 others.extend(removed);
             }
             Err(error) => {
@@ -565,18 +599,24 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             }
         }
     }
-    for (dir, why) in unreadable {
-        let elsewhere = others.contains(&dir);
-        let broken = Broken {
-            reason: format!(
-                "cannot be read ({why}): what the home's history holds of it is read, and \
-                 whether a file there is an edit no decision made cannot be told"
-            ),
-            path: dir,
-        };
-        if elsewhere {
+    let unread_folders = unreadable.into_iter().map(|(dir, why)| Broken {
+        reason: format!(
+            "cannot be read ({why}): what the home's history holds of it is read, and \
+             whether a file there is an edit no decision made cannot be told"
+        ),
+        path: dir,
+        kind: Unread::Folder,
+    });
+    let link_entries = links.into_iter().map(|link| Broken {
+        path: link,
+        reason: LINK_REASON.to_owned(),
+        kind: Unread::Link,
+    });
+    for broken in unread_folders.chain(link_entries) {
+        // Another repository's, or of the knowledge read here.
+        if others.iter().any(|dir| broken.path.starts_with(dir)) {
             loaded.elsewhere_broken.push(broken);
-        } else {
+        } else if !loaded.broken.iter().any(|b| b.path == broken.path) {
             loaded.broken.push(broken);
         }
     }
@@ -626,6 +666,7 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
                         "what the home's history holds of it cannot be read as a node \
                          ({reason}), so whether it waits for a decision cannot be told"
                     ),
+                    kind: Unread::File,
                 }),
                 None => {}
             }
@@ -653,6 +694,7 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
                 Some(Err(reason)) => loaded.broken.push(Broken {
                     path: path.clone(),
                     reason,
+                    kind: Unread::File,
                 }),
                 None => {}
             }
@@ -1420,53 +1462,71 @@ impl Pending {
 pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken>)> {
     let mut found = Vec::new();
     let mut broken = Vec::new();
-    let mut take =
-        |scope: Scope, repo: Option<PathBuf>, dir: &Path, found: &mut Vec<Pending>| -> Result<()> {
-            for path in markdown_files(dir)? {
-                match read_node(&path) {
-                    Ok(node) => found.push(Pending {
-                        scope,
-                        repo: repo.clone(),
-                        path,
-                        node,
-                        edit: None,
-                    }),
-                    Err(reason) => broken.push(Broken { path, reason }),
-                }
-            }
-            Ok(())
+    // A folder of proposals that cannot be listed is a gap, said: never an
+    // empty queue.
+    let gap = |dir: &Path, why: String| Broken {
+        path: dir.to_path_buf(),
+        reason: format!("cannot be listed ({why}): what waits there for a decision cannot be told"),
+        kind: Unread::Folder,
+    };
+    let mut take = |scope: Scope, repo: Option<PathBuf>, dir: &Path, found: &mut Vec<Pending>| {
+        let files = match markdown_files(dir) {
+            Ok(files) => files,
+            Err(why) => return broken.push(gap(dir, why)),
         };
+        for path in files {
+            match read_node(&path) {
+                Ok(node) => found.push(Pending {
+                    scope,
+                    repo: repo.clone(),
+                    path,
+                    node,
+                    edit: None,
+                }),
+                Err(reason) => broken.push(Broken {
+                    path,
+                    reason,
+                    kind: Unread::File,
+                }),
+            }
+        }
+    };
     for scope in [Scope::Mine, Scope::Machine] {
-        take(scope, None, &dirs.proposals.join(scope.name()), &mut found)?;
+        take(scope, None, &dirs.proposals.join(scope.name()), &mut found);
     }
     let repo_proposals = dirs.proposals.join(Scope::Repo.name());
-    if let Ok(entries) = std::fs::read_dir(&repo_proposals) {
-        let mut repos: Vec<PathBuf> = entries
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| path.is_dir())
-            .collect();
-        repos.sort();
-        for dir in repos {
-            let name = dir
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            // Filed by clone; one filed by a worktree, by the clone it is
-            // of. One whose folder is gone keeps the name it was filed by:
-            // a folder above it is no clone of it.
-            // Filed by a clone's git directory, as it is; by a checkout,
-            // as the clone it is of. Never by a folder above it: one filed
-            // by what is no repository now (gone, a plain folder, a `.git`
-            // without its HEAD) keeps its own name.
-            let filed = decode_repo(&name);
-            let clone = if clone_is_here(&filed) {
-                filed
-            } else {
-                crate::gitconfig::common_dir_in(&filed).unwrap_or(filed)
-            };
-            take(Scope::Repo, Some(clone), &dir, &mut found)?;
+    let repos = match std::fs::read_dir(&repo_proposals) {
+        Ok(entries) => entries
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<PathBuf>>>()
+            .map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error.to_string()),
+    };
+    match repos {
+        Ok(mut repos) => {
+            repos.retain(|path| path.is_dir());
+            repos.sort();
+            for dir in repos {
+                let name = dir
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                // Filed by a clone's git directory, as it is; by a checkout,
+                // as the clone it is of. Never by a folder above it: one filed
+                // by what is no repository now (gone, a plain folder, a `.git`
+                // without its HEAD) keeps its own name.
+                let filed = decode_repo(&name);
+                let clone = if clone_is_here(&filed) {
+                    filed
+                } else {
+                    crate::gitconfig::common_dir_in(&filed).unwrap_or(filed)
+                };
+                take(Scope::Repo, Some(clone), &dir, &mut found);
+            }
         }
+        Err(why) => broken.push(gap(&repo_proposals, why)),
     }
     let repo_of = |scope: Scope| (scope == Scope::Repo).then(|| dirs.repo_clone()).flatten();
     let nodes = loaded
@@ -1536,6 +1596,7 @@ fn waiting_in<'a>(
             Some(Err(reason)) => broken.push(Broken {
                 path: edit.path.clone(),
                 reason: reason.clone(),
+                kind: Unread::File,
             }),
             None => {}
         }
@@ -1681,6 +1742,22 @@ fn check_fits(
 
 fn write_atomic(path: &Path, text: &str) -> Result<()> {
     write_bytes_atomic(path, text.as_bytes())
+}
+
+/// Refuse to write or remove anything at `paths` through a link in the
+/// home: a folder on the way there, or the file itself. Not done (exit 4):
+/// nothing is written.
+fn refuse_links<'a>(dirs: &Dirs, paths: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    for path in paths {
+        if let Some(link) = history::link_on_way(&dirs.home, path) {
+            return Err(NotDone(format!(
+                "nothing is decided: {} is a link, and ohjaa writes nothing through it",
+                link.display()
+            ))
+            .into());
+        }
+    }
+    Ok(())
 }
 
 fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -1852,6 +1929,24 @@ fn one_pending(dirs: &Dirs, loaded: &Loaded, which: Which) -> Result<Pending> {
     }
     // A file here that cannot be read may be the one named so: another
     // repository's is not taken in its place.
+    // A folder of lessons that cannot be read, or is a link, may hold the
+    // one meant: none is taken from another repository in its place.
+    let blind: Vec<String> = loaded
+        .elsewhere_broken
+        .iter()
+        .chain(&loaded.broken)
+        .filter(|b| b.kind != Unread::File && b.path.starts_with(&dirs.lessons))
+        .map(|b| format!("{} ({})", b.path.display(), b.reason))
+        .collect();
+    if !blind.is_empty() {
+        return Err(NotDone(format!(
+            "nothing is decided: `{id}` is not waiting where this runs, and these folders of \
+             lessons, which may hold it, cannot be read: {}; fix them, or decide with `ohjaa \
+             review`",
+            blind.join("; ")
+        ))
+        .into());
+    }
     // A file of that name that cannot be read, here or in another
     // repository, may be the one meant: none is taken in its place.
     let named_so =
@@ -1991,6 +2086,12 @@ pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
             ));
         }
     }
+    refuse_links(
+        dirs,
+        [path.as_path(), pending.path.as_path()]
+            .into_iter()
+            .chain(replaced_files.iter().map(PathBuf::as_path)),
+    )?;
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let mut outcome = Outcome::default();
     write_atomic(&path, &fk::to_text(&node))?;
@@ -2029,6 +2130,7 @@ pub fn reject(dirs: &Dirs, which: Which) -> Result<Outcome> {
         repo: pending.repo.clone(),
         ..Outcome::default()
     };
+    refuse_links(dirs, [pending.path.as_path()])?;
     match &pending.edit {
         Some((_, Some(head))) => {
             write_bytes_atomic(&pending.path, head)?;
@@ -2080,6 +2182,7 @@ fn amend(
     let repo = (located.scope == Scope::Repo)
         .then(|| dirs.repo_clone())
         .flatten();
+    refuse_links(dirs, [path.as_path()])?;
     // A file deleted by hand is written back, as decided.
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
@@ -2657,6 +2760,76 @@ mod tests {
                 &["commit", "-q", "-m", "gone", "--", &named],
             );
         }
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), edited);
+    }
+
+    /// No decision writes or removes through a link in the home: a scope's
+    /// folder that is one stops it (not done), and what it leads to is
+    /// left as it was.
+    #[test]
+    fn no_decision_writes_through_a_link_in_the_home() {
+        let sandbox = Sandbox::new("no-write-through");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "kept"))
+            .unwrap();
+        sandbox.accept("kept", date("2026-09-24")).unwrap();
+        let outside = sandbox.root.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        // `mine/` moved away and a link left in its place.
+        std::fs::rename(&sandbox.dirs.mine, outside.join("mine")).unwrap();
+        std::os::unix::fs::symlink(outside.join("mine"), &sandbox.dirs.mine).unwrap();
+        let before = std::fs::read_to_string(outside.join("mine/kept.md")).unwrap();
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "fresh"))
+            .unwrap();
+        for error in [
+            accept(&sandbox.dirs, Which::Id("fresh"), date("2026-10-01")).unwrap_err(),
+            retire(&sandbox.dirs, "kept", "gone", date("2026-10-01")).unwrap_err(),
+        ] {
+            assert!(error.downcast_ref::<NotDone>().is_some(), "{error:#}");
+            assert!(
+                format!("{error:#}")
+                    .contains(&format!("{} is a link", sandbox.dirs.mine.display())),
+                "{error:#}"
+            );
+        }
+        assert!(!outside.join("mine/fresh.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(outside.join("mine/kept.md")).unwrap(),
+            before
+        );
+    }
+
+    /// An id not found where a decision runs is not taken from another
+    /// repository while any folder of lessons it would search cannot be
+    /// read: it may wait there.
+    #[test]
+    fn an_id_is_not_taken_elsewhere_while_a_folder_of_lessons_cannot_be_read() {
+        let sandbox = Sandbox::new("folder-unread-id");
+        let other = sandbox.root.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        git(&other, &["init", "-q"]);
+        let mut proposal = sandbox.proposal(Scope::Repo, "twin");
+        proposal.repo = Some(other.clone());
+        sandbox.propose(proposal).unwrap();
+        sandbox.accept("twin", date("2026-09-24")).unwrap();
+        let theirs = accepted_dir(&sandbox.dirs.lessons, &other).join("twin.md");
+        let edited = std::fs::read_to_string(&theirs)
+            .unwrap()
+            .replace("Knowledge", "Edited");
+        std::fs::write(&theirs, &edited).unwrap();
+        let hidden = sandbox.dirs.lessons.join("Hidden%2F.git");
+        std::os::unix::fs::symlink(sandbox.root.join("nowhere"), &hidden).unwrap();
+        let outside = Dirs {
+            repo_root: None,
+            ..sandbox.dirs.clone()
+        };
+        let error = accept(&outside, Which::Id("twin"), date("2026-10-01")).unwrap_err();
+        assert!(error.downcast_ref::<NotDone>().is_some(), "{error:#}");
+        assert!(
+            format!("{error:#}").contains(&hidden.display().to_string()),
+            "{error:#}"
+        );
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), edited);
     }
 

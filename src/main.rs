@@ -1191,7 +1191,11 @@ fn unreadable_for_review(
     broken: Vec<knowledge::Broken>,
 ) -> Vec<knowledge::Broken> {
     let mut all = broken;
-    all.extend(loaded.broken.iter().cloned());
+    for broken in &loaded.broken {
+        if !all.iter().any(|b| b.path == broken.path) {
+            all.push(broken.clone());
+        }
+    }
     all
 }
 
@@ -1589,15 +1593,34 @@ fn own_commands() -> Vec<String> {
         .collect()
 }
 
+/// One of check's lines for what could not be read: an `error` for a file
+/// (whether it is one), an `unread` folder or a `link`, gaps in what is
+/// known.
+fn say_unread(dirs: &Dirs, broken: &knowledge::Broken) -> bool {
+    let line = unreadable_line(dirs, broken);
+    match broken.kind {
+        knowledge::Unread::File => println!("error    {line}"),
+        knowledge::Unread::Folder => println!("unread   {line}"),
+        knowledge::Unread::Link => println!("link     {line}"),
+    }
+    broken.kind == knowledge::Unread::File
+}
+
 fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
     let dirs = dirs()?;
     // Every repository's lessons beside, for what waits there: only this
     // repository's knowledge, mine and machine are checked.
     let loaded = knowledge::load_everywhere(&dirs)?;
     let mut errors = 0;
+    // A file that cannot be read is an error; a folder that cannot be
+    // listed, or a link, a gap in what is known: each said for what it is.
+    let mut gaps = 0;
     for broken in &loaded.broken {
-        println!("error    {}: {}", broken.path.display(), broken.reason);
-        errors += 1;
+        if say_unread(&dirs, broken) {
+            errors += 1;
+        } else {
+            gaps += 1;
+        }
     }
     if let Some(line) = knowledge::unread_line(&loaded, &dirs) {
         println!("error    {line}");
@@ -1676,13 +1699,30 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
             .chain(loaded.elsewhere.iter().flat_map(|there| &there.unreviewed))
             .any(|edit| edit.path == path)
     };
+    let said_already = |path: &Path| loaded.broken.iter().any(|b| b.path == path);
     for broken in broken_proposals
         .iter()
-        .filter(|broken| !edited(&broken.path))
+        .filter(|broken| !edited(&broken.path) && !said_already(&broken.path))
     {
-        println!("error    {}", unreadable_line(&dirs, broken));
-        errors += 1;
+        if say_unread(&dirs, broken) {
+            errors += 1;
+        } else {
+            gaps += 1;
+        }
     }
+    // What the waiting count could not see: everything not read.
+    let mut not_read: Vec<String> = Vec::new();
+    for broken in loaded.broken.iter().chain(&broken_proposals) {
+        let path = broken.path.display().to_string();
+        if !not_read.contains(&path) {
+            not_read.push(path);
+        }
+    }
+    let partial = if not_read.is_empty() {
+        String::new()
+    } else {
+        format!(" (partial: not read: {})", not_read.join(", "))
+    };
     // Each waiting for a decision, named as `ohjaa review --list` names it.
     for pending in &waiting {
         println!("waiting  {}", waiting_label(pending));
@@ -1713,7 +1753,8 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
         println!("budget   this repository's briefing: {size} of {budget} bytes");
     }
     println!(
-        "summary  {current} current, {} waiting for a decision, {errors} error(s), {} flag(s){}",
+        "summary  {current} current, {} waiting for a decision{partial}, {errors} error(s), {} \
+         flag(s){}",
         waiting.len(),
         flags.len() + over,
         briefing
@@ -1723,7 +1764,7 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
     Ok(
         if errors > 0 || (strict && (!flags.is_empty() || over > 0)) {
             1
-        } else if !unreviewed.is_empty() {
+        } else if !unreviewed.is_empty() || gaps > 0 {
             INCOMPLETE
         } else {
             0
