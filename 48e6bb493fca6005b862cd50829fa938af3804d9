@@ -1,0 +1,51 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "48e6bb493fca6005b862cd50829fa938af3804d9",
+  "head": "f00f0eed5abb77b3241f32e574f1907560f28264",
+  "base": "2888a9221cb8bb3daab28de3874d1056932bf7ec",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/history.rs:70 Treating a missing `.git/HEAD` as an uninitialized home lets `apply` replace existing instruction blocks with empty ones even when the home still contains refs and objects."
+    },
+    {
+      "level": "blocking",
+      "text": "src/history.rs:265 The second batch resolves `HEAD` again, so a commit between the two reads can mix node versions or silently drop a node from the snapshot."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1328 `propose --repo` can write a proposal after the target repository’s history read fails because the unread-history check covers only the launch repository."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1649 Accepting a proposal for another clone removes its queue entry before the commit succeeds, and after a failed commit `review` from the original checkout cannot find the edit left in the other clone’s lesson directory."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1682 Rejecting a committed proposal can remove a node referenced by another committed node and commit the resulting dangling reference without checking the set."
+    },
+    {
+      "level": "blocking",
+      "text": "tests/terminal.rs:560 The new test helper runs `git add` and `git commit` with the caller’s `GIT_OBJECT_DIRECTORY` still set, so tests can write objects outside their sandbox."
+    },
+    {
+      "level": "look",
+      "text": "src/knowledge.rs:580 In a chain where B supersedes A and retired C supersedes B, `check` flags B alone even though neither A nor B has a current successor."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:609 The migration commands assume the destination already has its own Git repository, which older installations that accepted only repository lessons may lack."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796214232,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
