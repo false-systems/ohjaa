@@ -1361,3 +1361,56 @@ fn every_commands_help_lists_its_exit_codes() {
     }
     fixture.cleanup();
 }
+
+/// `--repo` names the repository of a repo proposal: one that is no
+/// repository is refused, and so is `--repo` beside a scope that belongs
+/// to none. Both are wrong usage, and nothing waits.
+#[test]
+fn propose_refuses_a_repo_that_is_not_one_and_a_repo_for_mine_or_machine() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("propose-repo");
+    let repo = fixture.make_git_repo("widget");
+    let missing = fixture.dir.join("no/such/repo");
+    let plain = fixture.dir.join("plain");
+    fs::create_dir_all(&plain).unwrap();
+    for (scope, at, said) in [
+        ("repo", missing.clone(), "is not a folder"),
+        ("repo", repo.join("not-there"), "is not a folder"),
+        ("repo", plain.clone(), "is not inside a git repository"),
+        (
+            "mine",
+            repo.clone(),
+            "a mine proposal belongs to no repository",
+        ),
+        (
+            "machine",
+            repo.clone(),
+            "a machine proposal belongs to no repository",
+        ),
+    ] {
+        let (stdout, stderr, code) = output_of(
+            fixture
+                .ohjaa_in(&plain)
+                .args(["propose", "--scope", scope, "--id", "a-rule"])
+                .args(["--kind", "lesson", "--origin", "a test", "--repo"])
+                .arg(&at)
+                .arg("A rule."),
+        );
+        assert_eq!(code, Some(2), "{scope} {}: {stdout}{stderr}", at.display());
+        assert!(stderr.contains(said), "{stderr}");
+    }
+    assert!(!fixture.dir.join("state/ohjaa/proposals").exists());
+    // A folder inside the repository names it.
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&plain)
+            .args(["propose", "--scope", "repo", "--id", "a-rule"])
+            .args(["--kind", "lesson", "--origin", "a test", "--repo"])
+            .arg(repo.join(".toimija"))
+            .arg("A rule."),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.cleanup();
+}

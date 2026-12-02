@@ -99,7 +99,9 @@ ohjaa review
 - `ohjaa propose` writes a proposal to `proposals/` in the state folder,
   **outside every repository**. An agent's draft never lands in a shared
   repository by itself. The body can come from stdin (`-`). `--repo <path>`
-  names the repository of a repo proposal when it is not the current one.
+  names the repository of a repo proposal when it is not the current one: a
+  folder in it. A path in no repository, and `--repo` with `mine` or
+  `machine`, are wrong usage.
 - `ohjaa review`, `accept`, `reject`, `retire` and `confirm` refuse to run
   unless stdin and stdout are terminals. That is the whole check: it refuses
   an agent run without a terminal, as agents usually run, and proves no

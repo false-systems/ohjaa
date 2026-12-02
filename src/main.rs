@@ -180,7 +180,8 @@ enum Cmd {
         /// A fact that must stay true: `command:<name>` or `path:<path>` (repeatable).
         #[arg(long = "holds-while", value_parser = predicate_value)]
         holds_while: Vec<String>,
-        /// For repo scope: the repository, when not the current one.
+        /// For repo scope only: a folder of the repository, when not the
+        /// current one.
         #[arg(long, value_name = "PATH")]
         repo: Option<PathBuf>,
         /// What an agent should know. `-` reads it from stdin.
@@ -855,11 +856,24 @@ fn cmd_propose(
     } else {
         body.join(" ")
     };
+    // `--repo` names the repository of a repo proposal, and only that.
+    let repo = match (scope, repo) {
+        (Scope::Repo, Some(path)) => Some(repository_named(path)?),
+        (_, Some(_)) => {
+            return Err(Usage(format!(
+                "--repo names the repository of a repo proposal; a {} proposal belongs to no \
+                 repository: leave --repo out",
+                scope.name()
+            ))
+            .into())
+        }
+        (_, None) => None,
+    };
     let dirs = dirs()?;
     let loaded = knowledge::load(&dirs)?;
     let proposal = Proposal {
         scope,
-        repo: repo.map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())),
+        repo,
         id: id.to_owned(),
         kind,
         body,
@@ -872,6 +886,21 @@ fn cmd_propose(
     println!("proposed {id}: waiting for a person to accept it");
     eprintln!("ohjaa: {}", path.display());
     Ok(0)
+}
+
+/// The root of the repository `path`, a folder in it, names: a path that is
+/// no folder, or a folder in no repository, is wrong usage.
+fn repository_named(path: &Path) -> Result<PathBuf> {
+    if !path.is_dir() {
+        return Err(Usage(format!("--repo {} is not a folder", path.display())).into());
+    }
+    let (root, _) = gitconfig::repo_at(path).map_err(|_| {
+        Usage(format!(
+            "--repo {} is not inside a git repository",
+            path.display()
+        ))
+    })?;
+    Ok(std::fs::canonicalize(&root).unwrap_or(root))
 }
 
 fn report(outcome: &Outcome) {
