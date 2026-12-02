@@ -599,7 +599,11 @@ Everything is under `$XDG_STATE_HOME/ohjaa`:
 |---|---|---|
 | `proposals/` | proposals waiting for a person: `mine/`, `machine/`, and `repo/<clone>/`, by the clone's common git directory, so a worktree removed before its proposal is decided takes nothing with it | the proposals are lost |
 
-Accepted knowledge is in the home, never in the state folder.
+Accepted knowledge is in the home, never in the state folder. An ohjaa
+before this one kept accepted repo knowledge in the state folder's
+`lessons/<clone>/`, which this one does not read: to keep it, move each
+`lessons/<clone>/` folder into the home's `lessons/`, then commit it there
+(`git -C ~/.config/ohjaa add lessons && git -C ~/.config/ohjaa commit`).
 
 ### Few git processes
 
