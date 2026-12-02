@@ -1,0 +1,1721 @@
+{
+  "schema": "sykli-receipt.v1",
+  "contract_hash": "7f2e087807ec375cd470bcb3ef759c43a8532d23df906691a569e3cc318a0440",
+  "lock_digest": "8bb850f48312f14b8afb8e9f918bcd39d1caffe317597b96f55474477eccfa9e",
+  "started_at_ms": 1796222279643,
+  "subject": {
+    "repository": "/Users/yair/projects/_worktrees/ohjaa-review-everything",
+    "tree_oid": "5884df7eb37f8953f9c95641509435a56d55d12d",
+    "inputs_digest": "5a27f7a3e69320b5cb810b6b4e9b0fb1b54f982d04f1f202e6b0f45e8faccb8d",
+    "head_tree_oid": "5884df7eb37f8953f9c95641509435a56d55d12d",
+    "dirty": false
+  },
+  "tasks": [
+    {
+      "name": "fmt",
+      "command": "cargo fmt --check",
+      "runtime_fingerprint": "shell:/bin/sh:sha256:f338dc2ba97328cb8aa29c57a348abf3267de71ef42ee1adf293b179542f2962:env:sha256:f86467ca2c40add47d13e37a4dddd22d24e5b87b332f7195f5041af05b4d51b6:rust:sha256:0271f1bb56b66f188d8f1bb3b634b44d5a7aa99bb25773dfd4c5fc735b6b06d5",
+      "exit_code": 0,
+      "started_at_ms": 1796222279872,
+      "duration_ms": 156,
+      "stdout": "",
+      "stdout_truncated": false,
+      "stdout_bytes_dropped": 0,
+      "stderr": "",
+      "stderr_truncated": false,
+      "stderr_bytes_dropped": 0,
+      "stdout_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_digests": {},
+      "outcome": "passed",
+      "importable": true,
+      "class": null,
+      "retryable": false,
+      "source": "task",
+      "error": null,
+      "provenance": null,
+      "inputs": {
+        ".gitattributes": {
+          "sha256": "951f2a3027e8c03d49d3ad477111bd233aacc0733bb219a20293c0fae7e70c1b",
+          "mode": 0,
+          "object": "100644 ba0ba0c94a94b5809e3f15dd014d5099ae2f6835"
+        },
+        ".github/workflows/ci.yml": {
+          "sha256": "1c2f974477042028b3d42ef7b2c390fc8f433379405a6b6787da3cbb94fd8e40",
+          "mode": 0,
+          "object": "100644 4c634de19b88bc888842d44f5c37a61a61669094"
+        },
+        ".github/workflows/release.yml": {
+          "sha256": "6ea70c9c32274d130033bce98971d8d054560dcd03b7e0a9d4f5780a62801ad9",
+          "mode": 0,
+          "object": "100644 9a99b42db3474a23ca713030053f6a8c9eb9d9d8"
+        },
+        ".gitignore": {
+          "sha256": "16c27870de0eded08477f17e13d3dd9f6d51e34bdfe2b469247aa5b1ea128b9a",
+          "mode": 0,
+          "object": "100644 8553398898a99a9f505f85b90ca03fe3d4f5f08f"
+        },
+        ".toimija/repo.yaml": {
+          "sha256": "5d2bb5e227ec841c4e51c2cb1eaa374829fae2b85e3a6966be4fd0e77012434d",
+          "mode": 0,
+          "object": "100644 53f8b968c145d14d4911b3d0174208a49b6c9ef2"
+        },
+        "AGENTS.md": {
+          "sha256": "f70d16fad2d3f26923aa0857a81ebe5e563c5e51ca3cd8860bf675d65e9eebbb",
+          "mode": 0,
+          "object": "100644 2f13bafdd2048093959c1a50fecad9649a4c95a4"
+        },
+        "CLAUDE.md": {
+          "sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49",
+          "mode": 0,
+          "object": "100644 43c994c2d3617f947bcb5adf1933e21dabe46bb5"
+        },
+        "Cargo.lock": {
+          "sha256": "6b53628e95989ae7a99d3e24153aa0417f0d85439afa4d633deb8ca95227e1d6",
+          "mode": 0,
+          "object": "100644 6f3b0ca580f31e6273ecf5db5db1690136e6a8ef"
+        },
+        "Cargo.toml": {
+          "sha256": "80eebb191d299e26f4b0dfa6776e92ec0724158693c88e524104fdad4530d124",
+          "mode": 0,
+          "object": "100644 c1854a05777d154d2bca48e046fb97054fef9ba9"
+        },
+        "LICENSE": {
+          "sha256": "58785fba262d6b8f74f7f0ed9a3c94769bd75d9f88a20d6223977134cf118efc",
+          "mode": 0,
+          "object": "100644 bc7b079a19756d059329c94f45b32f63555b4141"
+        },
+        "README.md": {
+          "sha256": "5cb6648aeca94ff68b4a56d2f7c9ed2e3bc566242c3d2d1d6455385acbe853b5",
+          "mode": 0,
+          "object": "100644 d2c3cc90696b98db7891157dac97b8e7ca11170b"
+        },
+        "crates/knowledge-node/Cargo.toml": {
+          "sha256": "6c0b94be48150fef42999214ccd94ece82155eecdb3c0e47694d097b62619c1b",
+          "mode": 0,
+          "object": "100644 1d18e64e39a634151663e3c01242a59fc98cfae0"
+        },
+        "crates/knowledge-node/src/lib.rs": {
+          "sha256": "8b0755dce92d9b3e55b70909299d6360e820cea48323f311841b5d305957776e",
+          "mode": 0,
+          "object": "100644 e862fac27b48999112f6dae3c5db47fd636ba8c7"
+        },
+        "crates/knowledge-node/tests/conformance.rs": {
+          "sha256": "2ec9e7801bbbcae2d57f7283f253a4ea0eb7beb10c50e30a73353ef74217822d",
+          "mode": 0,
+          "object": "100644 63fc575698d46e00e3919d5c2e9d594fe718bd2f"
+        },
+        "docs/assets/loop.svg": {
+          "sha256": "4e3d6cb8242493613742344f22977727d5d3100e95600fe5496e7803bdca73ce",
+          "mode": 0,
+          "object": "100644 1052a73d1a6444c5323c9ca92c11d0a401ffd5ee"
+        },
+        "docs/assets/ohjaa.svg": {
+          "sha256": "31553adc998c1df82a429f0bb84c0583f5285989b131be3e9ad3905e3314367f",
+          "mode": 0,
+          "object": "100644 f42ea7d0945ac587af487598b323ed14126c56a6"
+        },
+        "docs/assets/see-it.svg": {
+          "sha256": "eb857ba70ba0c32c820308cdcf8a9cdb9844df36e29b7c31f2dbb65659ce1bea",
+          "mode": 0,
+          "object": "100644 a12c2c9f600f6e0bf58330838ae9179f1c69b0ed"
+        },
+        "docs/knowledge-node-v1.md": {
+          "sha256": "f1862499e09986a81bddf6ad775968a91df0ff74f92a6a8b9ef8b34767873143",
+          "mode": 0,
+          "object": "100644 86729d41b1984dddb9070fd964a970eef8682878"
+        },
+        "docs/ontology.md": {
+          "sha256": "4b4a010ced5f746c434c7e6a9aa75e97d3062488029bd1464cf53db514969578",
+          "mode": 0,
+          "object": "100644 0b37a4cfa84918c0eda9d28e487a6042e4dcc28a"
+        },
+        "docs/reference.md": {
+          "sha256": "e313e182fd0ceb9beea56e032ab2242bb4821a1eea8ddad5ccacf8149145cb26",
+          "mode": 0,
+          "object": "100644 63cbb05064b0a949bd1981cc5a593e9de4161681"
+        },
+        "fixtures/knowledge-node.v1/nodes/Bad_Id.md": {
+          "sha256": "c3f036b0bebcf3f63b2f52518391ac89605c68e541dc374ac63614b45c9e6c8b",
+          "mode": 0,
+          "object": "100644 def94b8c4f9361904c8745ddab868b797d3235c3"
+        },
+        "fixtures/knowledge-node.v1/nodes/bad-reference-id.md": {
+          "sha256": "1fa7a874a8031b09a7ccf1c624b30ac842af95a1629367f665049bf5997c67c9",
+          "mode": 0,
+          "object": "100644 a2dd699cdf1b463b709712764b44e6b59e14d89e"
+        },
+        "fixtures/knowledge-node.v1/nodes/blank-origin.md": {
+          "sha256": "2cf0dbb9bee1c6a6b8ec8f1b0afccf79018db608d358f2984a750a2a812f39bb",
+          "mode": 0,
+          "object": "100644 e0849de810a257ad87e7ee8668a958fcb86ebeb0"
+        },
+        "fixtures/knowledge-node.v1/nodes/broken-toml.md": {
+          "sha256": "bbcd63a2160277704bf920b69ae13b5c656fab3ad0a8dd43c48a06c6fe246f10",
+          "mode": 0,
+          "object": "100644 79405cb6e2acd67ae8b37e3ff194c3ba8f430c43"
+        },
+        "fixtures/knowledge-node.v1/nodes/crlf-line-endings.md": {
+          "sha256": "85e5ffb69113d2ecb8a4bf4185c1f1d41b0bffe82a9bdade205755a58ce70b96",
+          "mode": 0,
+          "object": "100644 82fc1f507f88749bb516cd8cbd50072a0b736d45"
+        },
+        "fixtures/knowledge-node.v1/nodes/date-with-time.md": {
+          "sha256": "96bdf1e08916ccb5c88ad9c5808883da371ebae5bd145a2c4ac141c1b59146d6",
+          "mode": 0,
+          "object": "100644 98ef5ee69b6b62eb0813dfc063d66649b1e5aae9"
+        },
+        "fixtures/knowledge-node.v1/nodes/delimiter-in-body.md": {
+          "sha256": "faf375b0cdc2fe611781ff8f5126399b964db2b539de594d4a273b6ca9d37aca",
+          "mode": 0,
+          "object": "100644 dc0dbdc9bf8e7cb333b587f608f6a2f056010bb8"
+        },
+        "fixtures/knowledge-node.v1/nodes/double-supersede.md": {
+          "sha256": "1ee78515fffc9171df549afe14fd1670a2c0b3942fa3dcda9848930dfa2e1ac8",
+          "mode": 0,
+          "object": "100644 c88857812d297432c7417aed14f07d4f3fe0aadb"
+        },
+        "fixtures/knowledge-node.v1/nodes/empty-origin.md": {
+          "sha256": "ae4bb261a3d7d9124106c48f801306c418beb14f071c11bbac961264b46dadca",
+          "mode": 0,
+          "object": "100644 011acc8addd846b3c022c839a49b7e95346979a3"
+        },
+        "fixtures/knowledge-node.v1/nodes/escaping-path.md": {
+          "sha256": "42e8c657faa08c482442aac1403e494b3799f133ef0d104955199ddc94ca4e8c",
+          "mode": 0,
+          "object": "100644 701d22d87da389d8a139edbbf69b7e255eb73422"
+        },
+        "fixtures/knowledge-node.v1/nodes/every-field.md": {
+          "sha256": "e46142abb8c390fee82d73e3c15e0d60be27dcac30a7e83e531c213a3bde41e1",
+          "mode": 0,
+          "object": "100644 383156e113fcf851d120e85ac1da94dd8f7e36cd"
+        },
+        "fixtures/knowledge-node.v1/nodes/expected.toml": {
+          "sha256": "c18da2b8cfd24459d09cbbb3e0aa7cea5bf8f159cc632b5cf6a1c9a66cd4d3ea",
+          "mode": 0,
+          "object": "100644 5b664e956f952a22ea78a7401bacaccdf8f366a3"
+        },
+        "fixtures/knowledge-node.v1/nodes/file-name.md": {
+          "sha256": "b3ca4c4940b406b7e8550139514f744a0014631b710d564c1f56e5d6f96b97a6",
+          "mode": 0,
+          "object": "100644 da3ea576747d78d0b8f0d1085e02ddde1eade09c"
+        },
+        "fixtures/knowledge-node.v1/nodes/id-as-number.md": {
+          "sha256": "f47e8afd35573a215149ced87d0580777126dedf8744c8a8cdb82efe0b93f3c6",
+          "mode": 0,
+          "object": "100644 3a2c634d0787b3549bb22595c20fd075dbac8203"
+        },
+        "fixtures/knowledge-node.v1/nodes/impossible-date.md": {
+          "sha256": "95d9be57f0eb2296892658de0dc6183e809f2a4ff037c77d5221456596be9ff0",
+          "mode": 0,
+          "object": "100644 c64396f4cb3aba54382c45557a99ca98a701c151"
+        },
+        "fixtures/knowledge-node.v1/nodes/leading-blank-line.md": {
+          "sha256": "d9f548d2d7ddd3f2859cb8bc3abab2e4cd498256b184247db517b024f79bcfd8",
+          "mode": 0,
+          "object": "100644 e8610669bf905dbd31fd8c4c7a058c715ab2c955"
+        },
+        "fixtures/knowledge-node.v1/nodes/lima-for-linux.md": {
+          "sha256": "167c9576e55ec3276bf61cd6f3d1fe1f9ae15b78a7517c6b56a8de19667ae3e7",
+          "mode": 0,
+          "object": "100644 4cd4cd9ce2b2dda924fc75b8b51057dc8d43eaab"
+        },
+        "fixtures/knowledge-node.v1/nodes/no-body.md": {
+          "sha256": "4b1d25338b41fd8a8e2f8eb3e223014c6db783d34091bd6d277c4fa4eda2d27c",
+          "mode": 0,
+          "object": "100644 5c4020569e1b3f526081fa1a9a3efd0301da16d1"
+        },
+        "fixtures/knowledge-node.v1/nodes/no-frontmatter.md": {
+          "sha256": "f1a560f652cbd9ab35b7f03f595f5e351c2e22a662b5951188d45e67d0df362a",
+          "mode": 0,
+          "object": "100644 542e56de287c5afa7967d11b4812fe69bc21191f"
+        },
+        "fixtures/knowledge-node.v1/nodes/no-origin.md": {
+          "sha256": "3abd7b4bebafbc18750a97c87ebffdb1876ce2c3f01d286d07f6562bb945a6b9",
+          "mode": 0,
+          "object": "100644 225e5766a9a1a420642b86f7a28781e0aeed5383"
+        },
+        "fixtures/knowledge-node.v1/nodes/origin-as-string.md": {
+          "sha256": "98e1474b6ddf4d5e467083a4e3a8718981e2dd6d8aee9d552bf37b9ed04683fb",
+          "mode": 0,
+          "object": "100644 abafd2c1a051de767bc0d447dd4f93ffa95a6b35"
+        },
+        "fixtures/knowledge-node.v1/nodes/quoted-date.md": {
+          "sha256": "dec9d62382d9acb55a0489a586eae5dbfe0db7288b9254d24716a65efe9dd5f5",
+          "mode": 0,
+          "object": "100644 1f877c4b7dfb581a23029798868685c8c3406242"
+        },
+        "fixtures/knowledge-node.v1/nodes/rust-elixir-only.md": {
+          "sha256": "7b5a07c5aedb85fdc6399be71e7ebcfd87e6d2e1fea6de9f6fdf06b5c1f6dfdc",
+          "mode": 0,
+          "object": "100644 a73fd2ccef1920d3dc4cb0062a3b8fc867f722e3"
+        },
+        "fixtures/knowledge-node.v1/nodes/self-supersede.md": {
+          "sha256": "f748b26262137a78d10e06205755ac1d997e9640ffa19a7f1acea6e3fada7e7b",
+          "mode": 0,
+          "object": "100644 a9af4de043ecaca499cee3db73c4e412fce033c3"
+        },
+        "fixtures/knowledge-node.v1/nodes/typo-field.md": {
+          "sha256": "de6a60665a2b469a1b15b3c9034e93a37848226923f1c26cf0a5afcfc05cefb0",
+          "mode": 0,
+          "object": "100644 8dfd98520bd43f759c946783824f4fe50547aebc"
+        },
+        "fixtures/knowledge-node.v1/nodes/unclosed.md": {
+          "sha256": "539cfff6613978aaaa5d2f4f3a33fa1682c478be0833608d99d8104326ab3e1f",
+          "mode": 0,
+          "object": "100644 00e6f9aba1b46933563e9d659a8b5b6acdbe33de"
+        },
+        "fixtures/knowledge-node.v1/nodes/unknown-kind.md": {
+          "sha256": "7d97c74b0894268804656a7fbf7016452b108adcffb6edc259028aca9fef1bdc",
+          "mode": 0,
+          "object": "100644 8d3ac9416bc1faf0c15229249b142009d54f0011"
+        },
+        "fixtures/knowledge-node.v1/nodes/unknown-status.md": {
+          "sha256": "80aebf7b3e7b6b58bd763295c780a39018012977fbf9d1f73bd665472af2990c",
+          "mode": 0,
+          "object": "100644 f24d3e195d49839420d56597aa838a0ce5165381"
+        },
+        "fixtures/knowledge-node.v1/sets/cross-scope-supersedes/expected.toml": {
+          "sha256": "04da1bb3e99b94ceeed9ae7d77a79e5687adad121002f5eaf718c43552f9b1f2",
+          "mode": 0,
+          "object": "100644 516bed55a148bfff52f99dba7823f78770bf8492"
+        },
+        "fixtures/knowledge-node.v1/sets/cross-scope-supersedes/mine/my-override.md": {
+          "sha256": "c5fb000d34b493f05c289065438eaf9bc6fcf8e88ffa8e33494681f7e642a024",
+          "mode": 0,
+          "object": "100644 2e538de431c585da9e60ed209ae86401997e34bb"
+        },
+        "fixtures/knowledge-node.v1/sets/cross-scope-supersedes/ours/team-decision.md": {
+          "sha256": "6f78905d64879758fa313c5effbfe888ff1c132e70bd55d0d6cb8b63bbe43394",
+          "mode": 0,
+          "object": "100644 fc00a068dd11074c4ace7239cca2f078d12503a4"
+        },
+        "fixtures/knowledge-node.v1/sets/cycle/expected.toml": {
+          "sha256": "357d3b6b5a49f4d1f65b864ac301cf2e5c4d60d2fc44504c84d60fee8d1f6a2d",
+          "mode": 0,
+          "object": "100644 949b83109d0a5ce43d3a4ebb0fff62a3b57cd46f"
+        },
+        "fixtures/knowledge-node.v1/sets/cycle/ours/first.md": {
+          "sha256": "efc7d319e4109f56f7f4bea77e9c8a8173837a5db461ae917c3c9acaa2e8ed3f",
+          "mode": 0,
+          "object": "100644 edb9e1e3a43f6438049bc9583f49e7d473b94852"
+        },
+        "fixtures/knowledge-node.v1/sets/cycle/ours/second.md": {
+          "sha256": "3eaa9b9fd685518c88cc0a46c5fbb1cf0c9be8a55e5f61d40dc50211d529f27f",
+          "mode": 0,
+          "object": "100644 e14ae137d16b49c3e03318836a61d934d6dad098"
+        },
+        "fixtures/knowledge-node.v1/sets/dangling/expected.toml": {
+          "sha256": "a54e1ff13e2bf5709db39d53c42833f5bcbf7cfa5900586d16114143fd46f8fc",
+          "mode": 0,
+          "object": "100644 1180590698909120c92e54e39cf85954064eca0b"
+        },
+        "fixtures/knowledge-node.v1/sets/dangling/ours/points-nowhere.md": {
+          "sha256": "6b785d59a643945f04e50f00c0a99e49dbc46c22485e9187233934216c9f8bae",
+          "mode": 0,
+          "object": "100644 98a7e31eccdbc948545f40c6d4a577e934c6f845"
+        },
+        "fixtures/knowledge-node.v1/sets/duplicate-id/expected.toml": {
+          "sha256": "733296f657f86e90bb4fca5fab86068ae59826f62bbfd5fc1be799387081dc20",
+          "mode": 0,
+          "object": "100644 38c5c091f2ee7181f6624fa651b93aca99520b20"
+        },
+        "fixtures/knowledge-node.v1/sets/duplicate-id/mine/same-name.md": {
+          "sha256": "04893782fb1ec581cd3310d531c7d16aa5a56ae1773b93e262f0c0c9f0eb64b9",
+          "mode": 0,
+          "object": "100644 098a7352e959af4ba21c53514690dd2d63dfb51f"
+        },
+        "fixtures/knowledge-node.v1/sets/duplicate-id/ours/same-name.md": {
+          "sha256": "04893782fb1ec581cd3310d531c7d16aa5a56ae1773b93e262f0c0c9f0eb64b9",
+          "mode": 0,
+          "object": "100644 098a7352e959af4ba21c53514690dd2d63dfb51f"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/expected.toml": {
+          "sha256": "239fbadd6fd9aeba7b2a62fc3fffc55e6d5dd7f6adcd81a8654e071d78373da0",
+          "mode": 0,
+          "object": "100644 9802f0122cfd7807c970f600d15bd9ba09ff185d"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/machine/lima-for-linux.md": {
+          "sha256": "0313bfebe9164987b0cc16f36bf27590eb9df0906dc12076fe994313d3d2d172",
+          "mode": 0,
+          "object": "100644 2b077dff7f543ff9f66465a05c5dc5b29c29e8ee"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/mine/answer-first.md": {
+          "sha256": "e3aaaa2c0701696a8038c403cfa3ef9fc965c679492dc97225a00e824eb8b9e1",
+          "mode": 0,
+          "object": "100644 b6bd6fd9fcc8c0aace8e27c43584970efec1f137"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/mine/replace-rust.md": {
+          "sha256": "77956e9e67d72cd808164a30df763b6f215c716f34c92384a69f58a572649578",
+          "mode": 0,
+          "object": "100644 bc2fae95763ac88c731359e6283fe95cfdaef6f7"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/lessons-from-reverts.md": {
+          "sha256": "f2535d580d4f9635ec58881b87cd94806388f04a7d6c638e8209b26c710a9acb",
+          "mode": 0,
+          "object": "100644 0ebe730e4b441bc117e924700209b186fb9ea675"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/plain-english.md": {
+          "sha256": "5fffefcc2252f1ee1ad81f2813987d56f0737ba77b99fc60c87edec9e78cfef4",
+          "mode": 0,
+          "object": "100644 35c2624f8ff17eecd33c08c2dac4739729d17727"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/rust-elixir-only.md": {
+          "sha256": "393d2c16a4ce45aa00192f967790385c44be8bbe54c62d6565bf1116522eb237",
+          "mode": 0,
+          "object": "100644 e2d058f6b46cf3c4e2634406fe4003d0d14f257f"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/use-cell.md": {
+          "sha256": "fc7303d10b8ebcd98b3547376fd75c36cfd9275e84a543753a25e0c4b381c2e7",
+          "mode": 0,
+          "object": "100644 c5c3f215304b1f02e06050a9c6c5d9b57696a7f2"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/use-widget.md": {
+          "sha256": "1bd7e210c009ed637dffc15a72f1efad5a75a6c4a05af0fa89faa92c7d3d276f",
+          "mode": 0,
+          "object": "100644 7f28af3847e0430cd5c229bfc0d76cdb1ed29f62"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/repo/old-ci-runner.md": {
+          "sha256": "b53a8992d0217514bc644aaabbeb318c5fbc0991a3ff31eddb5351e26118b35f",
+          "mode": 0,
+          "object": "100644 35cf755fe6a46329052dad24d829547d38d30d1e"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/repo/try-sqlite.md": {
+          "sha256": "6992c87285e687808ccfff298c3c7ec6b1c355f764c68067695ba433317f810e",
+          "mode": 0,
+          "object": "100644 1d670d204c548ec55a64adcbf586af4d130ee6b7"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/repo/uploader-owner.md": {
+          "sha256": "3ee41b85c71b709b6a8af6bca5c3280ee3176c3de7a7f3af6396a7c6dc3e557d",
+          "mode": 0,
+          "object": "100644 8cf4150cdd398c945af911d0d741a2568628abbc"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/expected.toml": {
+          "sha256": "42fcf504a06e60e87b7c6214224adb192399b6539ec45bf721686deea6c891b9",
+          "mode": 0,
+          "object": "100644 97fd153cef13a0e2e8f4b8902634299ff28bcd59"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/machine/machine-note.md": {
+          "sha256": "70eec65befab00f79c54e4c5561e5c1a07489bbc587ef1b2d3abb1b79eb9ed5c",
+          "mode": 0,
+          "object": "100644 25ef1e4790e7ac58e4931ade71b72097ac7786e0"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/mine/my-habit.md": {
+          "sha256": "9043592ef71d7b639bc6a6c1de0080198d608604d80258cc8abeacf3551db2d1",
+          "mode": 0,
+          "object": "100644 cd69746b4b34f0fbcb1696e23eb0ef36a303d63a"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/repo/repo-rule.md": {
+          "sha256": "e686e9a3847855574a8baa7b52e6ace32e99f31b6bc65945d8d50ff0a259c0b6",
+          "mode": 0,
+          "object": "100644 8907a1da15aefa6f93c43ec1ab2116f728ee8ad2"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/expected.toml": {
+          "sha256": "06d8f821d51276c6f715588713389d18ac180de8aeca6b547d19e8c8e77255a6",
+          "mode": 0,
+          "object": "100644 50e1e99e34c7478d6bede754f65d4038a7558c65"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/ours/new-way.md": {
+          "sha256": "f3eaf3b349e5fd94b23d1a427a2fe74bd832d908804de6fa819fae2b4d30ed4e",
+          "mode": 0,
+          "object": "100644 477811bb6b3c97db3edf24a768a480e6cfe5f401"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/ours/old-way.md": {
+          "sha256": "77342325181f36cb056feab7c0e3dd71c0f72e6d3b560d26364cbf72a0b57b7f",
+          "mode": 0,
+          "object": "100644 5f8543646e8bff73cee099cbcfbfe3d2f2e90fa3"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/ours/proposed-way.md": {
+          "sha256": "8299d521243037cd466943830ad33aff39c977fce003b6f6dcfff2fbcd6158cc",
+          "mode": 0,
+          "object": "100644 7bc3fcf6aad910a78439fbb6fccf7f5a0a6be424"
+        },
+        "fixtures/knowledge-node.v1/sets/unexplained-supersession/expected.toml": {
+          "sha256": "efa79166842b1ae8ffdc77f5978b75c94ce2d38a683d7c8b76ad071d0e9b2587",
+          "mode": 0,
+          "object": "100644 c93dd680b18ac003682c3d1c473406a1280478a1"
+        },
+        "fixtures/knowledge-node.v1/sets/unexplained-supersession/ours/orphan.md": {
+          "sha256": "cfc3543bf51ac694ae992275c1a1da63a7c240ea6bcce1739353231c55ea7ef5",
+          "mode": 0,
+          "object": "100644 6c655fbf8815c1c605f2b382c4c05624e3e6bc95"
+        },
+        "install.sh": {
+          "sha256": "e9d79754a3c366ddd8f6d6a58d0f44f664cbd21b18ffae9fd9d8499d2b8b2338",
+          "mode": 73,
+          "object": "100755 51a61fe7fc84b9b3cf25adfa8bbe6745dbcf9bb3"
+        },
+        "installer/test.sh": {
+          "sha256": "21daf287d623916a98cd957dc77e0f9deffb8887818ae3fc2693ca6fdb06ac94",
+          "mode": 0,
+          "object": "100644 70faf0fd50ffdaa42b3ad8e9f4f12f5e6a6ad69e"
+        },
+        "rust-toolchain.toml": {
+          "sha256": "65bbb4ce11e08541b3f86e650602a9b3996dadaa5722822dcd7ae5c6c2af806b",
+          "mode": 0,
+          "object": "100644 ec7f985f520283460045dfc58ec8001d72dc1efa"
+        },
+        "src/apply.rs": {
+          "sha256": "388423405b9545c57e9f72585fab4a9a6808f3920d6a6e00eb289eab2f0a6b3e",
+          "mode": 0,
+          "object": "100644 c0ba89f7fdf578d958728447182e560be1ad733b"
+        },
+        "src/doctor.rs": {
+          "sha256": "edc64b42ea61beafdbd9ec6565ccf313feefae025964e59807d0006cb1e01684",
+          "mode": 0,
+          "object": "100644 22075bb2f0265fbfddf353d06e535c6df9a74aa0"
+        },
+        "src/duplicates.rs": {
+          "sha256": "7ea20d5d1a096df2e04074789f16c6bd1f3e83e1546bc1b86a24e5280e18b971",
+          "mode": 0,
+          "object": "100644 2d9446e18f519d35fbf426147c23ba513f4a0c51"
+        },
+        "src/flat_toml.rs": {
+          "sha256": "5249d23cb45eaa3311031f68ebe539027bf29d8b2681c293e4d34a73367838a5",
+          "mode": 0,
+          "object": "100644 48e664bca737379a35534e9c1f621e8a91ca158e"
+        },
+        "src/gitconfig.rs": {
+          "sha256": "9d3915f65931b005055dffc57d15c8f9be1845ba21c76d1d4954ae629bfe3c8d",
+          "mode": 0,
+          "object": "100644 6733a1dd2ef40298eefccdd1084e4fb8769d1ecd"
+        },
+        "src/history.rs": {
+          "sha256": "cae8b3fa8a5e8814ceaf93cad56a842ee8bca9af0b6a10da9f3bc8270d5557d8",
+          "mode": 0,
+          "object": "100644 75651291fc9d368d43c2cc76d81b7c8674e07070"
+        },
+        "src/home.rs": {
+          "sha256": "b05dc0c2f11bf866483a0c945cd090b5d8e02859cdb8b5b5470639b987716bbb",
+          "mode": 0,
+          "object": "100644 73df6762b37f995eac8b3e03daf8c047f2b584ca"
+        },
+        "src/instructions.rs": {
+          "sha256": "15ad66a54515589c82c66b8b95a7ebccb09796399bd199f603055555f1fb93e4",
+          "mode": 0,
+          "object": "100644 93b579fe622853d19e1b9a582ced7e1fd4aa7099"
+        },
+        "src/knowledge.rs": {
+          "sha256": "e2dec2b8efe01cc68cc1f1462e45fb831eb341836fae172a4f9468cd6273bff1",
+          "mode": 0,
+          "object": "100644 9ee45601407b3e9869bc38f92d4f1490c3161c6a"
+        },
+        "src/lessons.rs": {
+          "sha256": "d24b7e6a74d177654b11bd08751e1c601ab5edd02b89f6be58280d5c94670cd0",
+          "mode": 0,
+          "object": "100644 b3bb2dc354ebc87b1a43c653e91dae9e30524832"
+        },
+        "src/main.rs": {
+          "sha256": "bb1819d561837a43eb8eba7ff635f0a0c1ca71742b7c8a36028ba2a89fd8517a",
+          "mode": 0,
+          "object": "100644 1056a9a34603f1104c74dee7958584159f440b41"
+        },
+        "src/perimeter.rs": {
+          "sha256": "51e69110463f65cce59c9e7f9dab07ef31e11561bd0a33c13886e3d855be4f82",
+          "mode": 0,
+          "object": "100644 e849fc0daf35e684c3377edc53391668b5d63161"
+        },
+        "src/process.rs": {
+          "sha256": "732342ad134e4f7740428873af812fa2954c1e22d55bc08163f58b5e7318858d",
+          "mode": 0,
+          "object": "100644 c794e06969a8fc4531ee38a03bade9f62523e044"
+        },
+        "src/repo_docs.rs": {
+          "sha256": "350143ef171742767cc3384187762c5ad90d95aded39702795877d6053c17195",
+          "mode": 0,
+          "object": "100644 b51811123272d3af2b3507f47d11da3a12ae1174"
+        },
+        "src/scan.rs": {
+          "sha256": "e4016dfe4555348212b2e030aaa75be4a8f65eb951c5ffafdcac6715f4edd379",
+          "mode": 0,
+          "object": "100644 21fa93a1753838efbe4c2890866f9df1eab2768c"
+        },
+        "src/word_diff.rs": {
+          "sha256": "ef89cde754aa1e8dff9b979e0a69167176718ea5935ec5e0fdd289b7127d7155",
+          "mode": 0,
+          "object": "100644 e81aa48a3dc003caf31e067512b49b326a05ac5f"
+        },
+        "tests/cli.rs": {
+          "sha256": "155cd036030020ecd5393f3138ca00024e5175c73210b9387fa2d973b5598fba",
+          "mode": 0,
+          "object": "100644 a86c0b72e91d87131fdb630c606846b76c012a41"
+        },
+        "tests/config_home.rs": {
+          "sha256": "3d05aed8c0a2db90f65332b3d8164e78af3e8a03160fcf3236d1ab93c4fe0dcc",
+          "mode": 0,
+          "object": "100644 c2b943c751c4456239aa523db77559caaf07faac"
+        },
+        "tests/instructions.rs": {
+          "sha256": "e48f6daafc6fd17ebca51ac623fd8dc6632ccd29753e67c1a5fdbed25cf3daa2",
+          "mode": 0,
+          "object": "100644 afb7eb5867bf97a66edc33b76f3c2dced420d063"
+        },
+        "tests/lessons.rs": {
+          "sha256": "be04201978aa59f1a8cfbb45d9b4607e2cbf89aa928cf5a5f5e90d9088e7c13f",
+          "mode": 0,
+          "object": "100644 e5b6cb1ad3c075dd1de33cda6222c293dce425a2"
+        },
+        "tests/repo_config.rs": {
+          "sha256": "40a1bce58b55588e775afc7b20539668d84f35934ca124a7784f4613f84dbc28",
+          "mode": 0,
+          "object": "100644 68e71c93f78a3a736e1ac6d3bd92648d6256cb44"
+        },
+        "tests/terminal.rs": {
+          "sha256": "297fe2017d322328d230e446b4760970257e07092b64e1ff34ca35c7279fc399",
+          "mode": 0,
+          "object": "100644 df7990a39318111a1d45dc39233377f9746741b0"
+        }
+      }
+    },
+    {
+      "name": "clippy",
+      "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "runtime_fingerprint": "shell:/bin/sh:sha256:f338dc2ba97328cb8aa29c57a348abf3267de71ef42ee1adf293b179542f2962:env:sha256:f86467ca2c40add47d13e37a4dddd22d24e5b87b332f7195f5041af05b4d51b6:rust:sha256:0271f1bb56b66f188d8f1bb3b634b44d5a7aa99bb25773dfd4c5fc735b6b06d5",
+      "exit_code": 0,
+      "started_at_ms": 1796222280049,
+      "duration_ms": 2849,
+      "stdout": "",
+      "stdout_truncated": false,
+      "stdout_bytes_dropped": 0,
+      "stderr": "    Blocking waiting for file lock on build directory\n    Checking ohjaa v0.9.0 (/Users/yair/projects/_worktrees/ohjaa-review-everything)\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.78s\n",
+      "stderr_truncated": false,
+      "stderr_bytes_dropped": 0,
+      "stdout_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_digest": "a418cd3ef89c460624673196ae04804fb867abfd4acd66806d06de7b1d341b5c",
+      "output_digests": {},
+      "outcome": "passed",
+      "importable": true,
+      "class": null,
+      "retryable": false,
+      "source": "task",
+      "error": null,
+      "provenance": null,
+      "inputs": {
+        ".gitattributes": {
+          "sha256": "951f2a3027e8c03d49d3ad477111bd233aacc0733bb219a20293c0fae7e70c1b",
+          "mode": 0,
+          "object": "100644 ba0ba0c94a94b5809e3f15dd014d5099ae2f6835"
+        },
+        ".github/workflows/ci.yml": {
+          "sha256": "1c2f974477042028b3d42ef7b2c390fc8f433379405a6b6787da3cbb94fd8e40",
+          "mode": 0,
+          "object": "100644 4c634de19b88bc888842d44f5c37a61a61669094"
+        },
+        ".github/workflows/release.yml": {
+          "sha256": "6ea70c9c32274d130033bce98971d8d054560dcd03b7e0a9d4f5780a62801ad9",
+          "mode": 0,
+          "object": "100644 9a99b42db3474a23ca713030053f6a8c9eb9d9d8"
+        },
+        ".gitignore": {
+          "sha256": "16c27870de0eded08477f17e13d3dd9f6d51e34bdfe2b469247aa5b1ea128b9a",
+          "mode": 0,
+          "object": "100644 8553398898a99a9f505f85b90ca03fe3d4f5f08f"
+        },
+        ".toimija/repo.yaml": {
+          "sha256": "5d2bb5e227ec841c4e51c2cb1eaa374829fae2b85e3a6966be4fd0e77012434d",
+          "mode": 0,
+          "object": "100644 53f8b968c145d14d4911b3d0174208a49b6c9ef2"
+        },
+        "AGENTS.md": {
+          "sha256": "f70d16fad2d3f26923aa0857a81ebe5e563c5e51ca3cd8860bf675d65e9eebbb",
+          "mode": 0,
+          "object": "100644 2f13bafdd2048093959c1a50fecad9649a4c95a4"
+        },
+        "CLAUDE.md": {
+          "sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49",
+          "mode": 0,
+          "object": "100644 43c994c2d3617f947bcb5adf1933e21dabe46bb5"
+        },
+        "Cargo.lock": {
+          "sha256": "6b53628e95989ae7a99d3e24153aa0417f0d85439afa4d633deb8ca95227e1d6",
+          "mode": 0,
+          "object": "100644 6f3b0ca580f31e6273ecf5db5db1690136e6a8ef"
+        },
+        "Cargo.toml": {
+          "sha256": "80eebb191d299e26f4b0dfa6776e92ec0724158693c88e524104fdad4530d124",
+          "mode": 0,
+          "object": "100644 c1854a05777d154d2bca48e046fb97054fef9ba9"
+        },
+        "LICENSE": {
+          "sha256": "58785fba262d6b8f74f7f0ed9a3c94769bd75d9f88a20d6223977134cf118efc",
+          "mode": 0,
+          "object": "100644 bc7b079a19756d059329c94f45b32f63555b4141"
+        },
+        "README.md": {
+          "sha256": "5cb6648aeca94ff68b4a56d2f7c9ed2e3bc566242c3d2d1d6455385acbe853b5",
+          "mode": 0,
+          "object": "100644 d2c3cc90696b98db7891157dac97b8e7ca11170b"
+        },
+        "crates/knowledge-node/Cargo.toml": {
+          "sha256": "6c0b94be48150fef42999214ccd94ece82155eecdb3c0e47694d097b62619c1b",
+          "mode": 0,
+          "object": "100644 1d18e64e39a634151663e3c01242a59fc98cfae0"
+        },
+        "crates/knowledge-node/src/lib.rs": {
+          "sha256": "8b0755dce92d9b3e55b70909299d6360e820cea48323f311841b5d305957776e",
+          "mode": 0,
+          "object": "100644 e862fac27b48999112f6dae3c5db47fd636ba8c7"
+        },
+        "crates/knowledge-node/tests/conformance.rs": {
+          "sha256": "2ec9e7801bbbcae2d57f7283f253a4ea0eb7beb10c50e30a73353ef74217822d",
+          "mode": 0,
+          "object": "100644 63fc575698d46e00e3919d5c2e9d594fe718bd2f"
+        },
+        "docs/assets/loop.svg": {
+          "sha256": "4e3d6cb8242493613742344f22977727d5d3100e95600fe5496e7803bdca73ce",
+          "mode": 0,
+          "object": "100644 1052a73d1a6444c5323c9ca92c11d0a401ffd5ee"
+        },
+        "docs/assets/ohjaa.svg": {
+          "sha256": "31553adc998c1df82a429f0bb84c0583f5285989b131be3e9ad3905e3314367f",
+          "mode": 0,
+          "object": "100644 f42ea7d0945ac587af487598b323ed14126c56a6"
+        },
+        "docs/assets/see-it.svg": {
+          "sha256": "eb857ba70ba0c32c820308cdcf8a9cdb9844df36e29b7c31f2dbb65659ce1bea",
+          "mode": 0,
+          "object": "100644 a12c2c9f600f6e0bf58330838ae9179f1c69b0ed"
+        },
+        "docs/knowledge-node-v1.md": {
+          "sha256": "f1862499e09986a81bddf6ad775968a91df0ff74f92a6a8b9ef8b34767873143",
+          "mode": 0,
+          "object": "100644 86729d41b1984dddb9070fd964a970eef8682878"
+        },
+        "docs/ontology.md": {
+          "sha256": "4b4a010ced5f746c434c7e6a9aa75e97d3062488029bd1464cf53db514969578",
+          "mode": 0,
+          "object": "100644 0b37a4cfa84918c0eda9d28e487a6042e4dcc28a"
+        },
+        "docs/reference.md": {
+          "sha256": "e313e182fd0ceb9beea56e032ab2242bb4821a1eea8ddad5ccacf8149145cb26",
+          "mode": 0,
+          "object": "100644 63cbb05064b0a949bd1981cc5a593e9de4161681"
+        },
+        "fixtures/knowledge-node.v1/nodes/Bad_Id.md": {
+          "sha256": "c3f036b0bebcf3f63b2f52518391ac89605c68e541dc374ac63614b45c9e6c8b",
+          "mode": 0,
+          "object": "100644 def94b8c4f9361904c8745ddab868b797d3235c3"
+        },
+        "fixtures/knowledge-node.v1/nodes/bad-reference-id.md": {
+          "sha256": "1fa7a874a8031b09a7ccf1c624b30ac842af95a1629367f665049bf5997c67c9",
+          "mode": 0,
+          "object": "100644 a2dd699cdf1b463b709712764b44e6b59e14d89e"
+        },
+        "fixtures/knowledge-node.v1/nodes/blank-origin.md": {
+          "sha256": "2cf0dbb9bee1c6a6b8ec8f1b0afccf79018db608d358f2984a750a2a812f39bb",
+          "mode": 0,
+          "object": "100644 e0849de810a257ad87e7ee8668a958fcb86ebeb0"
+        },
+        "fixtures/knowledge-node.v1/nodes/broken-toml.md": {
+          "sha256": "bbcd63a2160277704bf920b69ae13b5c656fab3ad0a8dd43c48a06c6fe246f10",
+          "mode": 0,
+          "object": "100644 79405cb6e2acd67ae8b37e3ff194c3ba8f430c43"
+        },
+        "fixtures/knowledge-node.v1/nodes/crlf-line-endings.md": {
+          "sha256": "85e5ffb69113d2ecb8a4bf4185c1f1d41b0bffe82a9bdade205755a58ce70b96",
+          "mode": 0,
+          "object": "100644 82fc1f507f88749bb516cd8cbd50072a0b736d45"
+        },
+        "fixtures/knowledge-node.v1/nodes/date-with-time.md": {
+          "sha256": "96bdf1e08916ccb5c88ad9c5808883da371ebae5bd145a2c4ac141c1b59146d6",
+          "mode": 0,
+          "object": "100644 98ef5ee69b6b62eb0813dfc063d66649b1e5aae9"
+        },
+        "fixtures/knowledge-node.v1/nodes/delimiter-in-body.md": {
+          "sha256": "faf375b0cdc2fe611781ff8f5126399b964db2b539de594d4a273b6ca9d37aca",
+          "mode": 0,
+          "object": "100644 dc0dbdc9bf8e7cb333b587f608f6a2f056010bb8"
+        },
+        "fixtures/knowledge-node.v1/nodes/double-supersede.md": {
+          "sha256": "1ee78515fffc9171df549afe14fd1670a2c0b3942fa3dcda9848930dfa2e1ac8",
+          "mode": 0,
+          "object": "100644 c88857812d297432c7417aed14f07d4f3fe0aadb"
+        },
+        "fixtures/knowledge-node.v1/nodes/empty-origin.md": {
+          "sha256": "ae4bb261a3d7d9124106c48f801306c418beb14f071c11bbac961264b46dadca",
+          "mode": 0,
+          "object": "100644 011acc8addd846b3c022c839a49b7e95346979a3"
+        },
+        "fixtures/knowledge-node.v1/nodes/escaping-path.md": {
+          "sha256": "42e8c657faa08c482442aac1403e494b3799f133ef0d104955199ddc94ca4e8c",
+          "mode": 0,
+          "object": "100644 701d22d87da389d8a139edbbf69b7e255eb73422"
+        },
+        "fixtures/knowledge-node.v1/nodes/every-field.md": {
+          "sha256": "e46142abb8c390fee82d73e3c15e0d60be27dcac30a7e83e531c213a3bde41e1",
+          "mode": 0,
+          "object": "100644 383156e113fcf851d120e85ac1da94dd8f7e36cd"
+        },
+        "fixtures/knowledge-node.v1/nodes/expected.toml": {
+          "sha256": "c18da2b8cfd24459d09cbbb3e0aa7cea5bf8f159cc632b5cf6a1c9a66cd4d3ea",
+          "mode": 0,
+          "object": "100644 5b664e956f952a22ea78a7401bacaccdf8f366a3"
+        },
+        "fixtures/knowledge-node.v1/nodes/file-name.md": {
+          "sha256": "b3ca4c4940b406b7e8550139514f744a0014631b710d564c1f56e5d6f96b97a6",
+          "mode": 0,
+          "object": "100644 da3ea576747d78d0b8f0d1085e02ddde1eade09c"
+        },
+        "fixtures/knowledge-node.v1/nodes/id-as-number.md": {
+          "sha256": "f47e8afd35573a215149ced87d0580777126dedf8744c8a8cdb82efe0b93f3c6",
+          "mode": 0,
+          "object": "100644 3a2c634d0787b3549bb22595c20fd075dbac8203"
+        },
+        "fixtures/knowledge-node.v1/nodes/impossible-date.md": {
+          "sha256": "95d9be57f0eb2296892658de0dc6183e809f2a4ff037c77d5221456596be9ff0",
+          "mode": 0,
+          "object": "100644 c64396f4cb3aba54382c45557a99ca98a701c151"
+        },
+        "fixtures/knowledge-node.v1/nodes/leading-blank-line.md": {
+          "sha256": "d9f548d2d7ddd3f2859cb8bc3abab2e4cd498256b184247db517b024f79bcfd8",
+          "mode": 0,
+          "object": "100644 e8610669bf905dbd31fd8c4c7a058c715ab2c955"
+        },
+        "fixtures/knowledge-node.v1/nodes/lima-for-linux.md": {
+          "sha256": "167c9576e55ec3276bf61cd6f3d1fe1f9ae15b78a7517c6b56a8de19667ae3e7",
+          "mode": 0,
+          "object": "100644 4cd4cd9ce2b2dda924fc75b8b51057dc8d43eaab"
+        },
+        "fixtures/knowledge-node.v1/nodes/no-body.md": {
+          "sha256": "4b1d25338b41fd8a8e2f8eb3e223014c6db783d34091bd6d277c4fa4eda2d27c",
+          "mode": 0,
+          "object": "100644 5c4020569e1b3f526081fa1a9a3efd0301da16d1"
+        },
+        "fixtures/knowledge-node.v1/nodes/no-frontmatter.md": {
+          "sha256": "f1a560f652cbd9ab35b7f03f595f5e351c2e22a662b5951188d45e67d0df362a",
+          "mode": 0,
+          "object": "100644 542e56de287c5afa7967d11b4812fe69bc21191f"
+        },
+        "fixtures/knowledge-node.v1/nodes/no-origin.md": {
+          "sha256": "3abd7b4bebafbc18750a97c87ebffdb1876ce2c3f01d286d07f6562bb945a6b9",
+          "mode": 0,
+          "object": "100644 225e5766a9a1a420642b86f7a28781e0aeed5383"
+        },
+        "fixtures/knowledge-node.v1/nodes/origin-as-string.md": {
+          "sha256": "98e1474b6ddf4d5e467083a4e3a8718981e2dd6d8aee9d552bf37b9ed04683fb",
+          "mode": 0,
+          "object": "100644 abafd2c1a051de767bc0d447dd4f93ffa95a6b35"
+        },
+        "fixtures/knowledge-node.v1/nodes/quoted-date.md": {
+          "sha256": "dec9d62382d9acb55a0489a586eae5dbfe0db7288b9254d24716a65efe9dd5f5",
+          "mode": 0,
+          "object": "100644 1f877c4b7dfb581a23029798868685c8c3406242"
+        },
+        "fixtures/knowledge-node.v1/nodes/rust-elixir-only.md": {
+          "sha256": "7b5a07c5aedb85fdc6399be71e7ebcfd87e6d2e1fea6de9f6fdf06b5c1f6dfdc",
+          "mode": 0,
+          "object": "100644 a73fd2ccef1920d3dc4cb0062a3b8fc867f722e3"
+        },
+        "fixtures/knowledge-node.v1/nodes/self-supersede.md": {
+          "sha256": "f748b26262137a78d10e06205755ac1d997e9640ffa19a7f1acea6e3fada7e7b",
+          "mode": 0,
+          "object": "100644 a9af4de043ecaca499cee3db73c4e412fce033c3"
+        },
+        "fixtures/knowledge-node.v1/nodes/typo-field.md": {
+          "sha256": "de6a60665a2b469a1b15b3c9034e93a37848226923f1c26cf0a5afcfc05cefb0",
+          "mode": 0,
+          "object": "100644 8dfd98520bd43f759c946783824f4fe50547aebc"
+        },
+        "fixtures/knowledge-node.v1/nodes/unclosed.md": {
+          "sha256": "539cfff6613978aaaa5d2f4f3a33fa1682c478be0833608d99d8104326ab3e1f",
+          "mode": 0,
+          "object": "100644 00e6f9aba1b46933563e9d659a8b5b6acdbe33de"
+        },
+        "fixtures/knowledge-node.v1/nodes/unknown-kind.md": {
+          "sha256": "7d97c74b0894268804656a7fbf7016452b108adcffb6edc259028aca9fef1bdc",
+          "mode": 0,
+          "object": "100644 8d3ac9416bc1faf0c15229249b142009d54f0011"
+        },
+        "fixtures/knowledge-node.v1/nodes/unknown-status.md": {
+          "sha256": "80aebf7b3e7b6b58bd763295c780a39018012977fbf9d1f73bd665472af2990c",
+          "mode": 0,
+          "object": "100644 f24d3e195d49839420d56597aa838a0ce5165381"
+        },
+        "fixtures/knowledge-node.v1/sets/cross-scope-supersedes/expected.toml": {
+          "sha256": "04da1bb3e99b94ceeed9ae7d77a79e5687adad121002f5eaf718c43552f9b1f2",
+          "mode": 0,
+          "object": "100644 516bed55a148bfff52f99dba7823f78770bf8492"
+        },
+        "fixtures/knowledge-node.v1/sets/cross-scope-supersedes/mine/my-override.md": {
+          "sha256": "c5fb000d34b493f05c289065438eaf9bc6fcf8e88ffa8e33494681f7e642a024",
+          "mode": 0,
+          "object": "100644 2e538de431c585da9e60ed209ae86401997e34bb"
+        },
+        "fixtures/knowledge-node.v1/sets/cross-scope-supersedes/ours/team-decision.md": {
+          "sha256": "6f78905d64879758fa313c5effbfe888ff1c132e70bd55d0d6cb8b63bbe43394",
+          "mode": 0,
+          "object": "100644 fc00a068dd11074c4ace7239cca2f078d12503a4"
+        },
+        "fixtures/knowledge-node.v1/sets/cycle/expected.toml": {
+          "sha256": "357d3b6b5a49f4d1f65b864ac301cf2e5c4d60d2fc44504c84d60fee8d1f6a2d",
+          "mode": 0,
+          "object": "100644 949b83109d0a5ce43d3a4ebb0fff62a3b57cd46f"
+        },
+        "fixtures/knowledge-node.v1/sets/cycle/ours/first.md": {
+          "sha256": "efc7d319e4109f56f7f4bea77e9c8a8173837a5db461ae917c3c9acaa2e8ed3f",
+          "mode": 0,
+          "object": "100644 edb9e1e3a43f6438049bc9583f49e7d473b94852"
+        },
+        "fixtures/knowledge-node.v1/sets/cycle/ours/second.md": {
+          "sha256": "3eaa9b9fd685518c88cc0a46c5fbb1cf0c9be8a55e5f61d40dc50211d529f27f",
+          "mode": 0,
+          "object": "100644 e14ae137d16b49c3e03318836a61d934d6dad098"
+        },
+        "fixtures/knowledge-node.v1/sets/dangling/expected.toml": {
+          "sha256": "a54e1ff13e2bf5709db39d53c42833f5bcbf7cfa5900586d16114143fd46f8fc",
+          "mode": 0,
+          "object": "100644 1180590698909120c92e54e39cf85954064eca0b"
+        },
+        "fixtures/knowledge-node.v1/sets/dangling/ours/points-nowhere.md": {
+          "sha256": "6b785d59a643945f04e50f00c0a99e49dbc46c22485e9187233934216c9f8bae",
+          "mode": 0,
+          "object": "100644 98a7e31eccdbc948545f40c6d4a577e934c6f845"
+        },
+        "fixtures/knowledge-node.v1/sets/duplicate-id/expected.toml": {
+          "sha256": "733296f657f86e90bb4fca5fab86068ae59826f62bbfd5fc1be799387081dc20",
+          "mode": 0,
+          "object": "100644 38c5c091f2ee7181f6624fa651b93aca99520b20"
+        },
+        "fixtures/knowledge-node.v1/sets/duplicate-id/mine/same-name.md": {
+          "sha256": "04893782fb1ec581cd3310d531c7d16aa5a56ae1773b93e262f0c0c9f0eb64b9",
+          "mode": 0,
+          "object": "100644 098a7352e959af4ba21c53514690dd2d63dfb51f"
+        },
+        "fixtures/knowledge-node.v1/sets/duplicate-id/ours/same-name.md": {
+          "sha256": "04893782fb1ec581cd3310d531c7d16aa5a56ae1773b93e262f0c0c9f0eb64b9",
+          "mode": 0,
+          "object": "100644 098a7352e959af4ba21c53514690dd2d63dfb51f"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/expected.toml": {
+          "sha256": "239fbadd6fd9aeba7b2a62fc3fffc55e6d5dd7f6adcd81a8654e071d78373da0",
+          "mode": 0,
+          "object": "100644 9802f0122cfd7807c970f600d15bd9ba09ff185d"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/machine/lima-for-linux.md": {
+          "sha256": "0313bfebe9164987b0cc16f36bf27590eb9df0906dc12076fe994313d3d2d172",
+          "mode": 0,
+          "object": "100644 2b077dff7f543ff9f66465a05c5dc5b29c29e8ee"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/mine/answer-first.md": {
+          "sha256": "e3aaaa2c0701696a8038c403cfa3ef9fc965c679492dc97225a00e824eb8b9e1",
+          "mode": 0,
+          "object": "100644 b6bd6fd9fcc8c0aace8e27c43584970efec1f137"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/mine/replace-rust.md": {
+          "sha256": "77956e9e67d72cd808164a30df763b6f215c716f34c92384a69f58a572649578",
+          "mode": 0,
+          "object": "100644 bc2fae95763ac88c731359e6283fe95cfdaef6f7"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/lessons-from-reverts.md": {
+          "sha256": "f2535d580d4f9635ec58881b87cd94806388f04a7d6c638e8209b26c710a9acb",
+          "mode": 0,
+          "object": "100644 0ebe730e4b441bc117e924700209b186fb9ea675"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/plain-english.md": {
+          "sha256": "5fffefcc2252f1ee1ad81f2813987d56f0737ba77b99fc60c87edec9e78cfef4",
+          "mode": 0,
+          "object": "100644 35c2624f8ff17eecd33c08c2dac4739729d17727"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/rust-elixir-only.md": {
+          "sha256": "393d2c16a4ce45aa00192f967790385c44be8bbe54c62d6565bf1116522eb237",
+          "mode": 0,
+          "object": "100644 e2d058f6b46cf3c4e2634406fe4003d0d14f257f"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/use-cell.md": {
+          "sha256": "fc7303d10b8ebcd98b3547376fd75c36cfd9275e84a543753a25e0c4b381c2e7",
+          "mode": 0,
+          "object": "100644 c5c3f215304b1f02e06050a9c6c5d9b57696a7f2"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/use-widget.md": {
+          "sha256": "1bd7e210c009ed637dffc15a72f1efad5a75a6c4a05af0fa89faa92c7d3d276f",
+          "mode": 0,
+          "object": "100644 7f28af3847e0430cd5c229bfc0d76cdb1ed29f62"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/repo/old-ci-runner.md": {
+          "sha256": "b53a8992d0217514bc644aaabbeb318c5fbc0991a3ff31eddb5351e26118b35f",
+          "mode": 0,
+          "object": "100644 35cf755fe6a46329052dad24d829547d38d30d1e"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/repo/try-sqlite.md": {
+          "sha256": "6992c87285e687808ccfff298c3c7ec6b1c355f764c68067695ba433317f810e",
+          "mode": 0,
+          "object": "100644 1d670d204c548ec55a64adcbf586af4d130ee6b7"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/repo/uploader-owner.md": {
+          "sha256": "3ee41b85c71b709b6a8af6bca5c3280ee3176c3de7a7f3af6396a7c6dc3e557d",
+          "mode": 0,
+          "object": "100644 8cf4150cdd398c945af911d0d741a2568628abbc"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/expected.toml": {
+          "sha256": "42fcf504a06e60e87b7c6214224adb192399b6539ec45bf721686deea6c891b9",
+          "mode": 0,
+          "object": "100644 97fd153cef13a0e2e8f4b8902634299ff28bcd59"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/machine/machine-note.md": {
+          "sha256": "70eec65befab00f79c54e4c5561e5c1a07489bbc587ef1b2d3abb1b79eb9ed5c",
+          "mode": 0,
+          "object": "100644 25ef1e4790e7ac58e4931ade71b72097ac7786e0"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/mine/my-habit.md": {
+          "sha256": "9043592ef71d7b639bc6a6c1de0080198d608604d80258cc8abeacf3551db2d1",
+          "mode": 0,
+          "object": "100644 cd69746b4b34f0fbcb1696e23eb0ef36a303d63a"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/repo/repo-rule.md": {
+          "sha256": "e686e9a3847855574a8baa7b52e6ace32e99f31b6bc65945d8d50ff0a259c0b6",
+          "mode": 0,
+          "object": "100644 8907a1da15aefa6f93c43ec1ab2116f728ee8ad2"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/expected.toml": {
+          "sha256": "06d8f821d51276c6f715588713389d18ac180de8aeca6b547d19e8c8e77255a6",
+          "mode": 0,
+          "object": "100644 50e1e99e34c7478d6bede754f65d4038a7558c65"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/ours/new-way.md": {
+          "sha256": "f3eaf3b349e5fd94b23d1a427a2fe74bd832d908804de6fa819fae2b4d30ed4e",
+          "mode": 0,
+          "object": "100644 477811bb6b3c97db3edf24a768a480e6cfe5f401"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/ours/old-way.md": {
+          "sha256": "77342325181f36cb056feab7c0e3dd71c0f72e6d3b560d26364cbf72a0b57b7f",
+          "mode": 0,
+          "object": "100644 5f8543646e8bff73cee099cbcfbfe3d2f2e90fa3"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/ours/proposed-way.md": {
+          "sha256": "8299d521243037cd466943830ad33aff39c977fce003b6f6dcfff2fbcd6158cc",
+          "mode": 0,
+          "object": "100644 7bc3fcf6aad910a78439fbb6fccf7f5a0a6be424"
+        },
+        "fixtures/knowledge-node.v1/sets/unexplained-supersession/expected.toml": {
+          "sha256": "efa79166842b1ae8ffdc77f5978b75c94ce2d38a683d7c8b76ad071d0e9b2587",
+          "mode": 0,
+          "object": "100644 c93dd680b18ac003682c3d1c473406a1280478a1"
+        },
+        "fixtures/knowledge-node.v1/sets/unexplained-supersession/ours/orphan.md": {
+          "sha256": "cfc3543bf51ac694ae992275c1a1da63a7c240ea6bcce1739353231c55ea7ef5",
+          "mode": 0,
+          "object": "100644 6c655fbf8815c1c605f2b382c4c05624e3e6bc95"
+        },
+        "install.sh": {
+          "sha256": "e9d79754a3c366ddd8f6d6a58d0f44f664cbd21b18ffae9fd9d8499d2b8b2338",
+          "mode": 73,
+          "object": "100755 51a61fe7fc84b9b3cf25adfa8bbe6745dbcf9bb3"
+        },
+        "installer/test.sh": {
+          "sha256": "21daf287d623916a98cd957dc77e0f9deffb8887818ae3fc2693ca6fdb06ac94",
+          "mode": 0,
+          "object": "100644 70faf0fd50ffdaa42b3ad8e9f4f12f5e6a6ad69e"
+        },
+        "rust-toolchain.toml": {
+          "sha256": "65bbb4ce11e08541b3f86e650602a9b3996dadaa5722822dcd7ae5c6c2af806b",
+          "mode": 0,
+          "object": "100644 ec7f985f520283460045dfc58ec8001d72dc1efa"
+        },
+        "src/apply.rs": {
+          "sha256": "388423405b9545c57e9f72585fab4a9a6808f3920d6a6e00eb289eab2f0a6b3e",
+          "mode": 0,
+          "object": "100644 c0ba89f7fdf578d958728447182e560be1ad733b"
+        },
+        "src/doctor.rs": {
+          "sha256": "edc64b42ea61beafdbd9ec6565ccf313feefae025964e59807d0006cb1e01684",
+          "mode": 0,
+          "object": "100644 22075bb2f0265fbfddf353d06e535c6df9a74aa0"
+        },
+        "src/duplicates.rs": {
+          "sha256": "7ea20d5d1a096df2e04074789f16c6bd1f3e83e1546bc1b86a24e5280e18b971",
+          "mode": 0,
+          "object": "100644 2d9446e18f519d35fbf426147c23ba513f4a0c51"
+        },
+        "src/flat_toml.rs": {
+          "sha256": "5249d23cb45eaa3311031f68ebe539027bf29d8b2681c293e4d34a73367838a5",
+          "mode": 0,
+          "object": "100644 48e664bca737379a35534e9c1f621e8a91ca158e"
+        },
+        "src/gitconfig.rs": {
+          "sha256": "9d3915f65931b005055dffc57d15c8f9be1845ba21c76d1d4954ae629bfe3c8d",
+          "mode": 0,
+          "object": "100644 6733a1dd2ef40298eefccdd1084e4fb8769d1ecd"
+        },
+        "src/history.rs": {
+          "sha256": "cae8b3fa8a5e8814ceaf93cad56a842ee8bca9af0b6a10da9f3bc8270d5557d8",
+          "mode": 0,
+          "object": "100644 75651291fc9d368d43c2cc76d81b7c8674e07070"
+        },
+        "src/home.rs": {
+          "sha256": "b05dc0c2f11bf866483a0c945cd090b5d8e02859cdb8b5b5470639b987716bbb",
+          "mode": 0,
+          "object": "100644 73df6762b37f995eac8b3e03daf8c047f2b584ca"
+        },
+        "src/instructions.rs": {
+          "sha256": "15ad66a54515589c82c66b8b95a7ebccb09796399bd199f603055555f1fb93e4",
+          "mode": 0,
+          "object": "100644 93b579fe622853d19e1b9a582ced7e1fd4aa7099"
+        },
+        "src/knowledge.rs": {
+          "sha256": "e2dec2b8efe01cc68cc1f1462e45fb831eb341836fae172a4f9468cd6273bff1",
+          "mode": 0,
+          "object": "100644 9ee45601407b3e9869bc38f92d4f1490c3161c6a"
+        },
+        "src/lessons.rs": {
+          "sha256": "d24b7e6a74d177654b11bd08751e1c601ab5edd02b89f6be58280d5c94670cd0",
+          "mode": 0,
+          "object": "100644 b3bb2dc354ebc87b1a43c653e91dae9e30524832"
+        },
+        "src/main.rs": {
+          "sha256": "bb1819d561837a43eb8eba7ff635f0a0c1ca71742b7c8a36028ba2a89fd8517a",
+          "mode": 0,
+          "object": "100644 1056a9a34603f1104c74dee7958584159f440b41"
+        },
+        "src/perimeter.rs": {
+          "sha256": "51e69110463f65cce59c9e7f9dab07ef31e11561bd0a33c13886e3d855be4f82",
+          "mode": 0,
+          "object": "100644 e849fc0daf35e684c3377edc53391668b5d63161"
+        },
+        "src/process.rs": {
+          "sha256": "732342ad134e4f7740428873af812fa2954c1e22d55bc08163f58b5e7318858d",
+          "mode": 0,
+          "object": "100644 c794e06969a8fc4531ee38a03bade9f62523e044"
+        },
+        "src/repo_docs.rs": {
+          "sha256": "350143ef171742767cc3384187762c5ad90d95aded39702795877d6053c17195",
+          "mode": 0,
+          "object": "100644 b51811123272d3af2b3507f47d11da3a12ae1174"
+        },
+        "src/scan.rs": {
+          "sha256": "e4016dfe4555348212b2e030aaa75be4a8f65eb951c5ffafdcac6715f4edd379",
+          "mode": 0,
+          "object": "100644 21fa93a1753838efbe4c2890866f9df1eab2768c"
+        },
+        "src/word_diff.rs": {
+          "sha256": "ef89cde754aa1e8dff9b979e0a69167176718ea5935ec5e0fdd289b7127d7155",
+          "mode": 0,
+          "object": "100644 e81aa48a3dc003caf31e067512b49b326a05ac5f"
+        },
+        "tests/cli.rs": {
+          "sha256": "155cd036030020ecd5393f3138ca00024e5175c73210b9387fa2d973b5598fba",
+          "mode": 0,
+          "object": "100644 a86c0b72e91d87131fdb630c606846b76c012a41"
+        },
+        "tests/config_home.rs": {
+          "sha256": "3d05aed8c0a2db90f65332b3d8164e78af3e8a03160fcf3236d1ab93c4fe0dcc",
+          "mode": 0,
+          "object": "100644 c2b943c751c4456239aa523db77559caaf07faac"
+        },
+        "tests/instructions.rs": {
+          "sha256": "e48f6daafc6fd17ebca51ac623fd8dc6632ccd29753e67c1a5fdbed25cf3daa2",
+          "mode": 0,
+          "object": "100644 afb7eb5867bf97a66edc33b76f3c2dced420d063"
+        },
+        "tests/lessons.rs": {
+          "sha256": "be04201978aa59f1a8cfbb45d9b4607e2cbf89aa928cf5a5f5e90d9088e7c13f",
+          "mode": 0,
+          "object": "100644 e5b6cb1ad3c075dd1de33cda6222c293dce425a2"
+        },
+        "tests/repo_config.rs": {
+          "sha256": "40a1bce58b55588e775afc7b20539668d84f35934ca124a7784f4613f84dbc28",
+          "mode": 0,
+          "object": "100644 68e71c93f78a3a736e1ac6d3bd92648d6256cb44"
+        },
+        "tests/terminal.rs": {
+          "sha256": "297fe2017d322328d230e446b4760970257e07092b64e1ff34ca35c7279fc399",
+          "mode": 0,
+          "object": "100644 df7990a39318111a1d45dc39233377f9746741b0"
+        }
+      }
+    },
+    {
+      "name": "test",
+      "command": "cargo test --workspace",
+      "runtime_fingerprint": "shell:/bin/sh:sha256:f338dc2ba97328cb8aa29c57a348abf3267de71ef42ee1adf293b179542f2962:env:sha256:f86467ca2c40add47d13e37a4dddd22d24e5b87b332f7195f5041af05b4d51b6:rust:sha256:0271f1bb56b66f188d8f1bb3b634b44d5a7aa99bb25773dfd4c5fc735b6b06d5",
+      "exit_code": 0,
+      "started_at_ms": 1796222280049,
+      "duration_ms": 9079,
+      "stdout": "\nrunning 111 tests\ntest apply::tests::the_terminal_line_an_earlier_apply_wrote_is_known_by_its_ohjaa ... ok\ntest gitconfig::tests::listings_are_read_with_and_without_origins ... ok\ntest flat_toml::tests::quoted_text_reads_back_unchanged ... ok\ntest flat_toml::tests::top_level_and_tables_are_read ... ok\ntest flat_toml::tests::true_and_false_are_read_as_their_words ... ok\ntest history::tests::a_batch_is_read_object_by_object ... ok\ntest apply::tests::the_ignore_block_is_added_once_replaced_in_place_and_taken_out ... ok\ntest duplicates::tests::a_title_is_its_words_not_their_spelling ... ok\ntest apply::tests::the_terminal_line_goes_with_its_comment ... ok\ntest flat_toml::tests::anything_outside_the_subset_is_an_error_naming_its_line ... ok\ntest history::tests::a_file_differs_from_head_by_its_text ... ok\ntest history::tests::the_history_reader_takes_no_repository_from_the_environment ... ok\ntest history::tests::a_tree_names_its_node_files ... ok\ntest duplicates::tests::a_refinement_is_no_duplicate_and_the_nearest_is_named ... ok\ntest instructions::tests::claude_code_with_its_claude_mds_turned_off_reads_none ... ok\ntest gitconfig::tests::ohjaas_git_takes_no_repository_or_injected_config_from_the_environment ... ok\ntest duplicates::tests::a_waiting_proposal_is_shown_as_a_possible_duplicate_of_what_came_before_it ... ok\ntest instructions::tests::opencode_without_standalone_and_a_moved_folder_carries_the_knowledge ... ok\ntest duplicates::tests::titles_are_near_when_they_say_mostly_the_same_words ... ok\ntest knowledge::tests::a_half_written_block_is_refused_not_guessed ... ok\ntest knowledge::tests::a_block_is_applys_only_when_apply_opened_it ... ok\ntest knowledge::tests::a_block_a_person_moved_is_rewritten_and_taken_out_where_it_is ... ok\ntest home::tests::a_home_whose_git_is_a_file_keeps_its_lock_and_allowlist_out_of_its_files ... ok\ntest gitconfig::tests::the_common_dir_is_read_from_the_layout_git_wrote ... ok\ntest instructions::tests::a_file_is_inside_the_repository_a_git_folder_above_it_names ... ok\ntest knowledge::tests::a_second_block_or_a_marker_inside_a_line_is_refused ... ok\ntest knowledge::tests::a_proposal_for_a_clone_that_is_gone_is_refused ... ok\ntest knowledge::tests::a_proposal_for_a_folder_that_is_no_repository_is_refused ... ok\ntest knowledge::tests::accept_never_writes_over_an_undecided_or_unreadable_file_at_its_destination ... ok\ntest knowledge::tests::a_proposal_waits_until_a_person_accepts_it ... ok\ntest knowledge::tests::a_committed_node_that_is_not_utf8_cannot_be_read ... ok\ntest knowledge::tests::a_proposal_may_refine_one_still_waiting_and_is_accepted_after_it ... ok\ntest knowledge::tests::a_head_that_no_longer_resolves_is_unread_and_an_unborn_one_holds_nothing ... ok\ntest knowledge::tests::accepting_an_edit_that_retires_a_node_says_retired ... ok\ntest knowledge::tests::a_decision_on_what_was_shown_is_refused_once_it_changed ... ok\ntest knowledge::tests::accepting_a_successor_supersedes_in_one_step ... ok\ntest knowledge::tests::a_successor_accepted_again_after_its_commit_failed_takes_its_predecessor_along ... ok\ntest knowledge::tests::a_node_deleted_by_hand_is_still_delivered_and_can_be_retired ... ok\ntest knowledge::tests::day_numbers_round_trip_across_eras ... ok\ntest knowledge::tests::a_rejected_proposal_whose_commit_failed_can_be_rejected_again ... ok\ntest knowledge::tests::an_edit_that_breaks_the_set_at_another_node_is_refused ... ok\ntest knowledge::tests::an_edit_whose_id_another_scope_holds_is_refused ... ok\ntest knowledge::tests::ids_are_unique_across_proposals_and_every_scope ... ok\ntest knowledge::tests::an_id_is_not_taken_elsewhere_while_a_folder_of_lessons_cannot_be_read ... ok\ntest knowledge::tests::over_the_budget_the_block_keeps_every_decision_then_taste_lesson_fact_newest_first ... ok\ntest knowledge::tests::broken_files_are_reported_never_skipped_silently ... ok\ntest knowledge::tests::repo_paths_encode_to_one_directory_and_back ... ok\ntest knowledge::tests::invalid_proposals_write_nothing ... ok\ntest knowledge::tests::a_superseded_node_nothing_replaces_now_is_flagged_and_can_be_retired ... ok\ntest knowledge::tests::personal_knowledge_cannot_supersede_shared_knowledge ... ok\ntest knowledge::tests::an_edit_no_decision_made_is_accepted_or_put_back ... ok\ntest knowledge::tests::the_block_goes_in_and_comes_out_leaving_what_a_person_wrote_exactly ... ok\ntest knowledge::tests::the_compact_block_is_one_line_a_node_and_over_budget_keeps_every_decision ... ok\ntest knowledge::tests::the_generated_block_is_replaced_and_the_rest_is_kept ... ok\ntest knowledge::tests::the_tests_own_git_takes_no_repository_from_the_environment ... ok\ntest knowledge::tests::what_the_budget_cut_is_said_as_it_is ... ok\ntest lessons::tests::a_file_without_an_ending_newline_or_none_at_all ... ok\ntest lessons::tests::a_line_is_one_line_marked_with_its_id ... ok\ntest lessons::tests::a_line_is_replaced_by_its_id_and_a_gone_one_taken_out ... ok\ntest lessons::tests::a_marked_line_inside_a_fence_or_a_comment_is_not_held_by_the_file ... ok\ntest lessons::tests::agents_md_holds_a_node_only_in_its_words_as_they_are ... ok\ntest lessons::tests::an_empty_section_gets_its_lines_and_a_heading_in_a_fence_is_no_heading ... ok\ntest lessons::tests::crlf_files_keep_their_endings_and_a_second_line_of_an_id_goes ... ok\ntest lessons::tests::the_section_is_added_after_what_the_file_holds ... ok\ntest lessons::tests::what_ohjaa_does_not_know_stays_where_it_is ... ok\ntest perimeter::tests::a_fully_derived_quiet_fleet_is_complete ... ok\ntest perimeter::tests::a_repo_that_declares_no_role_keeps_its_name ... ok\ntest perimeter::tests::a_tool_identity_comes_from_its_own_identity_json ... ok\ntest perimeter::tests::the_briefing_preserves_session_liveness_and_marks_home ... ok\ntest knowledge::tests::repo_proposals_wait_per_repository_and_land_in_ohjaas_state_not_in_it ... ok\ntest knowledge::tests::an_edit_the_index_hides_or_stages_is_still_not_delivered ... ok\ntest knowledge::tests::an_id_in_two_scopes_is_never_changed_by_guessing ... ok\ntest process::tests::output_and_input_pass_through ... ok\ntest repo_docs::tests::codexs_cap_comes_from_its_option_then_its_config_then_its_default ... ok\ntest repo_docs::tests::imports_are_words_beginning_with_at_outside_fences_and_code ... ok\ntest repo_docs::tests::options_after_the_agents_own_double_dash_are_not_its_options ... ok\ntest scan::tests::a_closed_session_does_not_occupy_the_checkout ... ok\ntest knowledge::tests::shared_knowledge_cannot_build_on_personal_knowledge ... ok\ntest scan::tests::active_session_is_parsed ... ok\ntest scan::tests::ago_never_claims_freshness_it_lacks ... ok\ntest scan::tests::an_unreported_or_unknown_coverage_is_not_complete ... ok\ntest scan::tests::failed_scan_is_not_an_empty_scan ... ok\ntest scan::tests::incomplete_coverage_says_toimijas_own_reason ... ok\ntest scan::tests::missing_optional_fields_do_not_break_parsing ... ok\ntest scan::tests::only_confirmed_dead_processes_are_excluded_from_open_sessions ... ok\ntest scan::tests::sessions_toimija_lists_elsewhere_are_kept_with_how_they_were_found ... ok\ntest scan::tests::structured_warnings_are_accepted ... ok\ntest scan::tests::toimija_reported_degraded_coverage_is_preserved ... ok\ntest scan::tests::toimija_reported_failed_coverage_is_preserved ... ok\ntest scan::tests::unparseable_output_is_an_error_not_an_empty_scan ... ok\ntest tests::a_scope_reaches_a_repository_it_names_or_contains ... ok\ntest word_diff::tests::a_change_on_one_line_of_several_keeps_its_line ... ok\ntest word_diff::tests::a_list_reordered_or_repeated_is_said ... ok\ntest word_diff::tests::color_paints_the_marks_only_when_asked ... ok\ntest word_diff::tests::each_field_that_changed_is_a_line_of_its_own ... ok\ntest word_diff::tests::indentation_and_spacing_inside_a_literal_are_said ... ok\ntest scan::tests::a_partial_answer_from_toimija_is_read_and_said_partial ... ok\ntest word_diff::tests::one_word_changed_in_a_long_text_is_said_in_a_short_line ... ok\ntest word_diff::tests::texts_too_long_to_compare_are_said_whole_between_what_they_share ... ok\ntest word_diff::tests::words_only_removed_or_only_added_are_marked_so ... ok\ntest knowledge::tests::retire_keeps_the_node_and_its_why ... ok\ntest knowledge::tests::each_decision_says_what_and_why ... ok\ntest knowledge::tests::files_read_by_others_get_only_shared_knowledge ... ok\ntest knowledge::tests::no_decision_writes_through_a_link_in_the_home ... ok\ntest word_diff::tests::many_blank_lines_are_said_without_rescanning_them ... ok\ntest knowledge::tests::stale_facts_and_false_predicates_are_flagged_not_hidden ... ok\ntest knowledge::tests::an_unreadable_proposal_here_keeps_an_id_from_another_repository ... ok\ntest process::tests::a_file_lock_is_one_holder_at_a_time_and_goes_with_its_holder ... ok\ntest knowledge::tests::a_lesson_edited_in_any_repository_is_decided_from_any_folder ... ok\ntest process::tests::a_hang_is_killed_and_reported ... ok\ntest process::tests::a_helper_holding_the_pipes_cannot_outlive_the_deadline ... ok\n\ntest result: ok. 111 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s\n\n\nrunning 37 tests\ntest a_tests_own_git_ignores_the_repository_and_config_it_runs_under ... ok\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\ntest a_node_file_in_a_checkout_is_not_knowledge ... ok\ntest an_agent_proposes_and_only_a_person_accepts ... ok\ntest a_proposal_that_would_not_hold_is_refused_and_written_nowhere ... ok\ntest a_hand_edit_is_shown_as_what_it_changed ... ok\ntest a_file_inside_a_repository_gets_only_the_repositorys_knowledge ... ok\ntest a_repository_briefing_over_its_own_budget_is_flagged_and_degrades ... ok\ntest a_repository_briefing_within_its_own_budget_is_not_flagged ... ok\n[master (root-commit) test a_lesson_that_cannot_be_read_in_any_repository_is_said_from_any_folder ... ok\n13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\ntest a_folder_of_proposals_that_cannot_be_listed_is_a_gap ... ok\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\ntest check_counts_an_unreadable_proposal_as_an_error ... ok\ntest a_possible_duplicate_of_another_repositorys_lesson_is_said_from_any_folder ... ok\ntest a_scoped_repositorys_knowledge_alone_still_opens_with_the_preamble ... ok\n[master (root-commit) 13c7d90] init\ntest every_commands_help_lists_its_exit_codes ... ok\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\ntest a_folder_of_lessons_removed_by_hand_is_still_said_from_any_folder ... ok\ntest checks_waiting_count_says_it_is_partial_and_what_was_not_read ... ok\ntest review_does_not_claim_an_empty_queue_when_a_proposal_is_unreadable ... ok\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\ntest brief_write_replaces_only_its_own_block ... ok\n[master (root-commit) 13c7d90] init\ntest check_flags_a_current_node_that_names_an_ohjaa_command_this_ohjaa_lacks ... ok\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\ntest brief_asks_toimija_once_per_clone_and_names_the_sessions_it_lists_elsewhere ... ok\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\n[master (root-commit) 13c7d90] init\ntest propose_refuses_a_repo_that_is_not_one_and_a_repo_for_mine_or_machine ... ok\n[master (root-commit) 6cfd2d8] init\n[master (root-commit) 6cfd2d8] init\ntest review_shows_a_possible_duplicate_after_what_it_may_repeat ... ok\ntest check_reports_broken_nodes_and_flags ... ok\ntest knowledge_comes_only_from_the_repository_mine_and_machine ... ok\ntest check_flags_what_no_longer_holds_together ... ok\n[master (root-commit) 6cfd2d8] init\n[master (root-commit) 6cfd2d8] init\ntest wrong_usage_exits_2_and_proposes_nothing ... ok\n[master (root-commit) 6cfd2d8] init\ntest an_unreadable_node_fails_every_command_that_reads_it ... ok\n[master (root-commit) 6cfd2d8] init\ntest no_link_in_the_home_is_followed ... ok\ntest the_briefing_keeps_every_decision_then_fills_its_budget_by_priority ... ok\ntest the_line_about_mine_and_machine_is_inside_the_budget ... ok\ntest review_and_check_show_what_waits_in_every_repository_from_any_folder ... ok\ntest the_briefing_orders_knowledge_by_scope_then_kind ... ok\ntest the_agents_block_over_its_own_budget_is_flagged_inside_a_repository_too ... ok\ntest what_a_waiting_lesson_builds_on_is_found_in_its_own_repository ... ok\ntest only_what_the_homes_history_holds_reaches_an_agent ... ok\ntest the_briefing_leaves_out_what_the_agents_own_file_holds_current ... ok\ntest the_line_says_how_many_the_briefing_could_only_count ... ok\n\ntest result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.96s\n\n\nrunning 26 tests\ntest apply_dry_run_says_every_change_and_makes_none ... ok\ntest a_folder_that_cannot_be_listed_is_said_and_its_history_still_read ... ok\ntest an_apply_that_fails_midway_can_be_undone ... ok\ntest apply_writes_the_ignore_block_where_core_excludes_file_points ... ok\ntest a_block_apply_did_not_write_is_left_as_the_persons ... ok\ntest a_home_that_is_a_linked_worktree_keeps_its_allowlist_to_itself ... ok\ntest a_failed_commit_in_the_home_is_said_and_apply_stands ... ok\ntest apply_writes_nothing_into_zshrc ... ok\ntest a_file_named_two_ways_is_recorded_once_and_undone_exactly ... ok\ntest apply_takes_out_the_terminal_line_an_earlier_apply_wrote ... ok\ntest undo_puts_back_an_earlier_launcher_line_once_and_ends ... ok\ntest undo_keeps_what_it_does_not_take_back_and_says_so ... ok\ntest the_homes_history_never_takes_a_stray_file ... ok\ntest settings_in_an_included_global_file_count ... ok\ntest a_history_that_cannot_be_read_is_never_written_as_empty ... ok\ntest an_older_ignore_block_is_upgraded_in_place_and_undo_is_exact ... ok\ntest a_commit_its_ohjaa_was_killed_in_holds_the_homes_lock_until_it_ends ... ok\ntest undo_takes_back_the_terminal_line_an_earlier_apply_wrote ... ok\ntest undo_keeps_a_git_folder_apply_did_not_make_or_that_holds_more ... ok\ntest one_broken_agent_file_is_skipped_and_the_rest_is_applied ... ok\ntest undo_removes_the_files_apply_created ... ok\ntest undo_puts_back_exactly_what_apply_changed ... ok\ntest nothing_the_homes_git_leaves_running_holds_the_homes_lock ... ok\ntest undo_takes_back_every_file_apply_wrote_a_block_into ... ok\ntest apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_out ... ok\ntest every_command_stays_within_its_git_budget ... ok\n\ntest result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s\n\n\nrunning 2 tests\ntest an_import_inside_code_does_not_count ... ok\ntest claude_code_loads_agents_md_and_both_stay_small ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 12 tests\ntest an_agents_md_that_cannot_be_read_whole_is_never_written_over ... ok\ntest a_node_not_yet_in_agents_md_is_carried_and_list_says_how_it_gets_there ... ok\ntest an_unreadable_repo_node_keeps_its_line_and_is_said ... ok\ntest an_agents_md_that_leads_outside_the_working_copy_is_never_written ... ok\ntest a_scoped_repositorys_lessons_are_carried_though_its_agents_md_holds_them ... ok\ntest codex_is_left_the_lessons_unless_an_override_or_its_byte_cap_hides_them ... ok\ntest claude_launched_in_a_subfolder_skips_the_roots_import_unless_its_project_approved_them ... ok\ntest an_import_claude_code_ignores_does_not_count ... ok\ntest lessons_writes_the_section_into_the_working_copy_and_nothing_else ... ok\ntest lessons_writes_into_a_named_working_copy_or_a_worktree_of_the_clone ... ok\ntest a_superseded_line_still_in_agents_md_names_its_successor ... ok\ntest an_accepted_or_retired_repo_node_reaches_agents_md_through_lessons ... ok\n\ntest result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.98s\n\n\nrunning 2 tests\ntest repo_yaml_parses_the_way_toimija_reads_it ... ok\ntest git_ignores_toimijas_working_files_but_not_its_config ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s\n\n\nrunning 9 tests\ntest a_terminal_test_that_cannot_run_fails_in_ci_and_is_skipped_elsewhere ... ok\ntest review_preserves_literal_spacing_indentation_and_long_code_lines ... ok\ntest a_lesson_proposed_in_a_worktree_removed_before_it_is_accepted_is_the_clones ... ok\ntest a_history_unreadable_by_the_end_of_a_review_is_said ... ok\ntest review_shows_a_readable_card_and_concise_success_without_hiding_history_failure ... ok\ntest review_invalid_input_keeps_the_same_proposal_and_quit_keeps_the_rest ... ok\ntest eight_decisions_at_once_are_eight_commits_each_its_own ... ok\ntest each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block ... ok\ntest a_lesson_changed_by_hand_is_decided_from_any_folder_as_in_its_repository ... ok\n\ntest result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.92s\n\n\nrunning 8 tests\ntest tests::dates_are_real_calendar_dates ... ok\ntest tests::briefing_holds_only_current_nodes_in_contract_order ... ok\ntest tests::ids_follow_the_syntax ... ok\ntest tests::every_error_code_has_one_stable_name ... ok\ntest tests::predicates_refuse_escapes_and_ambiguity ... ok\ntest tests::minimal_node_omits_empty_optional_fields ... ok\ntest tests::canonical_form_keeps_every_value_on_one_line ... ok\ntest tests::canonical_form_round_trips_every_field ... ok\n\ntest result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 3 tests\ntest every_node_fixture_gives_its_expected_result ... ok\ntest v1_fixtures_are_frozen ... ok\ntest every_set_fixture_gives_its_expected_errors_and_briefing ... ok\n\ntest result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n",
+      "stdout_truncated": false,
+      "stdout_bytes_dropped": 0,
+      "stderr": "   Compiling ohjaa v0.9.0 (/Users/yair/projects/_worktrees/ohjaa-review-everything)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.76s\n     Running unittests src/main.rs (/Users/yair/projects/ohjaa/.git/sykli/worktrees/a755ec4214c354e0/cache/cargo-build/debug/deps/ohjaa-099e06d09f90742d)\n     Running tests/cli.rs (/Users/yair/projects/ohjaa/.git/sykli/worktrees/a755ec4214c354e0/cache/cargo-build/debug/deps/cli-a7aca8ec517bc9a3)\n     Running tests/config_home.rs (/Users/yair/projects/ohjaa/.git/sykli/worktrees/a755ec4214c354e0/cache/cargo-build/debug/deps/config_home-e3f4faf48f647b8f)\n     Running tests/instructions.rs (/Users/yair/projects/ohjaa/.git/sykli/worktrees/a755ec4214c354e0/cache/cargo-build/debug/deps/instructions-f24aa62594a7e7fb)\n     Running tests/lessons.rs (/Users/yair/projects/ohjaa/.git/sykli/worktrees/a755ec4214c354e0/cache/cargo-build/debug/deps/lessons-288137169d054dbb)\n     Running tests/repo_config.rs (/Users/yair/projects/ohjaa/.git/sykli/worktrees/a755ec4214c354e0/cache/cargo-build/debug/deps/repo_config-b517211f764e7218)\n     Running tests/terminal.rs (/Users/yair/projects/ohjaa/.git/sykli/worktrees/a755ec4214c354e0/cache/cargo-build/debug/deps/terminal-0a37c0b2509095a2)\n     Running unittests src/lib.rs (/Users/yair/projects/ohjaa/.git/sykli/worktrees/a755ec4214c354e0/cache/cargo-build/debug/deps/ohjaa_knowledge_node-b1908ec0cd19f957)\n     Running tests/conformance.rs (/Users/yair/projects/ohjaa/.git/sykli/worktrees/a755ec4214c354e0/cache/cargo-build/debug/deps/conformance-0f8e8fe7025be784)\n   Doc-tests ohjaa_knowledge_node\n",
+      "stderr_truncated": false,
+      "stderr_bytes_dropped": 0,
+      "stdout_digest": "b243f7b226983c4f595965b0028c0aa21b8340078c66e7147714e2622bba561c",
+      "stderr_digest": "47c6563e5c6aab1a474b2c9ce4b342168e1a803a1bdce5134389ad76d7e04cc9",
+      "output_digests": {},
+      "outcome": "passed",
+      "importable": true,
+      "class": null,
+      "retryable": false,
+      "source": "task",
+      "error": null,
+      "provenance": null,
+      "inputs": {
+        ".gitattributes": {
+          "sha256": "951f2a3027e8c03d49d3ad477111bd233aacc0733bb219a20293c0fae7e70c1b",
+          "mode": 0,
+          "object": "100644 ba0ba0c94a94b5809e3f15dd014d5099ae2f6835"
+        },
+        ".github/workflows/ci.yml": {
+          "sha256": "1c2f974477042028b3d42ef7b2c390fc8f433379405a6b6787da3cbb94fd8e40",
+          "mode": 0,
+          "object": "100644 4c634de19b88bc888842d44f5c37a61a61669094"
+        },
+        ".github/workflows/release.yml": {
+          "sha256": "6ea70c9c32274d130033bce98971d8d054560dcd03b7e0a9d4f5780a62801ad9",
+          "mode": 0,
+          "object": "100644 9a99b42db3474a23ca713030053f6a8c9eb9d9d8"
+        },
+        ".gitignore": {
+          "sha256": "16c27870de0eded08477f17e13d3dd9f6d51e34bdfe2b469247aa5b1ea128b9a",
+          "mode": 0,
+          "object": "100644 8553398898a99a9f505f85b90ca03fe3d4f5f08f"
+        },
+        ".toimija/repo.yaml": {
+          "sha256": "5d2bb5e227ec841c4e51c2cb1eaa374829fae2b85e3a6966be4fd0e77012434d",
+          "mode": 0,
+          "object": "100644 53f8b968c145d14d4911b3d0174208a49b6c9ef2"
+        },
+        "AGENTS.md": {
+          "sha256": "f70d16fad2d3f26923aa0857a81ebe5e563c5e51ca3cd8860bf675d65e9eebbb",
+          "mode": 0,
+          "object": "100644 2f13bafdd2048093959c1a50fecad9649a4c95a4"
+        },
+        "CLAUDE.md": {
+          "sha256": "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49",
+          "mode": 0,
+          "object": "100644 43c994c2d3617f947bcb5adf1933e21dabe46bb5"
+        },
+        "Cargo.lock": {
+          "sha256": "6b53628e95989ae7a99d3e24153aa0417f0d85439afa4d633deb8ca95227e1d6",
+          "mode": 0,
+          "object": "100644 6f3b0ca580f31e6273ecf5db5db1690136e6a8ef"
+        },
+        "Cargo.toml": {
+          "sha256": "80eebb191d299e26f4b0dfa6776e92ec0724158693c88e524104fdad4530d124",
+          "mode": 0,
+          "object": "100644 c1854a05777d154d2bca48e046fb97054fef9ba9"
+        },
+        "LICENSE": {
+          "sha256": "58785fba262d6b8f74f7f0ed9a3c94769bd75d9f88a20d6223977134cf118efc",
+          "mode": 0,
+          "object": "100644 bc7b079a19756d059329c94f45b32f63555b4141"
+        },
+        "README.md": {
+          "sha256": "5cb6648aeca94ff68b4a56d2f7c9ed2e3bc566242c3d2d1d6455385acbe853b5",
+          "mode": 0,
+          "object": "100644 d2c3cc90696b98db7891157dac97b8e7ca11170b"
+        },
+        "crates/knowledge-node/Cargo.toml": {
+          "sha256": "6c0b94be48150fef42999214ccd94ece82155eecdb3c0e47694d097b62619c1b",
+          "mode": 0,
+          "object": "100644 1d18e64e39a634151663e3c01242a59fc98cfae0"
+        },
+        "crates/knowledge-node/src/lib.rs": {
+          "sha256": "8b0755dce92d9b3e55b70909299d6360e820cea48323f311841b5d305957776e",
+          "mode": 0,
+          "object": "100644 e862fac27b48999112f6dae3c5db47fd636ba8c7"
+        },
+        "crates/knowledge-node/tests/conformance.rs": {
+          "sha256": "2ec9e7801bbbcae2d57f7283f253a4ea0eb7beb10c50e30a73353ef74217822d",
+          "mode": 0,
+          "object": "100644 63fc575698d46e00e3919d5c2e9d594fe718bd2f"
+        },
+        "docs/assets/loop.svg": {
+          "sha256": "4e3d6cb8242493613742344f22977727d5d3100e95600fe5496e7803bdca73ce",
+          "mode": 0,
+          "object": "100644 1052a73d1a6444c5323c9ca92c11d0a401ffd5ee"
+        },
+        "docs/assets/ohjaa.svg": {
+          "sha256": "31553adc998c1df82a429f0bb84c0583f5285989b131be3e9ad3905e3314367f",
+          "mode": 0,
+          "object": "100644 f42ea7d0945ac587af487598b323ed14126c56a6"
+        },
+        "docs/assets/see-it.svg": {
+          "sha256": "eb857ba70ba0c32c820308cdcf8a9cdb9844df36e29b7c31f2dbb65659ce1bea",
+          "mode": 0,
+          "object": "100644 a12c2c9f600f6e0bf58330838ae9179f1c69b0ed"
+        },
+        "docs/knowledge-node-v1.md": {
+          "sha256": "f1862499e09986a81bddf6ad775968a91df0ff74f92a6a8b9ef8b34767873143",
+          "mode": 0,
+          "object": "100644 86729d41b1984dddb9070fd964a970eef8682878"
+        },
+        "docs/ontology.md": {
+          "sha256": "4b4a010ced5f746c434c7e6a9aa75e97d3062488029bd1464cf53db514969578",
+          "mode": 0,
+          "object": "100644 0b37a4cfa84918c0eda9d28e487a6042e4dcc28a"
+        },
+        "docs/reference.md": {
+          "sha256": "e313e182fd0ceb9beea56e032ab2242bb4821a1eea8ddad5ccacf8149145cb26",
+          "mode": 0,
+          "object": "100644 63cbb05064b0a949bd1981cc5a593e9de4161681"
+        },
+        "fixtures/knowledge-node.v1/nodes/Bad_Id.md": {
+          "sha256": "c3f036b0bebcf3f63b2f52518391ac89605c68e541dc374ac63614b45c9e6c8b",
+          "mode": 0,
+          "object": "100644 def94b8c4f9361904c8745ddab868b797d3235c3"
+        },
+        "fixtures/knowledge-node.v1/nodes/bad-reference-id.md": {
+          "sha256": "1fa7a874a8031b09a7ccf1c624b30ac842af95a1629367f665049bf5997c67c9",
+          "mode": 0,
+          "object": "100644 a2dd699cdf1b463b709712764b44e6b59e14d89e"
+        },
+        "fixtures/knowledge-node.v1/nodes/blank-origin.md": {
+          "sha256": "2cf0dbb9bee1c6a6b8ec8f1b0afccf79018db608d358f2984a750a2a812f39bb",
+          "mode": 0,
+          "object": "100644 e0849de810a257ad87e7ee8668a958fcb86ebeb0"
+        },
+        "fixtures/knowledge-node.v1/nodes/broken-toml.md": {
+          "sha256": "bbcd63a2160277704bf920b69ae13b5c656fab3ad0a8dd43c48a06c6fe246f10",
+          "mode": 0,
+          "object": "100644 79405cb6e2acd67ae8b37e3ff194c3ba8f430c43"
+        },
+        "fixtures/knowledge-node.v1/nodes/crlf-line-endings.md": {
+          "sha256": "85e5ffb69113d2ecb8a4bf4185c1f1d41b0bffe82a9bdade205755a58ce70b96",
+          "mode": 0,
+          "object": "100644 82fc1f507f88749bb516cd8cbd50072a0b736d45"
+        },
+        "fixtures/knowledge-node.v1/nodes/date-with-time.md": {
+          "sha256": "96bdf1e08916ccb5c88ad9c5808883da371ebae5bd145a2c4ac141c1b59146d6",
+          "mode": 0,
+          "object": "100644 98ef5ee69b6b62eb0813dfc063d66649b1e5aae9"
+        },
+        "fixtures/knowledge-node.v1/nodes/delimiter-in-body.md": {
+          "sha256": "faf375b0cdc2fe611781ff8f5126399b964db2b539de594d4a273b6ca9d37aca",
+          "mode": 0,
+          "object": "100644 dc0dbdc9bf8e7cb333b587f608f6a2f056010bb8"
+        },
+        "fixtures/knowledge-node.v1/nodes/double-supersede.md": {
+          "sha256": "1ee78515fffc9171df549afe14fd1670a2c0b3942fa3dcda9848930dfa2e1ac8",
+          "mode": 0,
+          "object": "100644 c88857812d297432c7417aed14f07d4f3fe0aadb"
+        },
+        "fixtures/knowledge-node.v1/nodes/empty-origin.md": {
+          "sha256": "ae4bb261a3d7d9124106c48f801306c418beb14f071c11bbac961264b46dadca",
+          "mode": 0,
+          "object": "100644 011acc8addd846b3c022c839a49b7e95346979a3"
+        },
+        "fixtures/knowledge-node.v1/nodes/escaping-path.md": {
+          "sha256": "42e8c657faa08c482442aac1403e494b3799f133ef0d104955199ddc94ca4e8c",
+          "mode": 0,
+          "object": "100644 701d22d87da389d8a139edbbf69b7e255eb73422"
+        },
+        "fixtures/knowledge-node.v1/nodes/every-field.md": {
+          "sha256": "e46142abb8c390fee82d73e3c15e0d60be27dcac30a7e83e531c213a3bde41e1",
+          "mode": 0,
+          "object": "100644 383156e113fcf851d120e85ac1da94dd8f7e36cd"
+        },
+        "fixtures/knowledge-node.v1/nodes/expected.toml": {
+          "sha256": "c18da2b8cfd24459d09cbbb3e0aa7cea5bf8f159cc632b5cf6a1c9a66cd4d3ea",
+          "mode": 0,
+          "object": "100644 5b664e956f952a22ea78a7401bacaccdf8f366a3"
+        },
+        "fixtures/knowledge-node.v1/nodes/file-name.md": {
+          "sha256": "b3ca4c4940b406b7e8550139514f744a0014631b710d564c1f56e5d6f96b97a6",
+          "mode": 0,
+          "object": "100644 da3ea576747d78d0b8f0d1085e02ddde1eade09c"
+        },
+        "fixtures/knowledge-node.v1/nodes/id-as-number.md": {
+          "sha256": "f47e8afd35573a215149ced87d0580777126dedf8744c8a8cdb82efe0b93f3c6",
+          "mode": 0,
+          "object": "100644 3a2c634d0787b3549bb22595c20fd075dbac8203"
+        },
+        "fixtures/knowledge-node.v1/nodes/impossible-date.md": {
+          "sha256": "95d9be57f0eb2296892658de0dc6183e809f2a4ff037c77d5221456596be9ff0",
+          "mode": 0,
+          "object": "100644 c64396f4cb3aba54382c45557a99ca98a701c151"
+        },
+        "fixtures/knowledge-node.v1/nodes/leading-blank-line.md": {
+          "sha256": "d9f548d2d7ddd3f2859cb8bc3abab2e4cd498256b184247db517b024f79bcfd8",
+          "mode": 0,
+          "object": "100644 e8610669bf905dbd31fd8c4c7a058c715ab2c955"
+        },
+        "fixtures/knowledge-node.v1/nodes/lima-for-linux.md": {
+          "sha256": "167c9576e55ec3276bf61cd6f3d1fe1f9ae15b78a7517c6b56a8de19667ae3e7",
+          "mode": 0,
+          "object": "100644 4cd4cd9ce2b2dda924fc75b8b51057dc8d43eaab"
+        },
+        "fixtures/knowledge-node.v1/nodes/no-body.md": {
+          "sha256": "4b1d25338b41fd8a8e2f8eb3e223014c6db783d34091bd6d277c4fa4eda2d27c",
+          "mode": 0,
+          "object": "100644 5c4020569e1b3f526081fa1a9a3efd0301da16d1"
+        },
+        "fixtures/knowledge-node.v1/nodes/no-frontmatter.md": {
+          "sha256": "f1a560f652cbd9ab35b7f03f595f5e351c2e22a662b5951188d45e67d0df362a",
+          "mode": 0,
+          "object": "100644 542e56de287c5afa7967d11b4812fe69bc21191f"
+        },
+        "fixtures/knowledge-node.v1/nodes/no-origin.md": {
+          "sha256": "3abd7b4bebafbc18750a97c87ebffdb1876ce2c3f01d286d07f6562bb945a6b9",
+          "mode": 0,
+          "object": "100644 225e5766a9a1a420642b86f7a28781e0aeed5383"
+        },
+        "fixtures/knowledge-node.v1/nodes/origin-as-string.md": {
+          "sha256": "98e1474b6ddf4d5e467083a4e3a8718981e2dd6d8aee9d552bf37b9ed04683fb",
+          "mode": 0,
+          "object": "100644 abafd2c1a051de767bc0d447dd4f93ffa95a6b35"
+        },
+        "fixtures/knowledge-node.v1/nodes/quoted-date.md": {
+          "sha256": "dec9d62382d9acb55a0489a586eae5dbfe0db7288b9254d24716a65efe9dd5f5",
+          "mode": 0,
+          "object": "100644 1f877c4b7dfb581a23029798868685c8c3406242"
+        },
+        "fixtures/knowledge-node.v1/nodes/rust-elixir-only.md": {
+          "sha256": "7b5a07c5aedb85fdc6399be71e7ebcfd87e6d2e1fea6de9f6fdf06b5c1f6dfdc",
+          "mode": 0,
+          "object": "100644 a73fd2ccef1920d3dc4cb0062a3b8fc867f722e3"
+        },
+        "fixtures/knowledge-node.v1/nodes/self-supersede.md": {
+          "sha256": "f748b26262137a78d10e06205755ac1d997e9640ffa19a7f1acea6e3fada7e7b",
+          "mode": 0,
+          "object": "100644 a9af4de043ecaca499cee3db73c4e412fce033c3"
+        },
+        "fixtures/knowledge-node.v1/nodes/typo-field.md": {
+          "sha256": "de6a60665a2b469a1b15b3c9034e93a37848226923f1c26cf0a5afcfc05cefb0",
+          "mode": 0,
+          "object": "100644 8dfd98520bd43f759c946783824f4fe50547aebc"
+        },
+        "fixtures/knowledge-node.v1/nodes/unclosed.md": {
+          "sha256": "539cfff6613978aaaa5d2f4f3a33fa1682c478be0833608d99d8104326ab3e1f",
+          "mode": 0,
+          "object": "100644 00e6f9aba1b46933563e9d659a8b5b6acdbe33de"
+        },
+        "fixtures/knowledge-node.v1/nodes/unknown-kind.md": {
+          "sha256": "7d97c74b0894268804656a7fbf7016452b108adcffb6edc259028aca9fef1bdc",
+          "mode": 0,
+          "object": "100644 8d3ac9416bc1faf0c15229249b142009d54f0011"
+        },
+        "fixtures/knowledge-node.v1/nodes/unknown-status.md": {
+          "sha256": "80aebf7b3e7b6b58bd763295c780a39018012977fbf9d1f73bd665472af2990c",
+          "mode": 0,
+          "object": "100644 f24d3e195d49839420d56597aa838a0ce5165381"
+        },
+        "fixtures/knowledge-node.v1/sets/cross-scope-supersedes/expected.toml": {
+          "sha256": "04da1bb3e99b94ceeed9ae7d77a79e5687adad121002f5eaf718c43552f9b1f2",
+          "mode": 0,
+          "object": "100644 516bed55a148bfff52f99dba7823f78770bf8492"
+        },
+        "fixtures/knowledge-node.v1/sets/cross-scope-supersedes/mine/my-override.md": {
+          "sha256": "c5fb000d34b493f05c289065438eaf9bc6fcf8e88ffa8e33494681f7e642a024",
+          "mode": 0,
+          "object": "100644 2e538de431c585da9e60ed209ae86401997e34bb"
+        },
+        "fixtures/knowledge-node.v1/sets/cross-scope-supersedes/ours/team-decision.md": {
+          "sha256": "6f78905d64879758fa313c5effbfe888ff1c132e70bd55d0d6cb8b63bbe43394",
+          "mode": 0,
+          "object": "100644 fc00a068dd11074c4ace7239cca2f078d12503a4"
+        },
+        "fixtures/knowledge-node.v1/sets/cycle/expected.toml": {
+          "sha256": "357d3b6b5a49f4d1f65b864ac301cf2e5c4d60d2fc44504c84d60fee8d1f6a2d",
+          "mode": 0,
+          "object": "100644 949b83109d0a5ce43d3a4ebb0fff62a3b57cd46f"
+        },
+        "fixtures/knowledge-node.v1/sets/cycle/ours/first.md": {
+          "sha256": "efc7d319e4109f56f7f4bea77e9c8a8173837a5db461ae917c3c9acaa2e8ed3f",
+          "mode": 0,
+          "object": "100644 edb9e1e3a43f6438049bc9583f49e7d473b94852"
+        },
+        "fixtures/knowledge-node.v1/sets/cycle/ours/second.md": {
+          "sha256": "3eaa9b9fd685518c88cc0a46c5fbb1cf0c9be8a55e5f61d40dc50211d529f27f",
+          "mode": 0,
+          "object": "100644 e14ae137d16b49c3e03318836a61d934d6dad098"
+        },
+        "fixtures/knowledge-node.v1/sets/dangling/expected.toml": {
+          "sha256": "a54e1ff13e2bf5709db39d53c42833f5bcbf7cfa5900586d16114143fd46f8fc",
+          "mode": 0,
+          "object": "100644 1180590698909120c92e54e39cf85954064eca0b"
+        },
+        "fixtures/knowledge-node.v1/sets/dangling/ours/points-nowhere.md": {
+          "sha256": "6b785d59a643945f04e50f00c0a99e49dbc46c22485e9187233934216c9f8bae",
+          "mode": 0,
+          "object": "100644 98a7e31eccdbc948545f40c6d4a577e934c6f845"
+        },
+        "fixtures/knowledge-node.v1/sets/duplicate-id/expected.toml": {
+          "sha256": "733296f657f86e90bb4fca5fab86068ae59826f62bbfd5fc1be799387081dc20",
+          "mode": 0,
+          "object": "100644 38c5c091f2ee7181f6624fa651b93aca99520b20"
+        },
+        "fixtures/knowledge-node.v1/sets/duplicate-id/mine/same-name.md": {
+          "sha256": "04893782fb1ec581cd3310d531c7d16aa5a56ae1773b93e262f0c0c9f0eb64b9",
+          "mode": 0,
+          "object": "100644 098a7352e959af4ba21c53514690dd2d63dfb51f"
+        },
+        "fixtures/knowledge-node.v1/sets/duplicate-id/ours/same-name.md": {
+          "sha256": "04893782fb1ec581cd3310d531c7d16aa5a56ae1773b93e262f0c0c9f0eb64b9",
+          "mode": 0,
+          "object": "100644 098a7352e959af4ba21c53514690dd2d63dfb51f"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/expected.toml": {
+          "sha256": "239fbadd6fd9aeba7b2a62fc3fffc55e6d5dd7f6adcd81a8654e071d78373da0",
+          "mode": 0,
+          "object": "100644 9802f0122cfd7807c970f600d15bd9ba09ff185d"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/machine/lima-for-linux.md": {
+          "sha256": "0313bfebe9164987b0cc16f36bf27590eb9df0906dc12076fe994313d3d2d172",
+          "mode": 0,
+          "object": "100644 2b077dff7f543ff9f66465a05c5dc5b29c29e8ee"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/mine/answer-first.md": {
+          "sha256": "e3aaaa2c0701696a8038c403cfa3ef9fc965c679492dc97225a00e824eb8b9e1",
+          "mode": 0,
+          "object": "100644 b6bd6fd9fcc8c0aace8e27c43584970efec1f137"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/mine/replace-rust.md": {
+          "sha256": "77956e9e67d72cd808164a30df763b6f215c716f34c92384a69f58a572649578",
+          "mode": 0,
+          "object": "100644 bc2fae95763ac88c731359e6283fe95cfdaef6f7"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/lessons-from-reverts.md": {
+          "sha256": "f2535d580d4f9635ec58881b87cd94806388f04a7d6c638e8209b26c710a9acb",
+          "mode": 0,
+          "object": "100644 0ebe730e4b441bc117e924700209b186fb9ea675"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/plain-english.md": {
+          "sha256": "5fffefcc2252f1ee1ad81f2813987d56f0737ba77b99fc60c87edec9e78cfef4",
+          "mode": 0,
+          "object": "100644 35c2624f8ff17eecd33c08c2dac4739729d17727"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/rust-elixir-only.md": {
+          "sha256": "393d2c16a4ce45aa00192f967790385c44be8bbe54c62d6565bf1116522eb237",
+          "mode": 0,
+          "object": "100644 e2d058f6b46cf3c4e2634406fe4003d0d14f257f"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/use-cell.md": {
+          "sha256": "fc7303d10b8ebcd98b3547376fd75c36cfd9275e84a543753a25e0c4b381c2e7",
+          "mode": 0,
+          "object": "100644 c5c3f215304b1f02e06050a9c6c5d9b57696a7f2"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/ours/use-widget.md": {
+          "sha256": "1bd7e210c009ed637dffc15a72f1efad5a75a6c4a05af0fa89faa92c7d3d276f",
+          "mode": 0,
+          "object": "100644 7f28af3847e0430cd5c229bfc0d76cdb1ed29f62"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/repo/old-ci-runner.md": {
+          "sha256": "b53a8992d0217514bc644aaabbeb318c5fbc0991a3ff31eddb5351e26118b35f",
+          "mode": 0,
+          "object": "100644 35cf755fe6a46329052dad24d829547d38d30d1e"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/repo/try-sqlite.md": {
+          "sha256": "6992c87285e687808ccfff298c3c7ec6b1c355f764c68067695ba433317f810e",
+          "mode": 0,
+          "object": "100644 1d670d204c548ec55a64adcbf586af4d130ee6b7"
+        },
+        "fixtures/knowledge-node.v1/sets/healthy/repo/uploader-owner.md": {
+          "sha256": "3ee41b85c71b709b6a8af6bca5c3280ee3176c3de7a7f3af6396a7c6dc3e557d",
+          "mode": 0,
+          "object": "100644 8cf4150cdd398c945af911d0d741a2568628abbc"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/expected.toml": {
+          "sha256": "42fcf504a06e60e87b7c6214224adb192399b6539ec45bf721686deea6c891b9",
+          "mode": 0,
+          "object": "100644 97fd153cef13a0e2e8f4b8902634299ff28bcd59"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/machine/machine-note.md": {
+          "sha256": "70eec65befab00f79c54e4c5561e5c1a07489bbc587ef1b2d3abb1b79eb9ed5c",
+          "mode": 0,
+          "object": "100644 25ef1e4790e7ac58e4931ade71b72097ac7786e0"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/mine/my-habit.md": {
+          "sha256": "9043592ef71d7b639bc6a6c1de0080198d608604d80258cc8abeacf3551db2d1",
+          "mode": 0,
+          "object": "100644 cd69746b4b34f0fbcb1696e23eb0ef36a303d63a"
+        },
+        "fixtures/knowledge-node.v1/sets/refines-narrower-scope/repo/repo-rule.md": {
+          "sha256": "e686e9a3847855574a8baa7b52e6ace32e99f31b6bc65945d8d50ff0a259c0b6",
+          "mode": 0,
+          "object": "100644 8907a1da15aefa6f93c43ec1ab2116f728ee8ad2"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/expected.toml": {
+          "sha256": "06d8f821d51276c6f715588713389d18ac180de8aeca6b547d19e8c8e77255a6",
+          "mode": 0,
+          "object": "100644 50e1e99e34c7478d6bede754f65d4038a7558c65"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/ours/new-way.md": {
+          "sha256": "f3eaf3b349e5fd94b23d1a427a2fe74bd832d908804de6fa819fae2b4d30ed4e",
+          "mode": 0,
+          "object": "100644 477811bb6b3c97db3edf24a768a480e6cfe5f401"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/ours/old-way.md": {
+          "sha256": "77342325181f36cb056feab7c0e3dd71c0f72e6d3b560d26364cbf72a0b57b7f",
+          "mode": 0,
+          "object": "100644 5f8543646e8bff73cee099cbcfbfe3d2f2e90fa3"
+        },
+        "fixtures/knowledge-node.v1/sets/supersedes-live-node/ours/proposed-way.md": {
+          "sha256": "8299d521243037cd466943830ad33aff39c977fce003b6f6dcfff2fbcd6158cc",
+          "mode": 0,
+          "object": "100644 7bc3fcf6aad910a78439fbb6fccf7f5a0a6be424"
+        },
+        "fixtures/knowledge-node.v1/sets/unexplained-supersession/expected.toml": {
+          "sha256": "efa79166842b1ae8ffdc77f5978b75c94ce2d38a683d7c8b76ad071d0e9b2587",
+          "mode": 0,
+          "object": "100644 c93dd680b18ac003682c3d1c473406a1280478a1"
+        },
+        "fixtures/knowledge-node.v1/sets/unexplained-supersession/ours/orphan.md": {
+          "sha256": "cfc3543bf51ac694ae992275c1a1da63a7c240ea6bcce1739353231c55ea7ef5",
+          "mode": 0,
+          "object": "100644 6c655fbf8815c1c605f2b382c4c05624e3e6bc95"
+        },
+        "install.sh": {
+          "sha256": "e9d79754a3c366ddd8f6d6a58d0f44f664cbd21b18ffae9fd9d8499d2b8b2338",
+          "mode": 73,
+          "object": "100755 51a61fe7fc84b9b3cf25adfa8bbe6745dbcf9bb3"
+        },
+        "installer/test.sh": {
+          "sha256": "21daf287d623916a98cd957dc77e0f9deffb8887818ae3fc2693ca6fdb06ac94",
+          "mode": 0,
+          "object": "100644 70faf0fd50ffdaa42b3ad8e9f4f12f5e6a6ad69e"
+        },
+        "rust-toolchain.toml": {
+          "sha256": "65bbb4ce11e08541b3f86e650602a9b3996dadaa5722822dcd7ae5c6c2af806b",
+          "mode": 0,
+          "object": "100644 ec7f985f520283460045dfc58ec8001d72dc1efa"
+        },
+        "src/apply.rs": {
+          "sha256": "388423405b9545c57e9f72585fab4a9a6808f3920d6a6e00eb289eab2f0a6b3e",
+          "mode": 0,
+          "object": "100644 c0ba89f7fdf578d958728447182e560be1ad733b"
+        },
+        "src/doctor.rs": {
+          "sha256": "edc64b42ea61beafdbd9ec6565ccf313feefae025964e59807d0006cb1e01684",
+          "mode": 0,
+          "object": "100644 22075bb2f0265fbfddf353d06e535c6df9a74aa0"
+        },
+        "src/duplicates.rs": {
+          "sha256": "7ea20d5d1a096df2e04074789f16c6bd1f3e83e1546bc1b86a24e5280e18b971",
+          "mode": 0,
+          "object": "100644 2d9446e18f519d35fbf426147c23ba513f4a0c51"
+        },
+        "src/flat_toml.rs": {
+          "sha256": "5249d23cb45eaa3311031f68ebe539027bf29d8b2681c293e4d34a73367838a5",
+          "mode": 0,
+          "object": "100644 48e664bca737379a35534e9c1f621e8a91ca158e"
+        },
+        "src/gitconfig.rs": {
+          "sha256": "9d3915f65931b005055dffc57d15c8f9be1845ba21c76d1d4954ae629bfe3c8d",
+          "mode": 0,
+          "object": "100644 6733a1dd2ef40298eefccdd1084e4fb8769d1ecd"
+        },
+        "src/history.rs": {
+          "sha256": "cae8b3fa8a5e8814ceaf93cad56a842ee8bca9af0b6a10da9f3bc8270d5557d8",
+          "mode": 0,
+          "object": "100644 75651291fc9d368d43c2cc76d81b7c8674e07070"
+        },
+        "src/home.rs": {
+          "sha256": "b05dc0c2f11bf866483a0c945cd090b5d8e02859cdb8b5b5470639b987716bbb",
+          "mode": 0,
+          "object": "100644 73df6762b37f995eac8b3e03daf8c047f2b584ca"
+        },
+        "src/instructions.rs": {
+          "sha256": "15ad66a54515589c82c66b8b95a7ebccb09796399bd199f603055555f1fb93e4",
+          "mode": 0,
+          "object": "100644 93b579fe622853d19e1b9a582ced7e1fd4aa7099"
+        },
+        "src/knowledge.rs": {
+          "sha256": "e2dec2b8efe01cc68cc1f1462e45fb831eb341836fae172a4f9468cd6273bff1",
+          "mode": 0,
+          "object": "100644 9ee45601407b3e9869bc38f92d4f1490c3161c6a"
+        },
+        "src/lessons.rs": {
+          "sha256": "d24b7e6a74d177654b11bd08751e1c601ab5edd02b89f6be58280d5c94670cd0",
+          "mode": 0,
+          "object": "100644 b3bb2dc354ebc87b1a43c653e91dae9e30524832"
+        },
+        "src/main.rs": {
+          "sha256": "bb1819d561837a43eb8eba7ff635f0a0c1ca71742b7c8a36028ba2a89fd8517a",
+          "mode": 0,
+          "object": "100644 1056a9a34603f1104c74dee7958584159f440b41"
+        },
+        "src/perimeter.rs": {
+          "sha256": "51e69110463f65cce59c9e7f9dab07ef31e11561bd0a33c13886e3d855be4f82",
+          "mode": 0,
+          "object": "100644 e849fc0daf35e684c3377edc53391668b5d63161"
+        },
+        "src/process.rs": {
+          "sha256": "732342ad134e4f7740428873af812fa2954c1e22d55bc08163f58b5e7318858d",
+          "mode": 0,
+          "object": "100644 c794e06969a8fc4531ee38a03bade9f62523e044"
+        },
+        "src/repo_docs.rs": {
+          "sha256": "350143ef171742767cc3384187762c5ad90d95aded39702795877d6053c17195",
+          "mode": 0,
+          "object": "100644 b51811123272d3af2b3507f47d11da3a12ae1174"
+        },
+        "src/scan.rs": {
+          "sha256": "e4016dfe4555348212b2e030aaa75be4a8f65eb951c5ffafdcac6715f4edd379",
+          "mode": 0,
+          "object": "100644 21fa93a1753838efbe4c2890866f9df1eab2768c"
+        },
+        "src/word_diff.rs": {
+          "sha256": "ef89cde754aa1e8dff9b979e0a69167176718ea5935ec5e0fdd289b7127d7155",
+          "mode": 0,
+          "object": "100644 e81aa48a3dc003caf31e067512b49b326a05ac5f"
+        },
+        "tests/cli.rs": {
+          "sha256": "155cd036030020ecd5393f3138ca00024e5175c73210b9387fa2d973b5598fba",
+          "mode": 0,
+          "object": "100644 a86c0b72e91d87131fdb630c606846b76c012a41"
+        },
+        "tests/config_home.rs": {
+          "sha256": "3d05aed8c0a2db90f65332b3d8164e78af3e8a03160fcf3236d1ab93c4fe0dcc",
+          "mode": 0,
+          "object": "100644 c2b943c751c4456239aa523db77559caaf07faac"
+        },
+        "tests/instructions.rs": {
+          "sha256": "e48f6daafc6fd17ebca51ac623fd8dc6632ccd29753e67c1a5fdbed25cf3daa2",
+          "mode": 0,
+          "object": "100644 afb7eb5867bf97a66edc33b76f3c2dced420d063"
+        },
+        "tests/lessons.rs": {
+          "sha256": "be04201978aa59f1a8cfbb45d9b4607e2cbf89aa928cf5a5f5e90d9088e7c13f",
+          "mode": 0,
+          "object": "100644 e5b6cb1ad3c075dd1de33cda6222c293dce425a2"
+        },
+        "tests/repo_config.rs": {
+          "sha256": "40a1bce58b55588e775afc7b20539668d84f35934ca124a7784f4613f84dbc28",
+          "mode": 0,
+          "object": "100644 68e71c93f78a3a736e1ac6d3bd92648d6256cb44"
+        },
+        "tests/terminal.rs": {
+          "sha256": "297fe2017d322328d230e446b4760970257e07092b64e1ff34ca35c7279fc399",
+          "mode": 0,
+          "object": "100644 df7990a39318111a1d45dc39233377f9746741b0"
+        }
+      }
+    },
+    {
+      "name": "installer",
+      "command": "sh -n install.sh && sh installer/test.sh",
+      "runtime_fingerprint": "shell:/bin/sh:sha256:f338dc2ba97328cb8aa29c57a348abf3267de71ef42ee1adf293b179542f2962:env:sha256:f86467ca2c40add47d13e37a4dddd22d24e5b87b332f7195f5041af05b4d51b6:rust:sha256:0271f1bb56b66f188d8f1bb3b634b44d5a7aa99bb25773dfd4c5fc735b6b06d5",
+      "exit_code": null,
+      "started_at_ms": 1796220768894,
+      "duration_ms": 0,
+      "stdout": "",
+      "stdout_truncated": false,
+      "stdout_bytes_dropped": 0,
+      "stderr": "",
+      "stderr_truncated": false,
+      "stderr_bytes_dropped": 0,
+      "stdout_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "output_digests": {},
+      "outcome": "cached",
+      "importable": true,
+      "class": null,
+      "retryable": false,
+      "source": "cache",
+      "error": null,
+      "provenance": "rcpt_a8736df33ad0d30fa08868002b7b5a6b3077c01f2420e267f97a5d4bedffde76.json",
+      "inputs": {
+        "install.sh": {
+          "sha256": "e9d79754a3c366ddd8f6d6a58d0f44f664cbd21b18ffae9fd9d8499d2b8b2338",
+          "mode": 73,
+          "object": "100755 51a61fe7fc84b9b3cf25adfa8bbe6745dbcf9bb3"
+        },
+        "installer/test.sh": {
+          "sha256": "21daf287d623916a98cd957dc77e0f9deffb8887818ae3fc2693ca6fdb06ac94",
+          "mode": 0,
+          "object": "100644 70faf0fd50ffdaa42b3ad8e9f4f12f5e6a6ad69e"
+        }
+      }
+    }
+  ],
+  "outcome": "passed",
+  "run": "c05735bd6cc3954dad7a8e250ca574927d0c1f697627604fd43234a3ef99b3e1"
+}
