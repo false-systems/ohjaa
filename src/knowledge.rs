@@ -31,8 +31,8 @@ use knowledge_node::{self as fk, Date, Kind, Located, Node, Predicate, Scope, St
 /// A fact not re-confirmed for this long is flagged: facts expire (law 6).
 pub const FACT_TTL_DAYS: i64 = 90;
 
-/// The briefing is read before every action; past this size it stops being
-/// read. Going over is a signal to merge and prune. Past it, the briefing and
+/// The briefing is read before every action; past this size, in bytes, it
+/// stops being read. Going over is a signal to merge and prune. Past it, the briefing and
 /// the agents' block keep every decision in full and the rest by
 /// priority (`keep_rank`) for as long as it fits, and name what is left by count: a
 /// degrade, never a node cut short.
@@ -522,17 +522,17 @@ impl Within<'_> {
         };
         match (len > self.budget, more) {
             (true, 0) => Some(format!(
-                "the knowledge is {full} characters, all of it decisions, over the {said} an \
+                "the knowledge is {full} bytes, all of it decisions, over the {said} an \
                  agent will reliably read: the briefing holds every one; {advice}"
             )),
             (true, more) => Some(format!(
-                "the knowledge is {full} characters, and its decisions alone are over the {said} \
+                "the knowledge is {full} bytes, and its decisions alone are over the {said} \
                  an agent will reliably read: the briefing holds every decision, in {len} \
-                 characters, and names the other {more} by count; {advice}"
+                 bytes, and names the other {more} by count; {advice}"
             )),
             (false, 0) => None,
             (false, more) => Some(format!(
-                "the knowledge is {full} characters, over the {said} an agent will reliably \
+                "the knowledge is {full} bytes, over the {said} an agent will reliably \
                  read: the briefing holds {holds}, and names the other {more} by count; {advice}"
             )),
         }
@@ -542,7 +542,7 @@ impl Within<'_> {
 /// What the briefing says beside a node, after its id and date: (id, note).
 pub type Notes = [(String, String)];
 
-/// The briefing of `nodes` (in briefing order) within `budget` characters,
+/// The briefing of `nodes` (in briefing order) within `budget` bytes,
 /// each with its `notes`.
 pub fn render_within<'a>(
     nodes: Vec<&'a Located>,
@@ -848,7 +848,7 @@ impl Compact {
                 if self.shown == 1 { "" } else { "s" }
             ),
             more => format!(
-                "{} of {} nodes, the other {more} by count: over the {DEFAULT_BUDGET}-character \
+                "{} of {} nodes, the other {more} by count: over the {DEFAULT_BUDGET}-byte \
                  budget, merge or retire some",
                 self.shown,
                 self.shown + more
@@ -858,7 +858,7 @@ impl Compact {
 }
 
 /// The current knowledge of `scopes`, compactly, in briefing order: one
-/// line per node, `kind: text`, no origins. Over `budget` characters, every
+/// line per node, `kind: text`, no origins. Over `budget` bytes, every
 /// decision in full and the rest by priority while it fits ([`within`]),
 /// then the count of what is left: never a node cut short.
 pub fn render_compact(loaded: &Loaded, scopes: &[Scope], budget: usize) -> Compact {
@@ -1913,7 +1913,7 @@ mod tests {
         assert_eq!((tight.shown, tight.more), (3, 1));
         assert_eq!(
             tight.summary(),
-            "3 of 4 nodes, the other 1 by count: over the 8000-character budget, merge or \
+            "3 of 4 nodes, the other 1 by count: over the 8000-byte budget, merge or \
              retire some"
         );
         // Decisions alone over it: still every one, in full.
@@ -1957,7 +1957,7 @@ mod tests {
         assert_eq!(
             over.unwrap(),
             format!(
-                "the knowledge is {full} characters, over the {} an agent will reliably read: \
+                "the knowledge is {full} bytes, over the {} an agent will reliably read: \
                  the briefing holds every decision and 1 more, and names the other 1 by count; \
                  merge or retire some (`ohjaa check`)",
                 full - 1
@@ -1968,7 +1968,7 @@ mod tests {
         assert_eq!(
             over.unwrap(),
             format!(
-                "the knowledge is {full} characters, over the 450 an agent will reliably read: \
+                "the knowledge is {full} bytes, over the 450 an agent will reliably read: \
                  the briefing holds its decisions alone, and names the other 2 by count; merge \
                  or retire some (`ohjaa check`)"
             )
@@ -1978,9 +1978,9 @@ mod tests {
         assert_eq!(
             over.unwrap(),
             format!(
-                "the knowledge is {full} characters, and its decisions alone are over the 100 an \
+                "the knowledge is {full} bytes, and its decisions alone are over the 100 an \
                  agent will reliably read: the briefing holds every decision, in {len} \
-                 characters, and names the other 2 by count; merge or retire some (`ohjaa check`)"
+                 bytes, and names the other 2 by count; merge or retire some (`ohjaa check`)"
             )
         );
         // Decisions, and nothing else, over it.
@@ -1988,7 +1988,7 @@ mod tests {
         assert_eq!(
             over.unwrap(),
             format!(
-                "the knowledge is {full} characters, all of it decisions, over the 100 an agent \
+                "the knowledge is {full} bytes, all of it decisions, over the 100 an agent \
                  will reliably read: the briefing holds every one; merge or retire some \
                  (`ohjaa check`)"
             )

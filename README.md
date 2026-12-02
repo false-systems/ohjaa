@@ -67,13 +67,17 @@ cargo install --path .
 Ohjaa is not on crates.io yet. Once it is published, `cargo install ohjaa`
 installs it with Rust 1.98 or newer; until then, use the commands above.
 
-No release is published yet. Once one is, this line installs a prebuilt
-binary to `~/.local/bin` after checking it against the release's checksums,
-with `v<version>` being the release's tag:
+The latest release is v0.9.0, of 2026-11-12. This line installs its prebuilt
+binary to `~/.local/bin` after checking it against the release's checksums:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/false-systems/ohjaa/main/install.sh | sh -s -- v<version>
+curl -fsSL https://raw.githubusercontent.com/false-systems/ohjaa/main/install.sh | sh -s -- v0.9.0
 ```
+
+v0.9.0 predates the removal of the `ours` scope: it still reads a team
+checkout named in a file `ours` in the home, and delivers the nodes in that
+checkout's working tree to every agent, committed or not. Build from source
+for ohjaa as this README describes it.
 
 Ohjaa also needs `git`. `ohjaa brief` asks `toimija`, when it is there, who
 is working where. Ohjaa makes no network call.

@@ -7,8 +7,8 @@
 //! repository's role from those declarations, plus who is
 //! live there from `toimija sessions`: nothing is stored, and the view
 //! cannot be staler than the moment it was computed. An agent gets this
-//! perimeter at launch (inside toimija's composed launch prompt) and can
-//! ask `toimija sessions` again any time: pull, never push.
+//! perimeter when it, or a person, runs `ohjaa brief`: nothing runs that at
+//! launch. It can ask `toimija sessions` again any time: pull, never push.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -124,14 +124,14 @@ impl Perimeter {
     }
 }
 
-/// Compose the launch perimeter: a compact part of the briefing that travels
-/// in `toimija run --briefing`, so the agent starts already knowing what system it
-/// operates in — and how to re-derive every claim in it.
+/// Compose the perimeter: the part of `ohjaa brief` that says what system the
+/// agent operates in, derived when asked, and how to re-derive every claim in
+/// it.
 pub fn briefing(view: &Perimeter, here: &Path) -> String {
     use std::fmt::Write;
 
     let mut out = String::from(
-        "System perimeter (derived by ohjaa at launch; who is live: `toimija sessions`):\n\n\
+        "System perimeter (derived by ohjaa when asked; who is live: `toimija sessions`):\n\n\
          Repositories — each tool self-declares its role in its repo:\n",
     );
     for tool in &view.tools {
@@ -163,7 +163,7 @@ pub fn briefing(view: &Perimeter, here: &Path) -> String {
         .flat_map(|scan| scan.occupying())
         .collect();
     out.push_str(
-        "\nSession observations at launch (Toimija liveness; not proof of current work):\n",
+        "\nSession observations when asked (Toimija liveness; not proof of current work):\n",
     );
     for scan in &view.scans {
         if scan.coverage != crate::scan::Coverage::Available {

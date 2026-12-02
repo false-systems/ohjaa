@@ -154,7 +154,7 @@ enum Cmd {
     },
     /// Validate every node, and flag what may no longer hold.
     Check {
-        /// Briefing size, in characters, past which it is too long to be read.
+        /// Briefing size, in bytes, past which it is too long to be read.
         #[arg(long, default_value_t = knowledge::DEFAULT_BUDGET)]
         budget: usize,
         /// Exit non-zero on flags too, not only on errors.
@@ -539,7 +539,7 @@ fn knowledge_for_work(
     }
     if !scoped.is_empty() && text.len() > knowledge::DEFAULT_BUDGET {
         eprintln!(
-            "ohjaa: combined scoped knowledge briefing is {} characters, over {}: each \
+            "ohjaa: combined scoped knowledge briefing is {} bytes, over {}: each \
              repository's section keeps its decisions in full within a budget of its own; \
              merge or retire nodes",
             text.len(),
@@ -614,7 +614,7 @@ fn clone_sessions_text(scans: &[Scan]) -> String {
         return String::new();
     }
     format!(
-        "Sessions in the other worktrees of this clone at launch (toimija liveness; not proof of \
+        "Sessions in the other worktrees of this clone when asked (toimija liveness; not proof of \
          current work):\n{lines}"
     )
 }
@@ -1224,7 +1224,9 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
     let size = knowledge::render(&loaded, &flags).len();
     let over = size > budget;
     if over {
-        println!("flag     the briefing is {size} characters, over the budget of {budget}: merge or retire");
+        println!(
+            "flag     the briefing is {size} bytes, over the budget of {budget}: merge or retire"
+        );
     }
     let (waiting, broken_proposals) = knowledge::pending(&dirs, &loaded)?;
     for broken in &broken_proposals {

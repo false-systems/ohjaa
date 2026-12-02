@@ -201,7 +201,7 @@ repository's shared `info/exclude` is still read above both.
 ## Apply: the agents' own instruction files
 
 Ohjaa keeps what it writes for you in its home and applies it from outside.
-Nothing is installed on a repository or written into a checkout.
+Apply installs nothing on a repository and writes nothing into a checkout.
 
 ```
 ~/.config/ohjaa/                    the home ($XDG_CONFIG_HOME/ohjaa)
@@ -276,7 +276,7 @@ Knowledge (ohjaa): what the person you work for has decided and knows. …
 <!-- ohjaa:knowledge end -->
 ```
 
-- Past 8,000 characters the block keeps every decision in full, then taste,
+- Past 8,000 bytes the block keeps every decision in full, then taste,
   lesson and fact while they fit, then counts the rest
   (``30 more: `ohjaa list` ``). Apply says so.
 - After each decision the block is rewritten where it is, and only there. A
@@ -315,7 +315,7 @@ ohjaa brief --write notes/AGENTS.md  # write the knowledge as a block into a fil
 
 ### The budget
 
-A briefing longer than an agent reliably reads (8,000 characters by default)
+A briefing longer than an agent reliably reads (8,000 bytes by default)
 degrades, and says so on stderr. It keeps every decision in full, then the
 rest by priority while it fits: taste, then lesson, then fact, each with the
 most recently confirmed first. The filling stops at the first node that does
@@ -480,12 +480,17 @@ what may no longer hold:
 - a **fact** not confirmed for 90 days (`ohjaa confirm <id>`);
 - a node whose text names, in backticks, an `ohjaa` command that this ohjaa
   does not have: the rule asks for what no agent can do;
-- a briefing over the budget (`--budget`, 8,000 characters by default).
+- a briefing over the budget (`--budget`, 8,000 bytes by default).
 
 A flag never hides a node. The briefing shows the node with the flag beside
 it. `check --strict` exits non-zero on flags too, not only on errors. Ohjaa
 never changes a node itself: rewording, confirming and retiring stay a
 person's.
+
+What check does not detect: it checks the format and the set rules (one id
+across the scopes, references that exist, supersession within a scope, no
+cycles), never what nodes say. Two current nodes that contradict each other
+pass, and so do two current nodes that both supersede the same node.
 
 ## Boundaries in full
 
@@ -509,9 +514,15 @@ is each in full, with what ohjaa keeps where.
   home, `ohjaa apply` changes only a marked block in git's global excludes
   file and a marked block in each agent's own global instruction file that
   already exists outside every repository, and takes out of `~/.zshrc` the
-  line an earlier apply wrote. Only `ohjaa lessons`, when a person runs it,
-  writes into a checkout: the `## Lessons` section of its `AGENTS.md`, to be
-  committed like any change. No hook or config of a repository is written.
+  line an earlier apply wrote. Two commands write into a checkout, where
+  they are pointed, and neither checks for a person, so an agent can run
+  either: `ohjaa lessons` writes the `## Lessons` section of the working
+  copy's `AGENTS.md`, and `ohjaa brief --write <file>` a marked block in that
+  file, which in a repository holds only that repository's knowledge. Either
+  is a working-copy change, read and committed like any other. A decision on
+  a repo node accepted before ohjaa kept them in its state takes that node's
+  file out of the checkout's untracked `.ohjaa/knowledge/`. No hook or config
+  of a repository is written.
 - **Ohjaa checks nothing and refuses nothing for the workflow.** The checks
   a commit must pass, and refusing a push without them, are sykli's: `sykli
   run` proves a commit from the repository's own `sykli.json`, and `sykli

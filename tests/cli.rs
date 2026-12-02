@@ -854,7 +854,7 @@ fn the_line_about_mine_and_machine_is_inside_the_budget() {
          exist.",
         pi.display()
     );
-    // Sized so that the nodes fit the 8,000 characters alone, and with the
+    // Sized so that the nodes fit the 8,000 bytes alone, and with the
     // line are 10 over.
     let pad = "x".repeat(7513 - line.len());
     fixture.node(&mine, "rust", "decision", "Rust only.");
