@@ -1356,20 +1356,23 @@ fn check_fits(
     replaced: &[Located],
     beside: &[Located],
 ) -> Result<()> {
+    // All that is committed, but the very nodes this change replaces: the
+    // one it decides, of its own scope, and those it supersedes. A node of
+    // the same id in another scope stays, and the duplicate is said.
+    let same = |a: &Located, b: &Located| a.scope == b.scope && a.node.id == b.node.id;
+    let decided = Located {
+        scope,
+        node: node.clone(),
+    };
     let mut set: Vec<Located> = loaded
         .nodes
         .iter()
-        .filter(|located| {
-            located.node.id != node.id && !replaced.iter().any(|r| r.node.id == located.node.id)
-        })
+        .filter(|located| !same(located, &decided) && !replaced.iter().any(|r| same(r, located)))
         .cloned()
         .collect();
     set.extend(replaced.iter().cloned());
     set.extend(beside.iter().cloned());
-    set.push(Located {
-        scope,
-        node: node.clone(),
-    });
+    set.push(decided);
     // Every problem the change brings, at whatever node it shows: one the
     // set had before is not this change's.
     let before = fk::validate_set(&loaded.nodes);
@@ -2416,6 +2419,30 @@ mod tests {
         assert!(loaded.nodes.is_empty());
         assert_eq!(loaded.unreviewed.len(), 1);
         assert_eq!(loaded.unreviewed[0].change, Change::New);
+    }
+
+    /// A decision is checked against all that is committed: a node written
+    /// into `machine/` by hand, its id one `mine/` holds, is refused, never
+    /// committed beside it as a duplicate.
+    #[test]
+    fn an_edit_whose_id_another_scope_holds_is_refused() {
+        let sandbox = Sandbox::new("same-id");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "rule"))
+            .unwrap();
+        sandbox.accept("rule", date("2026-09-24")).unwrap();
+        std::fs::create_dir_all(&sandbox.dirs.machine).unwrap();
+        let text = std::fs::read_to_string(sandbox.dirs.mine.join("rule.md")).unwrap();
+        std::fs::write(sandbox.dirs.machine.join("rule.md"), text).unwrap();
+        let refused = sandbox.accept("rule", date("2026-09-25")).unwrap_err();
+        assert!(refused.downcast_ref::<Refused>().is_some(), "{refused:#}");
+        assert!(
+            format!("{refused:#}").contains("duplicate-id"),
+            "{refused:#}"
+        );
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert!(fk::validate_set(&loaded.nodes).is_empty());
+        assert_eq!(loaded.unreviewed.len(), 1, "it still waits");
     }
 
     #[test]
