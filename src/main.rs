@@ -161,7 +161,9 @@ enum Cmd {
         0  proposed: it waits for a person, outside every repository\n  \
         1  it could not run\n",
         "  2  wrong usage: an argument that is not what it names\n",
-        "  3  refused: the id is taken, or it would not hold together with the knowledge"
+        "  3  refused: the id is taken, or it would not hold together with the knowledge\n",
+        "  4  not proposed: what the home's history holds cannot be read, so whether the\n     \
+           id is taken cannot be told"
     ))]
     Propose {
         /// repo, mine or machine.
@@ -201,7 +203,8 @@ enum Cmd {
         "  2  wrong usage: an argument that is not what it names\n",
         "  3  refused: not at an interactive terminal\n  \
         4  reviewed in part: a proposal could not be read, or a decision could not be\n     \
-           made; each is said"
+           made; each is said. Or nothing reviewed: what the home's history holds\n     \
+           cannot be read"
     ))]
     Review {
         /// Only list what is waiting; decide nothing.
@@ -948,6 +951,11 @@ fn cmd_propose(
     };
     let dirs = dirs()?;
     let loaded = knowledge::load(&dirs)?;
+    // Whether its id is taken, or it holds together, cannot be told.
+    if let Some(line) = knowledge::unread_line(&loaded, &dirs) {
+        eprintln!("ohjaa: nothing is proposed: {line}");
+        return Ok(INCOMPLETE);
+    }
     let proposal = Proposal {
         scope,
         repo,
@@ -1274,6 +1282,11 @@ fn show_review_card(pending: &knowledge::Pending, index: usize, total: usize) {
 fn cmd_review(list: bool) -> Result<i32> {
     let dirs = dirs()?;
     let loaded = knowledge::load(&dirs)?;
+    // What waits beside the history cannot be told, nor decided against it.
+    if let Some(line) = knowledge::unread_line(&loaded, &dirs) {
+        eprintln!("ohjaa: nothing is reviewed: {line}");
+        return Ok(INCOMPLETE);
+    }
     let (waiting, broken) = knowledge::pending(&dirs, &loaded)?;
     // What each may repeat, derived now, and each right after that one.
     let marks = duplicates::possible_duplicates(&loaded, &waiting, dirs.repo_clone().as_deref());

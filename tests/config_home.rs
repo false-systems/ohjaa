@@ -1757,6 +1757,11 @@ fn a_history_that_cannot_be_read_is_never_written_as_empty() {
         vec!["brief", "--knowledge-only"],
         vec!["lessons"],
         vec!["brief", "--write", notes.to_str().unwrap()],
+        vec!["review", "--list"],
+        vec![
+            "propose", "--scope", "mine", "--id", "new-rule", "--kind", "lesson", "--origin",
+            "a test", "A rule.",
+        ],
     ] {
         let output = sandbox.ohjaa_in(&repo, &args);
         let (stdout, stderr) = text(&output);
@@ -1769,11 +1774,20 @@ fn a_history_that_cannot_be_read_is_never_written_as_empty() {
             "no knowledge here yet",
             "No knowledge recorded yet",
             "nothing to write",
+            "nothing is waiting",
+            "proposed new-rule",
         ] {
             assert!(!stdout.contains(none), "{args:?}: {stdout}");
         }
     }
     assert!(!notes.exists(), "no block is written");
+    assert!(
+        !sandbox
+            .dir
+            .join("state/ohjaa/proposals/mine/new-rule.md")
+            .exists(),
+        "nothing is proposed"
+    );
     assert_eq!(
         fs::read_to_string(repo.join("AGENTS.md")).unwrap(),
         "# Widget\n"
