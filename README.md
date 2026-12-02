@@ -103,8 +103,9 @@ The commands, in the order a person meets them:
 - `ohjaa propose --scope mine --id <id> --kind lesson --origin "<why>" "<text>"`:
   propose knowledge. It waits until a person decides.
 - `ohjaa review`: go through the proposals, one at a time, and accept or
-  dismiss each. It runs only at an interactive terminal, which keeps agents
-  out by convention (see below).
+  dismiss each. A decision takes effect once it is committed in the home,
+  which review does. It runs only at an interactive terminal, which keeps
+  agents out by convention (see below).
 - `ohjaa list`: the knowledge that applies where you are.
 - `ohjaa check`: validate every entry, and flag what may no longer hold.
 - `ohjaa lessons`: write a repository's lessons into its `AGENTS.md`, in the
@@ -140,6 +141,9 @@ one job and works alone.
   commit.
 - It cannot stop a determined agent from accepting its own proposal. The
   terminal check stops a careless one; a program can fake a terminal.
+  What reaches agents is what the home's git history holds, so a file
+  written into the home is not enough: a commit is, and
+  `git -C ~/.config/ohjaa log` shows it.
 
 ## More
 

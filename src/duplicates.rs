@@ -310,6 +310,7 @@ mod tests {
                 as_of: parse_date(day).unwrap(),
                 ..lesson(id, Status::Proposed, "Waiting.")
             },
+            edit: None,
         }
     }
 

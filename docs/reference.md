@@ -49,12 +49,26 @@ A node's scope, meaning whose it is, is the directory it lives in:
 
 | Scope | Lives in | Changes by |
 |---|---|---|
-| repo | `<repo>/AGENTS.md`, its `## Lessons` section; ohjaa keeps each node, with its why, in its state folder | `ohjaa lessons` in a working copy, then a commit |
-| mine | `mine/` in the home | you |
-| machine | `machine/` in the home | you |
+| repo | `<repo>/AGENTS.md`, its `## Lessons` section; the home keeps each node, with its why, in `lessons/<clone>/` | a person's decision, then `ohjaa lessons` in a working copy and a commit |
+| mine | `mine/` in the home | a person's decision |
+| machine | `machine/` in the home | a person's decision |
 
 The home is `$XDG_CONFIG_HOME/ohjaa`, by default `~/.config/ohjaa`. The state
-folder is `$XDG_STATE_HOME/ohjaa`, by default `~/.local/state/ohjaa`.
+folder is `$XDG_STATE_HOME/ohjaa`, by default `~/.local/state/ohjaa`, and
+holds only the proposals.
+
+**A node takes effect only once it is committed in the home.** The home is a
+local git repository, and what reaches an agent is what its HEAD holds:
+`accept`, `retire` and `confirm` write a node and commit it there. A node
+file the history does not hold as it is (one written into `mine/` by hand,
+one edited or deleted, or one a decision wrote whose commit failed) reaches
+no agent as it is: agents get what the history holds of it, or nothing.
+`check`, `brief`, `apply`, `doctor`, `list` and `lessons` name each such
+file, say how to resolve it (decide it with `ohjaa review`, or undo the
+edit), and exit 4. `apply` never commits one. This keeps out an edit by
+mistake, not an agent set on it: an agent with shell access to this account
+can still commit in the home itself. `git -C ~/.config/ohjaa log` is the
+record of what was decided, and by whom.
 
 Knowledge is ordered **repo → mine → machine**, then **decision → fact →
 taste → lesson**. A personal node never supersedes a shared one, and shared
@@ -102,6 +116,10 @@ ohjaa review
   names the repository of a repo proposal when it is not the current one: a
   folder in it. A path in no repository, and `--repo` with `mine` or
   `machine`, are wrong usage.
+- `ohjaa review` lists, beside the proposals, each node file the home's
+  history does not hold as it is: accepting it makes it what agents get
+  (current as of today, unless the file retires the node), and rejecting it
+  removes a new file, or puts back what the history holds.
 - `ohjaa review`, `accept`, `reject`, `retire` and `confirm` refuse to run
   unless stdin and stdout are terminals. That is the whole check: it refuses
   an agent run without a terminal, as agents usually run, and proves no
@@ -118,7 +136,9 @@ ohjaa review
 not stop a determined one: a program can fake a terminal (`script -q
 /dev/null ohjaa accept <id>` gets past it). The terminal check is a line an
 honest agent does not cross, not a lock. Mine and machine have no other
-gate. Repo knowledge reaches a repository only in a commit, through that
+gate. What an agent gets is what the home's history holds, so a file written
+there by hand is not enough; a commit there is, and the history shows it.
+Repo knowledge reaches a repository only in a commit, through that
 repository's own checks and review.
 
 ### Review
@@ -159,20 +179,26 @@ Present means current, or proposed and waiting before it.
 Nothing of this is stored, and nothing is refused: two distinct lessons can
 have near titles. The person decides.
 
-### Personal knowledge has a history
+### The home's history
 
-Mine and machine are versioned in the home itself. The home is a local git
-repository with no remote. Ohjaa makes it with its first commit, or uses the
-repository the home already is, and never pushes it.
+Mine, machine and each repository's accepted lessons are versioned in the
+home itself. The home is a local git repository with no remote. Ohjaa makes
+it with its first commit, or uses the repository the home already is, and
+never pushes it.
 
 - Each decision (`accept`, `reject`, `retire`, `confirm`, and each one
   `review` makes) is one commit, with your git identity, saying what and
-  why: `accept code-is-rust: Code is Rust.`, then the kind, the scope and
-  each `why:` of its origin. A retirement carries its `--why`.
-- `ohjaa apply` and `apply --undo` commit what they change in the home the
-  same way.
-- A commit that fails (another git holds the index, no identity) is said,
-  and the decision stands. The next commit takes it in.
+  why: `accept code-is-rust: Code is Rust.`, then the kind, the scope (for a
+  repo node, its repository) and each `why:` of its origin. A retirement
+  carries its `--why`. A rejected proposal changed nothing in the home: its
+  commit is empty.
+- `ohjaa apply` and `apply --undo` commit `applied.toml` the same way.
+- A commit holds the files its decision or apply changed, named one by one,
+  and nothing else: no stray file, no edit no decision made, nothing staged
+  by hand.
+- A decision whose commit fails (another git holds the index, no identity)
+  is not in effect. It is said, and exits 4; what it wrote waits as a file
+  the history does not hold, for `ohjaa review` to decide again.
 - `git -C ~/.config/ohjaa log` is the history of what you decided.
 
 One change happens at a time. Each decision, with its write, its commit and
@@ -187,10 +213,11 @@ and so does apply. Decisions made at once become one commit each, in turn.
   git's config defines by name (`hook.<name>.command`) still runs under git
   2.54, which has no switch for all of them. Git gives it `/dev/null` for
   stdin, so it cannot hold the lock either.
-- Only what ohjaa keeps there is committed: `mine/`, `machine/` and
-  `applied.toml`, by an allowlist in the repository's own
-  `.git/info/exclude`. The home holds no `.gitignore`. A `.DS_Store`, an
-  editor's swap file or a file of your own beside them is never committed.
+- An allowlist in the repository's own `.git/info/exclude` lets in only
+  what ohjaa keeps there: `mine/`, `machine/`, `lessons/` and
+  `applied.toml`. The home holds no `.gitignore`. A `.DS_Store`, an editor's
+  swap file or a file of your own beside them is never committed. A file
+  whose name begins with a dot is never read as a node.
 
 A home whose `.git` is a file (a worktree) keeps the lock in the folder that
 file names. A linked worktree keeps the allowlist there too, as
@@ -208,6 +235,7 @@ Apply installs nothing on a repository and writes nothing into a checkout.
 ```
 ~/.config/ohjaa/                    the home ($XDG_CONFIG_HOME/ohjaa)
   mine/ machine/                    knowledge
+  lessons/<clone>/                  each repository's accepted knowledge
   applied.toml                      what apply changed outside the home, for --undo
   .git/                             the home's history; never pushed
 ~/.config/git/ignore                git's global excludes (or core.excludesFile):
@@ -225,10 +253,11 @@ ohjaa doctor              # read-only; exits 4 on drift
 `apply` makes two changes outside the home, and nothing else:
 
 - **The knowledge block.** Mine and machine go into each agent's own
-  global instruction file, from one source, the nodes.
+  global instruction file, from one source, the nodes as the home's history
+  holds them.
 - **The ignore block.** A marked block in git's global excludes file ignores
   `.sykli/` (sykli's receipts) and `.ohjaa/` (lessons accepted before ohjaa
-  kept them in its state, untracked in a checkout), in every repository.
+  kept them in the home, untracked in a checkout), in every repository.
 
 Every change is planned before any is made, and each is recorded in
 `applied.toml` before it is made. So `--undo` puts back exactly what was
@@ -394,8 +423,8 @@ never stored, so it cannot be staler than the moment it was computed.
 ## Repo knowledge: the repository's own AGENTS.md
 
 Every agent reads a repository's `AGENTS.md`, so that is where repo knowledge
-goes. When you accept a repo proposal, ohjaa keeps the node in its state and
-writes nothing into the repository. `ohjaa lessons`, in a working copy of
+goes. When you accept a repo proposal, ohjaa keeps the node in the home,
+committed there, and writes nothing into the repository. `ohjaa lessons`, in a working copy of
 that repository, then writes its line into the `## Lessons` section of the
 working copy's `AGENTS.md`. You read it, commit it and push it like any
 change, through the repository's own checks.
@@ -406,12 +435,14 @@ ohjaa lessons                # write it; commit and push it yourself
 ohjaa lessons ../widget/src  # the working copy that folder is in
 ```
 
-**The node** is kept in ohjaa's state, with its why:
-`lessons/<clone>/<id>.md`, where `<clone>` is the clone's common git
-directory, so every worktree of it shares them. A node accepted before ohjaa
-kept repo knowledge there sits untracked in the checkout's
-`.ohjaa/knowledge/`, and is read from there too; a decision on it moves it
-into the state.
+**The node** is kept in the home, with its why: `lessons/<clone>/<id>.md`,
+where `<clone>` is the clone's common git directory, so every worktree of it
+shares them. What the home's history holds is what is read. A node accepted
+before ohjaa kept repo knowledge there sits in the checkout's
+`.ohjaa/knowledge/`: what the repository's HEAD holds there is read, when
+the checkout has that folder. One untracked there, as such nodes were, is in
+no history: it waits for a decision, and accepting it moves it into the
+home. A decision on one the repository holds moves it into the home too.
 
 **The line**, one per node, holds its body on one line, marked with its id:
 
@@ -516,8 +547,9 @@ is each in full, with what ohjaa keeps where.
   reimplements what toimija derives. It runs toimija's CLI and reads its
   `--json`.
 - **Ohjaa stores knowledge, in git.** Repo knowledge is in the
-  repository's own `AGENTS.md`, and in ohjaa's state with its why. Mine and
-  machine are in the home's own history. Everything else is derived when
+  repository's own `AGENTS.md`, and in the home's history with its why.
+  Mine and machine are in the home's history too. What is delivered is what
+  that history holds. Everything else is derived when
   asked. There is no cache, no knowledge index and no daemon.
 - **The workflow lives in the home, outside every repository.** Outside the
   home, `ohjaa apply` changes only a marked block in git's global excludes
@@ -529,8 +561,8 @@ is each in full, with what ohjaa keeps where.
   copy's `AGENTS.md`, and `ohjaa brief --write <file>` a marked block in that
   file, which in a repository holds only that repository's knowledge. Either
   is a working-copy change, read and committed like any other. A decision on
-  a repo node accepted before ohjaa kept them in its state takes that node's
-  file out of the checkout's untracked `.ohjaa/knowledge/`. No hook or config
+  a repo node accepted before ohjaa kept them in the home takes that node's
+  file out of the checkout's `.ohjaa/knowledge/`. No hook or config
   of a repository is written.
 - **Ohjaa checks nothing and refuses nothing for the workflow.** The checks
   a commit must pass, and refusing a push without them, are sykli's: `sykli
@@ -560,18 +592,27 @@ Everything is under `$XDG_STATE_HOME/ohjaa`:
 | Path | Holds | If deleted |
 |---|---|---|
 | `proposals/` | proposals waiting for a person: `mine/`, `machine/`, and `repo/<clone>/`, by the clone's common git directory, so a worktree removed before its proposal is decided takes nothing with it | the proposals are lost |
-| `lessons/<clone>/` | each accepted repo node with its why | the nodes are lost; their lines in `AGENTS.md` stay, as lines of ids ohjaa does not know |
+
+Accepted knowledge is in the home, never in the state folder.
 
 ### Few git processes
 
 Git is slow to start, so ohjaa counts the git processes it starts.
 
-- `apply` and `doctor` read git's global config in one process and no clone.
-- The home's history costs two per commit (`add -A` and `commit`), and one
-  more once, the home's `git init`.
+- Reading the knowledge costs one: `git status` of the home, for what its
+  history holds. Only when a node file differs from it, one more, `git
+  cat-file`, for what the history holds of it. A home with no history yet
+  costs none. A checkout's `.ohjaa/knowledge/`, where there is one, costs
+  the same in that repository.
+- `apply` and `doctor` read git's global config in one process, then the
+  knowledge, and no clone.
+- The home's history costs two per commit (`add` and `commit`; only
+  `commit` when the decision changed nothing there), and one more once, the
+  home's `git init`. A decision reads the knowledge before it, and again
+  after its commit, for the agents' blocks.
 - The agents' instruction files are read and written without git.
-- `brief` asks git for the repository's root once.
-- `lessons` reads the repository's layout, and starts no git.
+- `brief` and `lessons` find the repository from its layout, and ask git
+  only when the layout does not say.
 
 `tests/config_home.rs` holds these budgets.
 

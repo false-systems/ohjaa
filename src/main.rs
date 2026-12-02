@@ -13,6 +13,7 @@ mod doctor;
 mod duplicates;
 mod flat_toml;
 mod gitconfig;
+mod history;
 mod home;
 mod instructions;
 mod knowledge;
@@ -116,9 +117,10 @@ enum Cmd {
         0  printed, or written\n  \
         1  it could not run, or a file could not be written\n",
         "  2  wrong usage: an argument that is not what it names\n",
-        "  4  printed, but not all of it could be seen: a --scope that is in no\n     \
-           repository, a repository whose role toimija cannot say, or sessions\n     \
-           toimija could list only in part; each is said"
+        "  4  printed, but not all of it could be seen: a knowledge file its history\n     \
+           does not hold as it is (agents get what the history holds), a --scope\n     \
+           that is in no repository, a repository whose role toimija cannot say, or\n     \
+           sessions toimija could list only in part; each is said"
     ))]
     Brief {
         /// Only the knowledge, without the live perimeter.
@@ -143,7 +145,9 @@ enum Cmd {
         "Exit codes:\n  \
         0  listed\n  \
         1  it could not run, or a node file could not be read: each is named\n",
-        "  2  wrong usage: an argument that is not what it names"
+        "  2  wrong usage: an argument that is not what it names\n",
+        "  4  listed, but a node file is not as its history holds it: listed as the\n     \
+           history holds it, and named"
     ))]
     List {
         /// Include superseded and retired knowledge.
@@ -240,8 +244,9 @@ enum Cmd {
            (one that is not UTF-8 is never written over), or is a link that leads\n     \
            outside the working copy\n",
         "  2  wrong usage: an argument that is not what it names\n",
-        "  4  written, but a repo node could not be read: AGENTS.md keeps what it holds\n     \
-           of it, and each is named\n\n\
+        "  4  written, but a repo node could not be read, or its file is not as its\n     \
+           history holds it: AGENTS.md keeps what it holds of one, gets what the\n     \
+           history holds of the other, and each is named\n\n\
         It writes one file, <working copy>/AGENTS.md, its `## Lessons` section alone:\n\
         one line per node, each marked with its id. A line of its id written by hand\n\
         is replaced; every other line stays as it is."
@@ -259,7 +264,9 @@ enum Cmd {
         "Exit codes:\n  \
         0  every node is valid; a flag is said, and does not count without --strict\n  \
         1  it could not run, or it found errors (with --strict, flags too)\n",
-        "  2  wrong usage: an argument that is not what it names"
+        "  2  wrong usage: an argument that is not what it names\n",
+        "  4  every node is valid, but a node file is not as its history holds it:\n     \
+           each is an `edit` line, saying how to resolve it"
     ))]
     Check {
         /// Briefing size, in bytes, past which it is too long to be read.
@@ -280,7 +287,9 @@ enum Cmd {
         "  4  applied, except an agent's own instruction file apply cannot write (a\n     \
            block it cannot tell from the rest): each is named, with why, on every\n     \
            apply and dry run until it is fixed by hand; `ohjaa doctor` names it too;\n     \
-           or --undo did not take back all applied.toml holds, and kept the rest\n\n\
+           or a node file the home's history does not hold as it is: the block holds\n     \
+           what the history holds, and the file is named, never committed; or --undo\n     \
+           did not take back all applied.toml holds, and kept the rest\n\n\
         Writes in the home (~/.config/ohjaa):\n  \
         applied.toml  what apply changes outside the home, kept before each change\n  \
         .git/         the home's history: what apply changed, one commit (made on\n                \
@@ -324,7 +333,9 @@ const DECIDE_EXIT: &str = concat!(
     0  decided\n  \
     1  it could not run: nothing of that name, or a file could not be written\n",
     "  2  wrong usage: an argument that is not what it names\n",
-    "  3  refused: not at an interactive terminal, or the result would not hold together"
+    "  3  refused: not at an interactive terminal, or the result would not hold together\n",
+    "  4  decided, but not committed in the home, so not in effect: agents get what\n     \
+       the home's history holds, and `ohjaa review` decides it again"
 );
 
 fn git(args: &[&str], cwd: Option<&Path>) -> Result<String> {
@@ -357,10 +368,11 @@ fn inside_work_tree(path: &Path) -> bool {
     git(&["rev-parse", "--is-inside-work-tree"], Some(existing)).is_ok_and(|out| out == "true")
 }
 
+/// The root of the working copy the command runs in, from its layout: git
+/// is asked only when the layout does not say ([`gitconfig::repo_at`]).
 fn git_root() -> Option<PathBuf> {
-    git(&["rev-parse", "--show-toplevel"], None)
-        .ok()
-        .map(PathBuf::from)
+    let here = std::env::current_dir().ok()?;
+    gitconfig::repo_at(&here).ok().map(|(root, _)| root)
 }
 
 /// What to say about an incomplete scan: the failure if there was one, else
@@ -384,6 +396,9 @@ struct Briefed {
     /// Where mine and machine come from, and where this repository's lessons
     /// are, said once after all the knowledge.
     source: Option<String>,
+    /// Whether some knowledge could not be delivered as its file is: a file
+    /// its history does not hold as it is, each said on stderr.
+    partial: bool,
 }
 
 /// The line that says the repository's AGENTS.md holds `count` of its
@@ -423,6 +438,15 @@ fn knowledge_briefing_for(
             broken.path.display(),
             broken.reason
         );
+    }
+    let unreviewed: Vec<String> = knowledge::unreviewed_lines(&loaded, dirs)
+        .into_iter()
+        .zip(&loaded.unreviewed)
+        .filter(|(_, edit)| scopes.contains(&edit.scope))
+        .map(|(line, _)| line)
+        .collect();
+    for line in &unreviewed {
+        eprintln!("ohjaa: not delivered as it is: {line}");
     }
     for left in &loaded.shadowed {
         eprintln!(
@@ -570,6 +594,7 @@ fn knowledge_briefing_for(
     Ok(Briefed {
         text: within.text,
         source,
+        partial: !unreviewed.is_empty(),
     })
 }
 
@@ -625,20 +650,26 @@ fn source_line(
 /// are left to it, which the agent reads; a scoped repository's are
 /// carried, since the agent is not working there and need not read its
 /// AGENTS.md.
+/// The text, and whether some knowledge could not be delivered as it is.
 fn knowledge_for_work(
     dirs: &Dirs,
     scoped: &[PathBuf],
     agent: Option<(&str, &[String])>,
-) -> Result<String> {
-    let Briefed { mut text, source } =
-        knowledge_briefing_for(dirs, &knowledge::SCOPES, agent, true)?;
+) -> Result<(String, bool)> {
+    let Briefed {
+        mut text,
+        source,
+        mut partial,
+    } = knowledge_briefing_for(dirs, &knowledge::SCOPES, agent, true)?;
     for repo in scoped {
         let mut scoped_dirs = dirs.clone();
         scoped_dirs.repo_root = Some(repo.clone());
         let Briefed {
             text: knowledge,
             source: still,
+            partial: scoped_partial,
         } = knowledge_briefing_for(&scoped_dirs, &[Scope::Repo], None, false)?;
+        partial |= scoped_partial;
         // The preamble is said once, before the first knowledge of all; each
         // repository adds its section, with what its AGENTS.md still says of
         // a lesson no longer current.
@@ -677,7 +708,7 @@ fn knowledge_for_work(
         text.push_str(&source);
         text.push('\n');
     }
-    Ok(text)
+    Ok((text, partial))
 }
 
 fn selected_perimeter(
@@ -713,6 +744,7 @@ fn cmd_brief(
 ) -> Result<i32> {
     let dirs = dirs()?;
     if !write.is_empty() {
+        let mut partial = false;
         for file in write {
             // A file inside a repository is read by everyone the repository
             // is shared with: only the repository's knowledge goes there. One
@@ -722,7 +754,9 @@ fn cmd_brief(
             } else {
                 (&knowledge::SCOPES, "all")
             };
-            let knowledge = knowledge_briefing_for(&dirs, scopes, None, false)?.text;
+            let briefed = knowledge_briefing_for(&dirs, scopes, None, false)?;
+            partial |= briefed.partial;
+            let knowledge = briefed.text;
             let text = if knowledge.is_empty() {
                 "No knowledge recorded yet.".to_owned()
             } else {
@@ -744,10 +778,11 @@ fn cmd_brief(
                 .with_context(|| format!("cannot write {}", file.display()))?;
             eprintln!("ohjaa: wrote {which} knowledge into {}", file.display());
         }
-        return Ok(0);
+        return Ok(if partial { INCOMPLETE } else { 0 });
     }
     let (scoped, unscoped) = scoped_repos(scope, dirs.repo_root.as_deref());
-    let knowledge = knowledge_for_work(&dirs, &scoped, agent.map(|agent| (agent, &[][..])))?;
+    let (knowledge, partial) =
+        knowledge_for_work(&dirs, &scoped, agent.map(|agent| (agent, &[][..])))?;
     for path in &unscoped {
         eprintln!("ohjaa: --scope {path} is not inside a Git repository; no repository knowledge or context was read there");
     }
@@ -758,7 +793,11 @@ fn cmd_brief(
         print!("{knowledge}");
     }
     if knowledge_only {
-        return Ok(if unscoped.is_empty() { 0 } else { INCOMPLETE });
+        return Ok(if unscoped.is_empty() && !partial {
+            0
+        } else {
+            INCOMPLETE
+        });
     }
     // One `toimija sessions` per clone: toimija lists every worktree of the
     // clone it runs in, and the sessions outside any repository whose scope
@@ -784,8 +823,9 @@ fn cmd_brief(
         scan::scan_outside(),
     );
     println!("\n{}", scoped_perimeter_text(&view, &here));
-    // An incomplete perimeter is said with the exit code.
-    Ok(if unscoped.is_empty() {
+    // An incomplete perimeter, or knowledge not delivered as its file is,
+    // is said with the exit code.
+    Ok(if unscoped.is_empty() && !partial {
         view.exit_code()
     } else {
         INCOMPLETE
@@ -834,7 +874,17 @@ fn cmd_list(all: bool) -> Result<i32> {
             broken.reason
         );
     }
-    Ok(if loaded.broken.is_empty() { 0 } else { 1 })
+    let unreviewed = knowledge::unreviewed_lines(&loaded, &dirs);
+    for line in &unreviewed {
+        eprintln!("ohjaa: not listed as it is: {line}");
+    }
+    Ok(if !loaded.broken.is_empty() {
+        1
+    } else if !unreviewed.is_empty() {
+        INCOMPLETE
+    } else {
+        0
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -956,18 +1006,20 @@ fn cmd_decide(action: &str, id: &str, why: Option<&str>) -> Result<i32> {
     };
     println!("{done} {id}");
     report(&outcome);
-    after_decision(action, id, &outcome, why, lock.as_ref(), false);
-    if action != "reject" {
+    let in_effect = after_decision(action, id, &outcome, why, lock.as_ref(), false);
+    if action != "reject" && in_effect {
         say_lessons(&outcome);
     }
-    Ok(0)
+    Ok(if in_effect { 0 } else { INCOMPLETE })
 }
 
-/// What follows a person's decision, neither ever undoing it nor failing it:
-/// a decision on the home's own knowledge (mine, machine) is one commit in
-/// the home's history, under the home's `lock` the decision holds, and the
-/// agents' own instruction files get their knowledge block rewritten where
-/// it is.
+/// What follows a person's decision: one commit in the home's history of
+/// what the decision changed there, and nothing else, under the home's
+/// `lock` the decision holds; then the agents' own instruction files get
+/// their knowledge block rewritten where it is, from what the history now
+/// holds. Whether the decision is in effect: one whose commit fails left
+/// what it wrote as a file the history does not hold, which no agent gets
+/// until it is decided again.
 fn after_decision(
     action: &str,
     id: &str,
@@ -975,22 +1027,39 @@ fn after_decision(
     why: Option<&str>,
     lock: Option<&process::FileLock>,
     concise: bool,
-) {
-    if outcome.in_the_home() {
-        let message = knowledge::decision_message(action, id, outcome, why);
-        let subject = message.lines().next().unwrap_or_default();
-        match home::ohjaa_home().map(home::absolute).and_then(|home| {
-            home::commit(&home, &message, lock)?;
-            Ok(home)
-        }) {
-            Ok(_) if concise => println!("  Saved in your local history."),
-            Ok(home) => println!("  committed in {}: {subject}", home.display()),
-            Err(error) => eprintln!(
-                "ohjaa: warning: the decision stands, but \"{subject}\" is not in the home's \
-                 history: {error:#}; the next commit there takes it in"
-            ),
+) -> bool {
+    let message = knowledge::decision_message(action, id, outcome, why);
+    let subject = message.lines().next().unwrap_or_default();
+    let committed = home::ohjaa_home().map(home::absolute).and_then(|home| {
+        home::commit(&home, &message, lock, &outcome.committed)?;
+        Ok(home)
+    });
+    let in_effect = match committed {
+        Ok(_) if concise => {
+            println!("  Saved in your local history.");
+            true
         }
-    }
+        Ok(home) => {
+            println!("  committed in {}: {subject}", home.display());
+            true
+        }
+        // Nothing of it is in the home: it stands, unrecorded.
+        Err(error) if outcome.committed.is_empty() => {
+            eprintln!(
+                "ohjaa: warning: the decision stands, but \"{subject}\" is not in the home's \
+                 history: {error:#}"
+            );
+            true
+        }
+        Err(error) => {
+            eprintln!(
+                "ohjaa: \"{subject}\" is not committed in the home, so it is not in effect: \
+                 agents get what the home's history holds. Once git can commit there, decide it \
+                 again with `ohjaa review`. {error:#}"
+            );
+            false
+        }
+    };
     for said in instructions::sync(concise) {
         if concise {
             review_text("  ", &said);
@@ -998,6 +1067,7 @@ fn after_decision(
             println!("  {said}");
         }
     }
+    in_effect
 }
 
 fn show_pending(
@@ -1130,6 +1200,28 @@ fn show_review_card(pending: &knowledge::Pending, index: usize, total: usize) {
         review_text("    ", why);
     }
     println!();
+    // A file no decision put in the history: written or changed by hand, or
+    // by a decision whose commit failed. Agents do not get it as it is.
+    match &pending.edit {
+        Some((history::Change::Changed, _)) => review_text(
+            "  ",
+            &format!(
+                "Changed, but not by a decision: your history holds another version of it, \
+                 which is what agents get ({}). Accept to make this one what they get; reject \
+                 to put back what your history holds.",
+                pending.path.display()
+            ),
+        ),
+        Some(_) => review_text(
+            "  ",
+            &format!(
+                "Written, but not by a decision: it is not in your history, so no agent gets it \
+                 ({}). Reject removes the file.",
+                pending.path.display()
+            ),
+        ),
+        None => {}
+    }
     review_text("  ", effect);
     if let Some(repo) = &pending.repo {
         review_text(
@@ -1220,11 +1312,6 @@ fn cmd_review(list: bool) -> Result<i32> {
         };
         match result {
             Ok(outcome) => {
-                if action == "accept" {
-                    accepted += 1;
-                } else {
-                    rejected += 1;
-                }
                 println!(
                     "  {}: {}",
                     if action == "accept" {
@@ -1234,13 +1321,19 @@ fn cmd_review(list: bool) -> Result<i32> {
                     },
                     review_title(id)
                 );
-                if !outcome.in_the_home() {
+                if outcome.repo.is_some() {
                     report(&outcome);
                 }
-                after_decision(action, id, &outcome, None, lock.as_ref(), true);
+                let in_effect = after_decision(action, id, &outcome, None, lock.as_ref(), true);
                 drop(lock);
-                if action == "accept" {
+                // Counted once it is in effect: one not committed waits still.
+                if !in_effect {
+                    incomplete = true;
+                } else if action == "accept" {
+                    accepted += 1;
                     say_lessons(&outcome);
+                } else {
+                    rejected += 1;
                 }
             }
             Err(error) => {
@@ -1291,9 +1384,14 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
     }
     for left in &loaded.shadowed {
         println!(
-            "flag     {}: left beside ohjaa's state's copy of the node, which is read",
+            "flag     {}: left beside the home's copy of the node, which is read",
             left.display()
         );
+    }
+    // A node file not as its history holds it: not delivered as it is.
+    let unreviewed = knowledge::unreviewed_lines(&loaded, &dirs);
+    for line in &unreviewed {
+        println!("edit     {line}");
     }
     for error in fk::validate_set(&loaded.nodes) {
         println!("error    {error}");
@@ -1316,7 +1414,12 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
         );
     }
     let (waiting, broken_proposals) = knowledge::pending(&dirs, &loaded)?;
-    for broken in &broken_proposals {
+    // An edit that cannot be read is said on its `edit` line.
+    let edited = |path: &Path| loaded.unreviewed.iter().any(|edit| edit.path == path);
+    for broken in broken_proposals
+        .iter()
+        .filter(|broken| !edited(&broken.path))
+    {
         println!(
             "error    proposal {}: {}",
             broken.path.display(),
@@ -1337,7 +1440,7 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
                     scope.name(),
                     root.join("AGENTS.md").display(),
                     lessons::HEADING,
-                    knowledge::accepted_dir(&dirs.state, root).display()
+                    knowledge::accepted_dir(&dirs.lessons, root).display()
                 );
                 if legacy.is_dir() {
                     println!(
@@ -1359,6 +1462,8 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
     );
     Ok(if errors > 0 || (strict && (!flags.is_empty() || over)) {
         1
+    } else if !unreviewed.is_empty() {
+        INCOMPLETE
     } else {
         0
     })

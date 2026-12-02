@@ -428,7 +428,7 @@ pub fn write(at: &Path, dry_run: bool) -> Result<i32> {
     let dirs = Dirs::resolve(Some(&root))?;
     let loaded = knowledge::load(&dirs)?;
     let homes = [
-        knowledge::accepted_dir(&dirs.state, &root),
+        knowledge::accepted_dir(&dirs.lessons, &root),
         knowledge::repo_knowledge(&root),
     ];
     let broken: Vec<_> = loaded
@@ -445,10 +445,21 @@ pub fn write(at: &Path, dry_run: bool) -> Result<i32> {
     }
     for left in &loaded.shadowed {
         eprintln!(
-            "ohjaa lessons: left {}: ohjaa's state holds that node, so this copy is not read; \
+            "ohjaa lessons: left {}: the home holds that node, so this copy is not read; \
              take it out of the checkout",
             left.display()
         );
+    }
+    // A repo node file not as its history holds it: what the history holds
+    // is written, and the file is said.
+    let unreviewed: Vec<String> = knowledge::unreviewed_lines(&loaded, &dirs)
+        .into_iter()
+        .zip(&loaded.unreviewed)
+        .filter(|(_, edit)| edit.scope == Scope::Repo)
+        .map(|(line, _)| line)
+        .collect();
+    for line in &unreviewed {
+        eprintln!("ohjaa lessons: {line}");
     }
     let repo: Vec<fk::Located> = loaded
         .nodes
@@ -480,7 +491,7 @@ pub fn write(at: &Path, dry_run: bool) -> Result<i32> {
         }
     };
     let (text, changes) = with_lessons(&existing, &lines, &gone);
-    let code = if broken.is_empty() {
+    let code = if broken.is_empty() && unreviewed.is_empty() {
         0
     } else {
         crate::INCOMPLETE

@@ -403,16 +403,26 @@ pub fn inside_repository(file: &Path) -> Option<PathBuf> {
 /// repository's root.
 pub const OWN_FILE_SCOPES: [Scope; 2] = [Scope::Mine, Scope::Machine];
 
-/// The knowledge an agent's own file holds ([`OWN_FILE_SCOPES`]), and the
-/// files that could not be read as nodes.
-pub fn home_knowledge() -> Result<(Compact, Vec<Broken>)> {
-    let dirs = Dirs {
-        repo_root: None,
-        ..Dirs::resolve(None)?
-    };
+/// The knowledge an agent's own file holds ([`OWN_FILE_SCOPES`]), as the
+/// home's history holds it.
+pub struct HomeKnowledge {
+    pub compact: Compact,
+    /// The files that could not be read as nodes.
+    pub broken: Vec<Broken>,
+    /// Each node file not as the home's history holds it, which the block
+    /// holds as the history does, and what to do (`<path>: <what>`).
+    pub unreviewed: Vec<String>,
+}
+
+pub fn home_knowledge() -> Result<HomeKnowledge> {
+    let dirs = Dirs::resolve(None)?;
     let loaded = knowledge::load(&dirs)?;
     let compact = knowledge::render_compact(&loaded, &OWN_FILE_SCOPES, knowledge::DEFAULT_BUDGET);
-    Ok((compact, loaded.broken))
+    Ok(HomeKnowledge {
+        compact,
+        unreviewed: knowledge::unreviewed_lines(&loaded, &dirs),
+        broken: loaded.broken,
+    })
 }
 
 /// After a decision: the block rewritten in each agent's file that holds it,
@@ -422,7 +432,7 @@ pub fn home_knowledge() -> Result<(Compact, Vec<Broken>)> {
 /// partial instruction coverage are still shown, never treated as success.
 pub fn sync(concise: bool) -> Vec<String> {
     let compact = match home_knowledge() {
-        Ok((compact, _)) => compact,
+        Ok(known) => known.compact,
         Err(error) => {
             eprintln!("ohjaa: warning: the agents' instruction files are not rewritten: {error:#}");
             return Vec::new();

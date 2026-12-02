@@ -206,31 +206,82 @@ impl Fixture {
         command
     }
 
-    /// Write a current node straight into a scope directory, as an accepted
-    /// and committed node would be.
+    /// Write a current node into a folder, as an accepted node is: in the
+    /// home, committed there, which is what makes it delivered.
     fn node(&self, dir: &Path, id: &str, kind: &str, body: &str) {
-        fs::create_dir_all(dir).unwrap();
-        fs::write(
-            dir.join(format!("{id}.md")),
-            format!(
-                "+++\nid = \"{id}\"\nkind = \"{kind}\"\nstatus = \"current\"\n\
-                 as_of = 2026-09-20\norigin = [\"a test\"]\n+++\n{body}\n"
-            ),
-        )
-        .unwrap();
+        self.node_as_of(dir, id, kind, "2026-09-20", body);
     }
 
     /// A current node as of `as_of`, as [`Fixture::node`] writes one.
     fn node_as_of(&self, dir: &Path, id: &str, kind: &str, as_of: &str, body: &str) {
         fs::create_dir_all(dir).unwrap();
+        let file = dir.join(format!("{id}.md"));
         fs::write(
-            dir.join(format!("{id}.md")),
+            &file,
             format!(
                 "+++\nid = \"{id}\"\nkind = \"{kind}\"\nstatus = \"current\"\n\
                  as_of = {as_of}\norigin = [\"a test\"]\n+++\n{body}\n"
             ),
         )
         .unwrap();
+        if file.starts_with(self.home_dir()) {
+            self.commit_home(&file);
+        }
+    }
+
+    /// The home: `$XDG_CONFIG_HOME/ohjaa`.
+    fn home_dir(&self) -> PathBuf {
+        self.dir.join("config/ohjaa")
+    }
+
+    /// Where the home keeps the accepted knowledge of `repo`'s clone.
+    fn lessons_of(&self, repo: &Path) -> PathBuf {
+        let git = repo.join(".git");
+        let clone = fs::canonicalize(if git.exists() {
+            git
+        } else {
+            repo.to_path_buf()
+        })
+        .unwrap();
+        let name = clone
+            .to_string_lossy()
+            .trim_start_matches('/')
+            .replace('%', "%25")
+            .replace('/', "%2F");
+        self.home_dir().join("lessons").join(name)
+    }
+
+    /// An accepted repo node of `repo`, as [`Fixture::node`] writes one.
+    fn repo_node(&self, repo: &Path, id: &str, kind: &str, body: &str) {
+        self.node(&self.lessons_of(repo), id, kind, body);
+    }
+
+    /// `file` committed in the home, as a decision commits it.
+    fn commit_home(&self, file: &Path) {
+        let home = self.home_dir();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+                .arg("-C")
+                .arg(&home)
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} in the home");
+        };
+        if !home.join(".git").exists() {
+            git(&["init", "-q"]);
+        }
+        let named = file
+            .strip_prefix(&home)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        git(&["add", "-A", "--", &named]);
+        git(&["commit", "-q", "-m", "decided", "--", &named]);
     }
 
     fn cleanup(self) {
@@ -354,12 +405,7 @@ fn knowledge_comes_only_from_the_repository_mine_and_machine() {
     .unwrap();
     fixture.node(&named.join("knowledge"), "named-rule", "decision", "Named.");
     fixture.node(&set.join("knowledge"), "set-rule", "decision", "Set.");
-    fixture.node(
-        &repo.join(".ohjaa/knowledge"),
-        "repo-rule",
-        "decision",
-        "Repository rule.",
-    );
+    fixture.repo_node(&repo, "repo-rule", "decision", "Repository rule.");
     let config = fixture.dir.join("config/ohjaa");
     fixture.node(&config.join("mine"), "my-rule", "decision", "My rule.");
     fixture.node(&config.join("machine"), "box-rule", "fact", "Box fact.");
@@ -421,12 +467,7 @@ fn a_proposal_that_would_not_hold_is_refused_and_written_nowhere() {
     }
     let fixture = Fixture::new("refuse");
     let repo = fixture.make_git_repo("work");
-    fixture.node(
-        &repo.join(".ohjaa/knowledge"),
-        "team-rule",
-        "decision",
-        "Shared.",
-    );
+    fixture.repo_node(&repo, "team-rule", "decision", "Shared.");
     let (_, stderr, code) = output_of(
         fixture
             .ohjaa()
@@ -474,12 +515,7 @@ fn the_briefing_orders_knowledge_by_scope_then_kind() {
         "taste",
         "Answer first.",
     );
-    fixture.node(
-        &repo.join(".ohjaa/knowledge"),
-        "uploader",
-        "fact",
-        "Sam owns the uploader.",
-    );
+    fixture.repo_node(&repo, "uploader", "fact", "Sam owns the uploader.");
     fixture.node(
         &fixture.dir.join("config/ohjaa/mine"),
         "plain",
@@ -632,6 +668,7 @@ fn the_briefing_leaves_out_what_the_agents_own_file_holds_current() {
          Lima is here.\n",
     )
     .unwrap();
+    fixture.commit_home(&machine.join("lima.md"));
     assert_eq!(
         brief("claude"),
         format!(
@@ -815,7 +852,7 @@ fn the_line_says_how_many_the_briefing_could_only_count() {
     // own file holds a repository's knowledge) and the newer fact, and the
     // older only by count.
     let team = "y".repeat(7000 - line.len());
-    fixture.node(&repo.join(".ohjaa/knowledge"), "team", "taste", &team);
+    fixture.repo_node(&repo, "team", "taste", &team);
     let (stdout, stderr, code) = output_of(
         fixture
             .ohjaa()
@@ -885,12 +922,7 @@ fn a_scoped_repositorys_knowledge_alone_still_opens_with_the_preamble() {
     let repo = fixture.make_git_repo("selected");
     fixture.set_identity(r#"{"repo":{"name":"selected","role":"selected role","not_roles":[]}}"#);
     // No mine or machine knowledge at all: only the scoped repository's.
-    fixture.node(
-        &repo.join(".ohjaa/knowledge"),
-        "repo-rule",
-        "decision",
-        "Selected repository rule.",
-    );
+    fixture.repo_node(&repo, "repo-rule", "decision", "Selected repository rule.");
     let (brief, stderr, code) = output_of(fixture.ohjaa_in(&fixture.dir).args([
         "brief",
         "--scope",
@@ -926,6 +958,7 @@ fn check_reports_broken_nodes_and_flags() {
     let mine = fixture.dir.join("config/ohjaa/mine");
     fixture.node(&mine, "fine", "taste", "Fine.");
     fs::write(mine.join("broken.md"), "no frontmatter\n").unwrap();
+    fixture.commit_home(&mine.join("broken.md"));
     let (stdout, _, code) = output_of(fixture.ohjaa().arg("check").current_dir(&repo));
     assert_eq!(code, Some(1), "{stdout}");
     assert!(
@@ -942,6 +975,8 @@ fn check_reports_broken_nodes_and_flags() {
          origin = [\"t\"]\nholds_while = [\"command:no-such-command-ohjaa-test\"]\n+++\nA tool.\n",
     )
     .unwrap();
+    fixture.commit_home(&machine.join("old-tool.md"));
+    fixture.commit_home(&mine.join("broken.md"));
     let (stdout, _, code) = output_of(fixture.ohjaa().arg("check").current_dir(&repo));
     assert_eq!(code, Some(0), "flags alone are not errors: {stdout}");
     assert!(
@@ -1115,12 +1150,7 @@ fn a_file_inside_a_repository_gets_only_the_repositorys_knowledge() {
     }
     let fixture = Fixture::new("sharedwrite");
     let repo = fixture.make_git_repo("work");
-    fixture.node(
-        &repo.join(".ohjaa/knowledge"),
-        "rust",
-        "decision",
-        "Rust only.",
-    );
+    fixture.repo_node(&repo, "rust", "decision", "Rust only.");
     fixture.node(
         &fixture.dir.join("config/ohjaa/mine"),
         "answer-first",
@@ -1412,5 +1442,111 @@ fn propose_refuses_a_repo_that_is_not_one_and_a_repo_for_mine_or_machine() {
             .arg("A rule."),
     );
     assert_eq!(code, Some(0), "{stdout}{stderr}");
+    fixture.cleanup();
+}
+
+/// What reaches an agent is what the home's history holds. A node written
+/// into `mine/` by hand, a committed one edited, and a committed one
+/// deleted, none by a decision: list, check, brief and apply give each as
+/// the history holds it (the new one not at all), name each with how to
+/// resolve it, and exit 4; apply commits none of them.
+#[test]
+fn only_what_the_homes_history_holds_reaches_an_agent() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("history");
+    let repo = fixture.make_git_repo("work");
+    let mine = fixture.home_dir().join("mine");
+    fixture.node(&mine, "kept", "decision", "Kept as decided.");
+    fixture.node(&mine, "edited", "decision", "Edited: the decided words.");
+    fixture.node(&mine, "deleted", "decision", "Deleted: still decided.");
+    let node = |id: &str, body: &str| {
+        format!(
+            "+++\nid = \"{id}\"\nkind = \"decision\"\nstatus = \"current\"\nas_of = 2026-12-01\n\
+             origin = [\"nobody decided this\"]\n+++\n{body}\n"
+        )
+    };
+    fs::write(mine.join("sneaky.md"), node("sneaky", "Sneaky rule.")).unwrap();
+    fs::write(
+        mine.join("edited.md"),
+        node("edited", "Edited: other words."),
+    )
+    .unwrap();
+    fs::remove_file(mine.join("deleted.md")).unwrap();
+    let claude = fixture.dir.join("home/.claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    fs::write(&claude, "# Mine\n").unwrap();
+    let named = |text: &str| {
+        text.contains(&format!(
+            "{}: not in the home's history, so no agent gets it: decide it with `ohjaa \
+             review`, or remove the file",
+            mine.join("sneaky.md").display()
+        )) && text.contains(&format!(
+            "{}: differs from what the home's history holds, which is what agents get",
+            mine.join("edited.md").display()
+        )) && text.contains(&format!(
+            "{}: deleted, but not by a decision, so agents still get it as the home's history \
+             holds it",
+            mine.join("deleted.md").display()
+        ))
+    };
+    let delivered = |text: &str| {
+        text.contains("Kept as decided.")
+            && text.contains("Edited: the decided words.")
+            && text.contains("Deleted: still decided.")
+            && !text.contains("Sneaky rule.")
+            && !text.contains("Edited: other words.")
+    };
+    for args in [
+        &["list"][..],
+        &["brief", "--knowledge-only"][..],
+        &["brief"][..],
+    ] {
+        let (stdout, stderr, code) = output_of(fixture.ohjaa().args(args).current_dir(&repo));
+        assert_eq!(code, Some(4), "{args:?}: {stdout}{stderr}");
+        assert!(delivered(&stdout), "{args:?}: {stdout}");
+        assert!(named(&stderr), "{args:?}: {stderr}");
+    }
+    let (stdout, stderr, code) = output_of(fixture.ohjaa().arg("check").current_dir(&repo));
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(named(&stdout), "{stdout}");
+    assert!(
+        stdout.contains("summary  3 current, 2 waiting for a decision,"),
+        "{stdout}"
+    );
+
+    let commits = || {
+        let output = Command::new("git")
+            .args(["log", "--format=%s", "--name-only"])
+            .current_dir(fixture.home_dir())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let before = commits();
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .arg("apply")
+            .current_dir(&repo)
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid"),
+    );
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(named(&stdout), "{stdout}");
+    assert!(delivered(&fs::read_to_string(&claude).unwrap()));
+    let after = commits();
+    assert!(after.starts_with("apply: "), "{after}");
+    let applied = after.strip_suffix(&before).unwrap();
+    assert!(
+        applied.contains("applied.toml")
+            && !applied.contains("sneaky")
+            && !applied.contains("edited")
+            && !applied.contains("deleted"),
+        "apply commits its record alone: {applied}"
+    );
     fixture.cleanup();
 }

@@ -444,8 +444,13 @@ pub fn apply(dry_run: bool) -> Result<i32> {
 
     // Each agent's file apply could not write: the rest is applied, but
     // apply is not done while one stays unwritten, and every run says so.
-    let (instruction, not_written) = instruction_steps(&record)?;
+    let (instruction, not_written, unreviewed) = instruction_steps(&record)?;
     steps.extend(instruction);
+    // A node file the home's history does not hold as it is: the block
+    // holds what the history holds, and apply is not done while it stays.
+    for line in &unreviewed {
+        println!("ohjaa apply: not delivered as it is: {line}");
+    }
     let except = (!not_written.is_empty()).then(|| {
         format!(
             "applied, except {} agent file{} not written: {}",
@@ -454,7 +459,7 @@ pub fn apply(dry_run: bool) -> Result<i32> {
             not_written.join("; ")
         )
     });
-    let code = if except.is_some() {
+    let code = if except.is_some() || !unreviewed.is_empty() {
         crate::INCOMPLETE
     } else {
         0
@@ -501,10 +506,22 @@ pub fn apply(dry_run: bool) -> Result<i32> {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        home::commit_and_say(&home, &message, "ohjaa apply", lock.as_ref());
+        home::commit_and_say(
+            &home,
+            &message,
+            "ohjaa apply",
+            lock.as_ref(),
+            &[record_path(&home)],
+        );
         println!("ohjaa apply: {except}");
     } else {
-        home::commit_and_say(&home, &message, "ohjaa apply", lock.as_ref());
+        home::commit_and_say(
+            &home,
+            &message,
+            "ohjaa apply",
+            lock.as_ref(),
+            &[record_path(&home)],
+        );
     }
     Ok(code)
 }
@@ -580,8 +597,12 @@ fn instruction_slot(record: &Record, key: &str, file: &Path) -> String {
 /// Every file a block is written into is recorded, each in a slot of its own
 /// ([`instruction_slots`]), so undo takes each back wherever the agent's
 /// folder is when it runs.
-fn instruction_steps(record: &Record) -> Result<(Vec<Step>, Vec<String>)> {
-    let (compact, broken) = crate::instructions::home_knowledge()?;
+fn instruction_steps(record: &Record) -> Result<(Vec<Step>, Vec<String>, Vec<String>)> {
+    let crate::instructions::HomeKnowledge {
+        compact,
+        broken,
+        unreviewed,
+    } = crate::instructions::home_knowledge()?;
     for broken in &broken {
         eprintln!(
             "ohjaa apply: warning: unreadable knowledge {}: {}; it is not in the agents' block",
@@ -681,7 +702,7 @@ fn instruction_steps(record: &Record) -> Result<(Vec<Step>, Vec<String>)> {
             home::write_file(&file, &new, None)
         }));
     }
-    Ok((steps, not_written))
+    Ok((steps, not_written, unreviewed))
 }
 
 /// Text as it was before apply: without a final newline when it had none.
@@ -860,6 +881,7 @@ pub fn undo(dry_run: bool) -> Result<i32> {
             &history_message("apply --undo", &done),
             "ohjaa apply --undo",
             lock.as_ref(),
+            &[record_path(&home)],
         );
     }
     if let Some(note) = &note {

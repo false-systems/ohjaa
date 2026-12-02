@@ -453,6 +453,9 @@ fn review_shows_a_readable_card_and_concise_success_without_hiding_history_failu
             "A synthetic rule kept only for the review coverage test. ".repeat(8)
         )).unwrap();
     }
+    // Committed, as accepted: only what the home's history holds is delivered.
+    tty.home_git(&["add", "-A", "--", "mine"]);
+    tty.home_git(&["commit", "-q", "-m", "accept the synthetic rules"]);
 
     let (code, said) = tty.run(
         "ohjaa propose --scope mine --id another-rule --kind lesson \
@@ -461,25 +464,37 @@ fn review_shows_a_readable_card_and_concise_success_without_hiding_history_failu
     assert_eq!(code, Some(0), "{said}");
     let lock = tty.config().join(".git/index.lock");
     fs::write(&lock, "a synthetic competing git operation\n").unwrap();
-    tty.type_line("ohjaa review");
-    assert!(tty.expect("[a]ccept", 10), "{}", tty.report());
-    tty.send("a\r");
-    assert!(tty.shell_answers(15), "{}", tty.report());
-    let said = tty.all()[tty.mark..].to_owned();
-    assert!(said.contains("SHELL-42-OK"), "{said}");
-    // Check all output: shell_answers moves the mark past the decision.
-    let said = tty.all();
-    assert!(said.contains("is not in the home's history"), "{said}");
+    let (code, said) = tty.review(&["a"]);
+    assert_eq!(code, Some(4), "a decision not committed: {said}");
+    // The accept could not be committed: said, and not in effect. The
+    // agents' block holds what the history holds, its coverage said.
     let words = said.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(words.contains("Agent instructions include 18 of 42 saved rules in full; 24 are only named by count because the text exceeds 8000 bytes."), "{said}");
-    assert!(words.contains("No saved knowledge was removed."), "{said}");
     assert!(
-        fs::read_to_string(tty.config().join("mine/another-rule.md"))
-            .unwrap()
-            .contains("status = \"current\"")
+        words.contains(
+            "\"accept another-rule: Make the next choice explicit too.\" is not committed in \
+             the home, so it is not in effect"
+        ),
+        "{said}"
     );
-    assert_eq!(tty.history().len(), 1);
-    fs::remove_file(lock).unwrap();
+    assert!(words.contains("Agent instructions include 17 of 41 saved rules in full; 24 are only named by count because the text exceeds 8000 bytes."), "{said}");
+    assert!(
+        words.contains("Review finished: 0 accepted, 0 rejected, 0 skipped; 1 still waiting."),
+        "{said}"
+    );
+    assert!(words.contains("No saved knowledge was removed."), "{said}");
+    assert!(!fs::read_to_string(&claude)
+        .unwrap()
+        .contains("Make the next choice explicit too."));
+    assert_eq!(tty.history().len(), 2);
+    // Once git can, a person decides it again: then it is in effect.
+    fs::remove_file(&lock).unwrap();
+    let (code, said) = tty.review(&["a"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("Written, but not by a decision"), "{said}");
+    assert_eq!(tty.history().len(), 3);
+    assert!(fs::read_to_string(&claude)
+        .unwrap()
+        .contains("Make the next choice explicit too."));
 }
 
 impl Terminal {
@@ -505,6 +520,45 @@ impl Terminal {
 
     fn config(&self) -> PathBuf {
         self.dir.join("config/ohjaa")
+    }
+
+    /// `ohjaa review` at the shell, each of `answers` given at its card in
+    /// turn: its exit status and all it said.
+    fn review(&mut self, answers: &[&str]) -> (Option<i32>, String) {
+        static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(500);
+        let n = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.type_line(&format!("ohjaa review; echo \"STATUS-$?-END$(({n}*1))\""));
+        let start = self.mark;
+        for answer in answers {
+            assert!(self.expect("[a]ccept", 15), "{}", self.report());
+            self.mark();
+            self.send(&format!("{answer}\r"));
+        }
+        self.mark = start;
+        let end = format!("-END{n}");
+        assert!(self.expect(&end, 30), "{}", self.report());
+        let said = {
+            let output = self.output.lock().unwrap();
+            String::from_utf8_lossy(&output[start.min(output.len())..]).into_owned()
+        };
+        let at = said.find(&end).unwrap();
+        let code = said[..at]
+            .rfind("STATUS-")
+            .and_then(|from| said[from + "STATUS-".len()..at].parse().ok());
+        (code, said[..at].to_owned())
+    }
+
+    /// git in the home, as the person's, outside the shell.
+    fn home_git(&self, args: &[&str]) {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(self.config())
+            .env("HOME", self.dir.join("home"))
+            .env("GIT_CONFIG_GLOBAL", self.dir.join("home/gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
     }
 
     /// The home's history, newest first: each commit's message.
@@ -658,8 +712,10 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
         ) && history[0].ends_with("\nwhy: 2026-09-16: we said so"),
         "{history:#?}"
     );
-    // Its git: the repository here (`rev-parse`), and the home's first
-    // commit: `init`, `add -A`, `commit`, and no maintenance after it.
+    // Its git: the repository here is found from its layout, and the home
+    // has no history to read yet; the home's first commit (`init`, `add`,
+    // `commit`, and no maintenance after it); then what the history holds
+    // (`status`), for the agents' block.
     let starts = tty.git_starts(&trace);
     let has = |starts: &[String], word: &str| {
         starts
@@ -670,10 +726,13 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
         has(&starts, "init") && has(&starts, "add") && has(&starts, "commit"),
         "{starts:#?}"
     );
+    assert!(has(&starts, "status"), "{starts:#?}");
     assert!(!has(&starts, "maintenance"), "{starts:#?}");
-    assert_eq!(starts.len(), 1 + 3, "{starts:#?}");
+    assert_eq!(starts.len(), 3 + 1, "{starts:#?}");
 
-    // Every later decision: two git processes for its commit.
+    // A later decision: what the history holds, read before and after it,
+    // and its commit; this one changed nothing in the home, so nothing is
+    // added.
     let trace = tty.dir.join("trace-reject.json");
     let (code, said) = tty.run(&format!(
         "GIT_TRACE2_EVENT={} ohjaa reject answer-first",
@@ -682,10 +741,10 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
     assert_eq!(code, Some(0), "{said}");
     let starts = tty.git_starts(&trace);
     assert!(
-        has(&starts, "commit") && !has(&starts, "init"),
+        has(&starts, "commit") && has(&starts, "status") && !has(&starts, "init"),
         "{starts:#?}"
     );
-    assert_eq!(starts.len(), 1 + 2, "a decision's budget: {starts:#?}");
+    assert_eq!(starts.len(), 2 + 1, "a decision's budget: {starts:#?}");
     let history = tty.history();
     assert_eq!(
         history[0],
@@ -717,51 +776,63 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
         "the retired decision is gone from the block"
     );
 
-    // A commit that fails is said, and the decision stands.
+    // A decision whose commit fails is not in effect: said, exit 4, and
+    // the agents' block holds what the history holds.
     let lock = tty.config().join(".git/index.lock");
     fs::write(&lock, "").unwrap();
     let (code, said) = tty.run("ohjaa accept short-answers");
-    assert_eq!(code, Some(0), "the decision stands: {said}");
+    assert_eq!(code, Some(4), "not in effect: {said}");
     assert!(
         said.contains(
-            "the decision stands, but \"accept short-answers: Short answers.\" is not in the \
-             home's history"
+            "\"accept short-answers: Short answers.\" is not committed in the home, so it is \
+             not in effect"
         ),
         "{said}"
     );
-    assert!(
-        fs::read_to_string(tty.config().join("mine/short-answers.md"))
-            .unwrap()
-            .contains("status = \"current\"")
-    );
-    assert!(fs::read_to_string(&claude)
+    assert!(!fs::read_to_string(&claude)
         .unwrap()
         .contains("- taste: Short answers.\n"));
     assert_eq!(tty.history().len(), 5);
     fs::remove_file(&lock).unwrap();
 
-    // `review`'s decisions are commits too; the next one takes in what the
-    // failed one left.
-    tty.type_line("ohjaa review");
-    assert!(tty.expect("[a]ccept", 15), "{}", tty.report());
-    tty.send("a\r");
-    assert!(tty.shell_answers(20), "{}", tty.report());
+    // `review` decides it again, beside what waits; each decision is its
+    // own commit, holding its own node and nothing else.
+    let (code, said) = tty.review(&["a", "a"]);
+    assert_eq!(code, Some(0), "{said}");
     let history = tty.history();
-    assert_eq!(history.len(), 6, "{history:#?}");
-    let output = Command::new("git")
-        .args(["show", "--stat", "--format=%s", "HEAD"])
-        .current_dir(tty.config())
-        .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output()
-        .unwrap();
-    let shown = String::from_utf8_lossy(&output.stdout).into_owned();
-    assert!(
-        shown.starts_with("accept be-brief: Be brief.")
-            && shown.contains("mine/be-brief.md")
-            && shown.contains("mine/short-answers.md"),
-        "{shown}"
-    );
+    assert_eq!(history.len(), 7, "{history:#?}");
+    for (at, (decided, file)) in [
+        ("accept be-brief: Be brief.", "mine/be-brief.md"),
+        (
+            "accept short-answers: Short answers.",
+            "mine/short-answers.md",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = Command::new("git")
+            .args(["show", "--stat", "--format=%s", &format!("HEAD~{at}")])
+            .current_dir(tty.config())
+            .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&output.stdout).into_owned();
+        let files: Vec<&str> = shown.lines().filter(|line| line.contains(" | ")).collect();
+        assert!(
+            history.iter().any(|commit| commit.starts_with(decided)),
+            "{history:#?}"
+        );
+        assert_eq!(files.len(), 1, "{shown}");
+        assert!(
+            shown.contains("mine/be-brief.md") || shown.contains("mine/short-answers.md"),
+            "{shown} ({file})"
+        );
+    }
+    assert!(fs::read_to_string(&claude)
+        .unwrap()
+        .contains("- taste: Short answers.\n"));
 }
 
 /// Eight decisions at once (eight jobs of one shell, each at the terminal):

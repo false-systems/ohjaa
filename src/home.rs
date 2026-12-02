@@ -3,10 +3,11 @@
 //! ```text
 //! ~/.config/ohjaa/
 //!   mine/ machine/   the person's and this machine's knowledge
+//!   lessons/<clone>/ each repository's accepted knowledge
 //!   applied.toml     what apply changed, for `apply --undo`
 //!   .git/            the home's history: a local repository, never pushed,
-//!                    one commit per decision on mine or machine and per
-//!                    apply ([`commit`])
+//!                    one commit per decision and per apply ([`commit`]);
+//!                    what its HEAD holds is what is delivered
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -120,6 +121,7 @@ const EXCLUDE: &[&str] = &[
     "/*",
     "!/mine/",
     "!/machine/",
+    "!/lessons/",
     "!/applied.toml",
     "*.tmp",
     ".*.ohjaa-*",
@@ -329,19 +331,29 @@ fn home_git(
     Ok(())
 }
 
-/// The home's history: what ohjaa keeps in the home (the allowlist in its
-/// `info/exclude`, never a stray file), committed as one commit with
-/// `message`, under the home's [`lock`], which the caller holds and passes
-/// (`None` when it went on without it), so each git here holds it too. The home is
-/// a local git repository (no remote; ohjaa never pushes), made by its first
-/// commit unless the home already is one. A
-/// commit is the person's, with the identity any commit of theirs takes from
-/// git's config, and never signed: nothing verifies a local history, and a
-/// signing prompt must not hold up a decision. Two git processes (`add -A`,
-/// `commit`), and `init` once before the first; a history this small never
-/// needs git's maintenance. A failure is the caller's to say; what was
-/// changed stands either way.
-pub fn commit(home: &Path, message: &str, lock: Option<&process::FileLock>) -> Result<()> {
+/// The home's history: `paths`, the files in the home one decision or apply
+/// changed, and nothing else, committed as one commit with `message` (empty
+/// when they are none, or as the history holds them), under the home's
+/// [`lock`], which the caller holds and passes (`None` when it went on
+/// without it), so each git here holds it too. A file nobody decided (one
+/// written into `mine/` by hand, an edit, whatever is staged) is never
+/// committed with it: what the history holds is what agents get. A path
+/// that is gone must be one the history or the index holds. The home is a
+/// local git repository (no remote; ohjaa never pushes), made by its first
+/// commit unless the home already is one; the allowlist in its
+/// `info/exclude` keeps a stray file out of a `git add` there. A commit is
+/// the person's, with the identity any commit of theirs takes from git's
+/// config, and never signed: nothing verifies a local history, and a
+/// signing prompt must not hold up a decision. Two git processes (`add`,
+/// `commit`; one when `paths` is empty), and `init` once before the first; a
+/// history this small never needs git's maintenance. A failure is the
+/// caller's to say.
+pub fn commit(
+    home: &Path,
+    message: &str,
+    lock: Option<&process::FileLock>,
+    paths: &[PathBuf],
+) -> Result<()> {
     let dot_git = home.join(".git");
     // A `.git` folder without HEAD holds only the home's lock: no repository yet.
     if !dot_git.is_file() && !dot_git.join("HEAD").exists() {
@@ -352,25 +364,48 @@ pub fn commit(home: &Path, message: &str, lock: Option<&process::FileLock>) -> R
     }
     let excludes = keep_out_strays(home, || person_excludes(home))?
         .map(|file| format!("core.excludesFile={}", file.display()));
-    let mut add: Vec<&str> = Vec::new();
-    if let Some(excludes) = &excludes {
-        add.extend(["-c", excludes]);
+    // Each path by name, as it is: no pattern in it means more.
+    let named: Vec<String> = paths
+        .iter()
+        .filter_map(|path| path.strip_prefix(home).ok())
+        .map(|path| format!(":(literal){}", path.display()))
+        .collect();
+    if !named.is_empty() {
+        let mut add: Vec<&str> = Vec::new();
+        if let Some(excludes) = &excludes {
+            add.extend(["-c", excludes]);
+        }
+        add.extend(["add", "-A", "--"]);
+        add.extend(named.iter().map(String::as_str));
+        home_git(home, &add, true, lock)?;
     }
-    add.extend(["add", "-A"]);
-    home_git(home, &add, true, lock)?;
-    home_git(
-        home,
-        &["commit", "-q", "--allow-empty", "-m", message],
-        true,
-        lock,
-    )
+    // `--only`: these paths as they are now, and whatever else is staged
+    // left out; with none, an empty commit that records the decision.
+    let mut commit = vec![
+        "commit",
+        "-q",
+        "--allow-empty",
+        "--only",
+        "-m",
+        message,
+        "--",
+    ];
+    commit.extend(named.iter().map(String::as_str));
+    home_git(home, &commit, true, lock)
 }
 
-/// [`commit`], said by `who`: what was committed on stdout, or on stderr why
-/// nothing was. Never an error: what was changed stands either way.
-pub fn commit_and_say(home: &Path, message: &str, who: &str, lock: Option<&process::FileLock>) {
+/// [`commit`] of `paths`, said by `who`: what was committed on stdout, or on
+/// stderr why nothing was. Never an error: what was changed stands either
+/// way.
+pub fn commit_and_say(
+    home: &Path,
+    message: &str,
+    who: &str,
+    lock: Option<&process::FileLock>,
+    paths: &[PathBuf],
+) {
     let subject = message.lines().next().unwrap_or_default();
-    match commit(home, message, lock) {
+    match commit(home, message, lock, paths) {
         Ok(()) => println!("{who}: committed in {}: {subject}", home.display()),
         Err(error) => eprintln!(
             "{who}: warning: \"{subject}\" stands, but is not in the history of {}: {error:#}; \

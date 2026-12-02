@@ -14,11 +14,15 @@
 //!
 //! These are [`SCOPES`]. Proposals wait in `$XDG_STATE_HOME/ohjaa/proposals/`
 //! until a person accepts them, so an agent's draft never lands in a shared
-//! repository by itself. An
-//! accepted repo node is kept in `$XDG_STATE_HOME/ohjaa/lessons/<clone>/`
-//! ([`accepted_dir`]), with its why, while its line goes to the repository's
-//! AGENTS.md (`ohjaa lessons`); one accepted before that sits in
-//! `<repo>/.ohjaa/knowledge/`, and is read from there.
+//! repository by itself. An accepted repo node is kept in the home, in
+//! `lessons/<clone>/` ([`accepted_dir`]), with its why, while its line goes
+//! to the repository's AGENTS.md (`ohjaa lessons`); one accepted before that
+//! sits in `<repo>/.ohjaa/knowledge/`.
+//!
+//! What is delivered is what a history holds ([`load`]): the home's HEAD for
+//! mine, machine and the accepted lessons, the repository's HEAD for
+//! `<repo>/.ohjaa/knowledge/`. A node file that is not as its history holds
+//! it ([`Unreviewed`]) reaches no agent until a person decides it.
 
 use std::fmt::Write as _;
 use std::io::IsTerminal;
@@ -27,6 +31,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use knowledge_node::{self as fk, Date, Kind, Located, Node, Predicate, Scope, Status};
+
+use crate::history::{self, Change, Repository};
 
 /// A fact not re-confirmed for this long is flagged: facts expire (law 6).
 pub const FACT_TTL_DAYS: i64 = 90;
@@ -80,22 +86,26 @@ pub fn expand_home(path: &str) -> PathBuf {
 pub struct Dirs {
     /// The repository the command runs in, when it runs in one.
     pub repo_root: Option<PathBuf>,
+    /// The home: a git repository whose HEAD is what is delivered.
+    pub home: PathBuf,
     pub mine: PathBuf,
     pub machine: PathBuf,
+    /// The accepted repo knowledge, `lessons/<clone>/` in the home.
+    pub lessons: PathBuf,
     pub proposals: PathBuf,
-    pub state: PathBuf,
 }
 
 impl Dirs {
     pub fn resolve(repo_root: Option<&Path>) -> Result<Dirs> {
-        let config = config_home()?.join("ohjaa");
-        let state = state_home()?.join("ohjaa");
+        let home = crate::home::absolute(config_home()?.join("ohjaa"));
+        let state = crate::home::absolute(state_home()?.join("ohjaa"));
         Ok(Dirs {
             repo_root: repo_root.map(Path::to_path_buf),
-            mine: config.join("mine"),
-            machine: config.join("machine"),
+            mine: home.join("mine"),
+            machine: home.join("machine"),
+            lessons: home.join("lessons"),
+            home,
             proposals: state.join("proposals"),
-            state,
         })
     }
 
@@ -135,12 +145,23 @@ pub fn repo_knowledge(root: &Path) -> PathBuf {
     root.join(".ohjaa").join("knowledge")
 }
 
-/// `.ohjaa/knowledge/`, then `.ohjaa/`, taken out of a checkout once
-/// nothing is left in them: what ohjaa left untracked there, gone whole.
-pub fn tidy_untracked(root: &Path) {
-    let untracked = repo_knowledge(root);
-    if std::fs::remove_dir(&untracked).is_ok() {
-        if let Some(dot) = untracked.parent() {
+/// The `.ohjaa/knowledge/` each of `removed` was in, then its `.ohjaa/`,
+/// taken out of the checkout once nothing is left in them: what ohjaa left
+/// there, gone whole.
+fn tidy_checkouts(removed: &[PathBuf]) {
+    for file in removed {
+        let Some(knowledge) = file.parent() else {
+            continue;
+        };
+        let Some(dot) = knowledge.parent() else {
+            continue;
+        };
+        if knowledge
+            .file_name()
+            .is_some_and(|name| name == "knowledge")
+            && dot.file_name().is_some_and(|name| name == ".ohjaa")
+            && std::fs::remove_dir(knowledge).is_ok()
+        {
             let _ = std::fs::remove_dir(dot);
         }
     }
@@ -169,10 +190,10 @@ pub fn clone_checkout(clone: &Path) -> PathBuf {
 }
 
 /// Where ohjaa keeps the repo knowledge accepted for `repo`'s clone, each
-/// node with its why: in ohjaa's state (`state` is
-/// `$XDG_STATE_HOME/ohjaa`), never in the repository.
-pub fn accepted_dir(state: &Path, repo: &Path) -> PathBuf {
-    state.join("lessons").join(encode_repo(&clone_key(repo)))
+/// node with its why: in the home (`lessons` is its `lessons/`), committed
+/// as every decision is, never in the repository.
+pub fn accepted_dir(lessons: &Path, repo: &Path) -> PathBuf {
+    lessons.join(encode_repo(&clone_key(repo)))
 }
 
 /// A repository path as one directory name: `/a/b` → `a%2Fb` (and `%` → `%25`).
@@ -212,6 +233,80 @@ fn refuse<T>(reason: String) -> Result<T> {
     Err(Refused(reason).into())
 }
 
+/// A node file that is not as its history holds it: written or edited by
+/// hand, or by a decision whose commit failed. It reaches no agent (what the
+/// history holds of it does) until a person decides it, or it is undone.
+#[derive(Debug, Clone)]
+pub struct Unreviewed {
+    pub scope: Scope,
+    pub path: PathBuf,
+    pub change: Change,
+    /// The file as it is now, read as a node, or why it cannot be; `None`
+    /// when it is gone.
+    pub now: Option<std::result::Result<Node, String>>,
+    /// What the history holds of it, for an edit or a deletion.
+    pub head: Option<String>,
+    /// The checkout whose history is meant; `None` for the home's.
+    pub checkout: Option<PathBuf>,
+}
+
+impl Unreviewed {
+    /// The repository whose history holds what is delivered.
+    fn history<'a>(&'a self, home: &'a Path) -> &'a Path {
+        self.checkout.as_deref().unwrap_or(home)
+    }
+
+    /// What it is and how it is resolved, for a person: `home` is the home.
+    pub fn describe(&self, home: &Path) -> String {
+        let history = self.history(home);
+        let relative = self.path.strip_prefix(history).unwrap_or(&self.path);
+        let git = format!("git -C {}", history.display());
+        let whose = if self.checkout.is_some() {
+            format!("the history of {}", history.display())
+        } else {
+            "the home's history".to_owned()
+        };
+        if let Some(Err(reason)) = &self.now {
+            let held = match self.change {
+                Change::New => "and is not in",
+                _ => "and differs from what is in",
+            };
+            return format!(
+                "cannot be read as a node ({reason}), {held} {whose}, so no agent gets it as it \
+                 is: fix the file, or remove it"
+            );
+        }
+        match self.change {
+            Change::New => format!(
+                "not in {whose}, so no agent gets it: decide it with `ohjaa review`, or remove \
+                 the file"
+            ),
+            Change::Changed => format!(
+                "differs from what {whose} holds, which is what agents get: decide the edit \
+                 with `ohjaa review`, or discard it (`{git} restore --source=HEAD --staged \
+                 --worktree -- {}`)",
+                relative.display()
+            ),
+            Change::Deleted => format!(
+                "deleted, but not by a decision, so agents still get it as {whose} holds it: \
+                 put it back (`{git} restore --source=HEAD --staged --worktree -- {}`), or \
+                 retire it (`ohjaa retire`)",
+                relative.display()
+            ),
+        }
+    }
+}
+
+/// Each file of `loaded` not as its history holds it, and what to do: one
+/// line each, `<path>: <what>`.
+pub fn unreviewed_lines(loaded: &Loaded, dirs: &Dirs) -> Vec<String> {
+    loaded
+        .unreviewed
+        .iter()
+        .map(|edit| format!("{}: {}", edit.path.display(), edit.describe(&dirs.home)))
+        .collect()
+}
+
 /// Every node loaded from the scopes that have a home here.
 #[derive(Debug, Default)]
 pub struct Loaded {
@@ -219,9 +314,12 @@ pub struct Loaded {
     /// The file each node was read from, index for index with `nodes`.
     pub files: Vec<PathBuf>,
     pub broken: Vec<Broken>,
-    /// Files untracked in a checkout's `.ohjaa/knowledge/` of a node ohjaa's
-    /// state holds too (a move cut short): left, the state's copy read.
+    /// Files untracked in a checkout's `.ohjaa/knowledge/` of a node the
+    /// home holds too (a move cut short): left, the home's copy read.
     pub shadowed: Vec<PathBuf>,
+    /// Node files not as their history holds them: not delivered as they
+    /// are now.
+    pub unreviewed: Vec<Unreviewed>,
 }
 
 impl Loaded {
@@ -254,9 +352,16 @@ fn markdown_files(dir: &Path) -> Result<Vec<PathBuf>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error).with_context(|| format!("cannot read {}", dir.display())),
     };
+    // A name that begins with a dot is an editor's or the system's (`.#x.md`,
+    // an Emacs lock), never a node: an id begins with a letter or a digit.
     let mut files: Vec<PathBuf> = entries
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "md"))
+        .filter(|path| {
+            !path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+        })
         .collect();
     files.sort();
     Ok(files)
@@ -271,42 +376,139 @@ fn read_node(path: &Path) -> std::result::Result<Node, String> {
     fk::parse_node(stem, &text).map_err(|error| error.to_string())
 }
 
-/// Every node of [`SCOPES`] that has a home here. Repo knowledge is read
-/// from ohjaa's state for the repository's clone and from its
-/// `.ohjaa/knowledge/`, what was accepted before ohjaa wrote it into AGENTS.md.
+/// A path inside `root`, as git takes it from there: relative, and literal.
+fn pathspec(root: &Path, path: &Path) -> String {
+    format!(
+        ":(literal){}",
+        path.strip_prefix(root).unwrap_or(path).display()
+    )
+}
+
+/// Every node of [`SCOPES`] that has a home here, as its history holds it.
+/// Mine, machine and the repository's accepted lessons are what the home's
+/// HEAD holds; the repository's `.ohjaa/knowledge/` (what was accepted
+/// before ohjaa kept repo knowledge in the home) is what that repository's
+/// HEAD holds. A file that is not as its history holds it is not read as it
+/// is now: what the history holds of it is, and it is [`Unreviewed`]. A
+/// history that cannot be read is said ([`Loaded::broken`]), and none of its
+/// files is read.
 pub fn load(dirs: &Dirs) -> Result<Loaded> {
     let mut loaded = Loaded::default();
+    let lessons = dirs
+        .repo_root
+        .as_deref()
+        .map(|root| accepted_dir(&dirs.lessons, root));
+    let asked: Vec<String> = [&dirs.mine, &dirs.machine]
+        .into_iter()
+        .chain(&lessons)
+        .map(|dir| pathspec(&dirs.home, dir))
+        .collect();
+    let home = history::read(Repository::Home(&dirs.home), &asked);
+    let legacy = dirs
+        .repo_root
+        .as_deref()
+        .map(|root| (root, repo_knowledge(root)))
+        .filter(|(_, dir)| dir.is_dir());
+    let checkout = legacy
+        .as_ref()
+        .map(|(root, dir)| history::read(Repository::Checkout(root), &[pathspec(root, dir)]));
     for scope in SCOPES {
-        let mut homes: Vec<PathBuf> = Vec::new();
-        // ohjaa's state for a repository first: a node it holds is the one,
-        // and a copy of it left untracked in the checkout is shadowed.
-        if let (Scope::Repo, Some(root)) = (scope, &dirs.repo_root) {
-            homes.push(accepted_dir(&dirs.state, root));
+        // The home's lessons first: a node it holds is the one, and a copy
+        // of it left untracked in the checkout is shadowed.
+        let mut homes: Vec<(PathBuf, &Result<history::Snapshot>, Option<PathBuf>)> = Vec::new();
+        match scope {
+            Scope::Repo => {
+                homes.extend(lessons.clone().map(|dir| (dir, &home, None)));
+                if let (Some((root, dir)), Some(view)) = (&legacy, &checkout) {
+                    homes.push((dir.clone(), view, Some(root.to_path_buf())));
+                }
+            }
+            Scope::Mine => homes.push((dirs.mine.clone(), &home, None)),
+            Scope::Machine => homes.push((dirs.machine.clone(), &home, None)),
+            Scope::Ours => {}
         }
-        homes.extend(dirs.scope_dir(scope));
-        let accepted = homes.len() > 1;
-        for (at, dir) in homes.into_iter().enumerate() {
+        for (at, (dir, view, checkout)) in homes.into_iter().enumerate() {
+            let files = markdown_files(&dir)?;
+            let view = match view {
+                Ok(view) => view,
+                Err(error) => {
+                    if !files.is_empty() {
+                        loaded.broken.push(Broken {
+                            path: dir.clone(),
+                            reason: format!(
+                                "none of its knowledge is read: what its history holds cannot \
+                                 be told: {error:#}"
+                            ),
+                        });
+                    }
+                    continue;
+                }
+            };
             let held: Vec<String> = loaded
                 .nodes
                 .iter()
                 .filter(|located| located.scope == scope)
                 .map(|located| located.node.id.clone())
                 .collect();
-            for path in markdown_files(&dir)? {
-                match read_node(&path) {
-                    Ok(node) if accepted && at > 0 && held.contains(&node.id) => {
-                        loaded.shadowed.push(path);
+            let deliver =
+                |loaded: &mut Loaded, path: PathBuf, read: std::result::Result<Node, String>| {
+                    match read {
+                        Ok(node) => {
+                            loaded.nodes.push(Located { scope, node });
+                            loaded.files.push(path);
+                        }
+                        Err(reason) => loaded.broken.push(Broken { path, reason }),
                     }
-                    Ok(node) => {
-                        loaded.nodes.push(Located { scope, node });
-                        loaded.files.push(path);
+                };
+            for path in files {
+                let Some(differs) = view.of(&path) else {
+                    let read = read_node(&path);
+                    match &read {
+                        Ok(node) if at > 0 && held.contains(&node.id) => loaded.shadowed.push(path),
+                        _ => deliver(&mut loaded, path, read),
                     }
-                    Err(reason) => loaded.broken.push(Broken { path, reason }),
+                    continue;
+                };
+                let now = read_node(&path);
+                if at > 0 && now.as_ref().is_ok_and(|node| held.contains(&node.id)) {
+                    loaded.shadowed.push(path);
+                    continue;
                 }
+                if let Some(head) = &differs.head {
+                    deliver(&mut loaded, path.clone(), node_from(&path, head));
+                }
+                loaded.unreviewed.push(Unreviewed {
+                    scope,
+                    path,
+                    change: differs.change,
+                    now: Some(now),
+                    head: differs.head.clone(),
+                    checkout: checkout.clone(),
+                });
+            }
+            for (path, head) in view.deleted_in(&dir) {
+                deliver(&mut loaded, path.to_path_buf(), node_from(path, head));
+                loaded.unreviewed.push(Unreviewed {
+                    scope,
+                    path: path.to_path_buf(),
+                    change: Change::Deleted,
+                    now: None,
+                    head: Some(head.to_owned()),
+                    checkout: checkout.clone(),
+                });
             }
         }
     }
     Ok(loaded)
+}
+
+/// `text` (a history's) read as the node of the file at `path`.
+fn node_from(path: &Path, text: &str) -> std::result::Result<Node, String> {
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| "file name is not UTF-8".to_owned())?;
+    fk::parse_node(stem, text).map_err(|error| format!("as its history holds it: {error}"))
 }
 
 // ---- time -------------------------------------------------------------------
@@ -934,14 +1136,18 @@ pub fn require_person(action: &str) -> Result<()> {
 #[derive(Debug, Clone)]
 pub struct Pending {
     pub scope: Scope,
-    /// For repo proposals: the repository it belongs to.
+    /// For repo proposals: the clone it belongs to ([`clone_key`]).
     pub repo: Option<PathBuf>,
     pub path: PathBuf,
     pub node: Node,
+    /// For a node file not as its history holds it ([`Unreviewed`]): how it
+    /// differs, and what the history holds of it.
+    pub edit: Option<(Change, Option<String>)>,
 }
 
-/// Everything awaiting a decision: the proposals, plus proposed nodes already in
-/// a scope directory.
+/// Everything awaiting a decision: the proposals, proposed nodes already in
+/// a scope directory, and node files not as their history holds them
+/// ([`Unreviewed`]) that can be read.
 pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken>)> {
     let mut found = Vec::new();
     let mut broken = Vec::new();
@@ -954,6 +1160,7 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
                         repo: repo.clone(),
                         path,
                         node,
+                        edit: None,
                     }),
                     Err(reason) => broken.push(Broken { path, reason }),
                 }
@@ -985,16 +1192,33 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
             )?;
         }
     }
+    let repo_of = |scope: Scope| (scope == Scope::Repo).then(|| dirs.repo_clone()).flatten();
+    let edited = |file: &Path| loaded.unreviewed.iter().any(|edit| edit.path == file);
     for (located, file) in loaded.nodes.iter().zip(&loaded.files) {
-        if located.node.status == Status::Proposed {
+        if located.node.status == Status::Proposed && !edited(file) {
             found.push(Pending {
                 scope: located.scope,
-                repo: (located.scope == Scope::Repo)
-                    .then(|| dirs.repo_clone())
-                    .flatten(),
+                repo: repo_of(located.scope),
                 path: file.clone(),
                 node: located.node.clone(),
+                edit: None,
             });
+        }
+    }
+    for edit in &loaded.unreviewed {
+        match &edit.now {
+            Some(Ok(node)) => found.push(Pending {
+                scope: edit.scope,
+                repo: repo_of(edit.scope),
+                path: edit.path.clone(),
+                node: node.clone(),
+                edit: Some((edit.change, edit.head.clone())),
+            }),
+            Some(Err(reason)) => broken.push(Broken {
+                path: edit.path.clone(),
+                reason: reason.clone(),
+            }),
+            None => {}
         }
     }
     Ok((found, broken))
@@ -1140,6 +1364,10 @@ fn write_atomic(path: &Path, text: &str) -> Result<()> {
 pub struct Outcome {
     pub written: Vec<PathBuf>,
     pub removed: Vec<PathBuf>,
+    /// The files in the home the decision's commit records, and only those:
+    /// what it wrote there, and what it removed there that the history held.
+    /// Nothing else in the home is committed with it.
+    pub committed: Vec<PathBuf>,
     /// The node decided on, as it now is (a rejected proposal as it was).
     pub decided: Option<Located>,
     /// For a decision on repo knowledge: the repository it is of.
@@ -1147,13 +1375,33 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    /// Whether the decision was on the home's own knowledge (mine, machine),
-    /// which the home's history records.
-    pub fn in_the_home(&self) -> bool {
-        self.decided
-            .as_ref()
-            .is_some_and(|located| matches!(located.scope, Scope::Mine | Scope::Machine))
+    /// What the decision wrote into the home, to commit: it is in effect
+    /// only once the home's history holds it.
+    fn record(mut self, dirs: &Dirs) -> Outcome {
+        for path in &self.written {
+            if path.starts_with(&dirs.home) && !self.committed.contains(path) {
+                self.committed.push(path.clone());
+            }
+        }
+        self
     }
+}
+
+/// Refuse to change a node whose file holds an edit its history does not:
+/// the edit would be lost, undecided. A file deleted by hand holds none, and
+/// a decision writes it back.
+fn refuse_unreviewed(loaded: &Loaded, id: &str, file: &Path) -> Result<()> {
+    if loaded
+        .unreviewed
+        .iter()
+        .any(|edit| edit.path == file && edit.change != Change::Deleted)
+    {
+        return refuse(format!(
+            "`{id}` has an edit not in its history ({}): decide that first, with `ohjaa review`",
+            file.display()
+        ));
+    }
+    Ok(())
 }
 
 /// The commit that records a person's decision in the home: what was decided
@@ -1164,11 +1412,11 @@ pub fn decision_message(action: &str, id: &str, outcome: &Outcome, why: Option<&
     };
     let node = &decided.node;
     let title = node.body.lines().next().unwrap_or("").trim();
-    let mut message = format!(
-        "{action} {id}: {title}\n\n{}, {}",
-        node.kind.name(),
-        decided.scope.name()
-    );
+    let scope = match (&outcome.repo, decided.scope) {
+        (Some(repo), Scope::Repo) => format!("repo {}", clone_checkout(&clone_key(repo)).display()),
+        (_, scope) => scope.name().to_owned(),
+    };
+    let mut message = format!("{action} {id}: {title}\n\n{}, {scope}", node.kind.name());
     match action {
         "accept" => {
             let _ = writeln!(message, ": current as of {}", node.as_of);
@@ -1196,13 +1444,13 @@ pub fn decision_message(action: &str, id: &str, outcome: &Outcome, why: Option<&
     message.trim_end().to_owned()
 }
 
-/// Where a decision writes a node of `scope`. Repo knowledge goes into
-/// ohjaa's state, and reaches its repository's AGENTS.md with `ohjaa lessons`
+/// Where a decision writes a node of `scope`. Repo knowledge goes into the
+/// home, and reaches its repository's AGENTS.md with `ohjaa lessons`
 /// ([`crate::lessons`]): a decision leaves nothing in a checkout.
 fn target_dir(dirs: &Dirs, scope: Scope, repo: Option<&Path>) -> Result<PathBuf> {
     match scope {
         Scope::Repo => Ok(accepted_dir(
-            &dirs.state,
+            &dirs.lessons,
             repo.or(dirs.repo_root.as_deref())
                 .context("which repository? run inside it")?,
         )),
@@ -1256,18 +1504,26 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
     };
 
     let mut node = pending.node.clone();
-    node.status = Status::Current;
-    node.as_of = today;
+    // A proposal, or an edit that says a node is current, becomes current as
+    // of today, and supersedes what it names. An edit that retires a node,
+    // or says it is superseded, is taken as it stands.
+    let as_it_stands =
+        pending.edit.is_some() && matches!(node.status, Status::Retired | Status::Superseded);
     let mut replaced = Vec::new();
     let mut replaced_files = Vec::new();
-    for target in &node.supersedes {
-        let (old, file) = loaded
-            .unique(target)?
-            .with_context(|| format!("supersedes `{target}`, which does not exist"))?;
-        let mut old = old.clone();
-        old.node.status = Status::Superseded;
-        replaced.push(old);
-        replaced_files.push(file.to_path_buf());
+    if !as_it_stands {
+        node.status = Status::Current;
+        node.as_of = today;
+        for target in &node.supersedes {
+            let (old, file) = loaded
+                .unique(target)?
+                .with_context(|| format!("supersedes `{target}`, which does not exist"))?;
+            refuse_unreviewed(&loaded, target, file)?;
+            let mut old = old.clone();
+            old.node.status = Status::Superseded;
+            replaced.push(old);
+            replaced_files.push(file.to_path_buf());
+        }
     }
     check_fits(&loaded, pending.scope, &node, &replaced, &[])?;
 
@@ -1278,8 +1534,8 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
     write_atomic(&path, &fk::to_text(&node))?;
     outcome.written.push(path.clone());
     for (old, old_path) in replaced.iter().zip(replaced_files) {
-        // A repo node still untracked in the checkout goes into ohjaa's
-        // state with its successor: nothing is written into the checkout.
+        // A repo node still in the checkout goes into the home with its
+        // successor: nothing is written into the checkout.
         let moved = (pending.scope == Scope::Repo && old_path.parent() != Some(dir.as_path()))
             .then(|| dir.join(format!("{}.md", old.node.id)));
         let to = moved.clone().unwrap_or_else(|| old_path.clone());
@@ -1297,31 +1553,47 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
         outcome.removed.push(pending.path.clone());
     }
     outcome.repo = (pending.scope == Scope::Repo)
-        .then(|| pending.repo.clone().or_else(|| dirs.repo_root.clone()))
+        .then(|| pending.repo.clone().or_else(|| dirs.repo_clone()))
         .flatten();
-    if let Some(root) = outcome.repo.as_deref() {
-        tidy_untracked(root);
-    }
+    tidy_checkouts(&outcome.removed);
     outcome.decided = Some(Located {
         scope: pending.scope,
         node,
     });
-    Ok(outcome)
+    Ok(outcome.record(dirs))
 }
 
-/// Drop a proposal that never became Knowledge.
+/// Drop a proposal that never became Knowledge, or undo an edit no decision
+/// made: a file the history never held goes, and one it holds is put back
+/// as it holds it.
 pub fn reject(dirs: &Dirs, id: &str) -> Result<Outcome> {
     let loaded = load(dirs)?;
     let pending = one_pending(dirs, &loaded, id)?;
-    std::fs::remove_file(&pending.path)?;
-    Ok(Outcome {
-        removed: vec![pending.path.clone()],
+    let mut outcome = Outcome {
         decided: Some(Located {
             scope: pending.scope,
             node: pending.node.clone(),
         }),
+        repo: pending.repo.clone(),
         ..Outcome::default()
-    })
+    };
+    match &pending.edit {
+        Some((_, Some(head))) => {
+            write_atomic(&pending.path, head)?;
+            outcome.written.push(pending.path.clone());
+        }
+        edit => {
+            std::fs::remove_file(&pending.path)?;
+            outcome.removed.push(pending.path.clone());
+            // A proposed node the home's history holds: its removal is the
+            // decision's to commit.
+            if edit.is_none() && pending.path.starts_with(&dirs.home) {
+                outcome.committed.push(pending.path.clone());
+            }
+            tidy_checkouts(&outcome.removed);
+        }
+    }
+    Ok(outcome.record(dirs))
 }
 
 /// Change one current node in place: retire it, or re-confirm it as of today.
@@ -1334,16 +1606,17 @@ fn amend(dirs: &Dirs, id: &str, change: impl FnOnce(&mut Node) -> Result<()>) ->
     if located.node.status != Status::Current {
         bail!("`{id}` is {}, not current", located.node.status.name());
     }
+    refuse_unreviewed(&loaded, id, &path)?;
     let mut node = located.node.clone();
     change(&mut node)?;
     let repo = (located.scope == Scope::Repo)
         .then(|| dirs.repo_root.clone())
         .flatten();
-    // A repo node still untracked in the checkout goes into ohjaa's state:
-    // nothing is written into the checkout.
+    // A repo node still in the checkout goes into the home: nothing is
+    // written into the checkout.
     let into_state = repo
         .as_deref()
-        .map(|root| accepted_dir(&dirs.state, root))
+        .map(|root| accepted_dir(&dirs.lessons, root))
         .filter(|dir| path.parent() != Some(dir.as_path()));
     let (written, removed) = match into_state {
         Some(dir) => {
@@ -1352,9 +1625,7 @@ fn amend(dirs: &Dirs, id: &str, change: impl FnOnce(&mut Node) -> Result<()>) ->
             let to = dir.join(format!("{id}.md"));
             write_atomic(&to, &fk::to_text(&node))?;
             std::fs::remove_file(&path)?;
-            if let Some(root) = repo.as_deref() {
-                tidy_untracked(root);
-            }
+            tidy_checkouts(std::slice::from_ref(&path));
             (vec![to], vec![path])
         }
         None => {
@@ -1370,7 +1641,9 @@ fn amend(dirs: &Dirs, id: &str, change: impl FnOnce(&mut Node) -> Result<()>) ->
             scope: located.scope,
             node,
         }),
-    })
+        ..Outcome::default()
+    }
+    .record(dirs))
 }
 
 /// Knowledge that no longer applies and has no successor. Kept, never deleted.
@@ -1407,16 +1680,72 @@ mod tests {
         fn new(name: &str) -> Sandbox {
             let root = std::env::temp_dir().join(format!("ohjaa-k-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
-            // The repository's layout: a clone is known by its `.git`.
-            std::fs::create_dir_all(root.join("repo/.git")).unwrap();
+            // A repository to work in, with a history of its own.
+            std::fs::create_dir_all(root.join("repo")).unwrap();
+            git(&root.join("repo"), &["init", "-q"]);
+            let home = root.join("config/ohjaa");
             let dirs = Dirs {
                 repo_root: Some(root.join("repo")),
-                mine: root.join("config/mine"),
-                machine: root.join("config/machine"),
+                mine: home.join("mine"),
+                machine: home.join("machine"),
+                lessons: home.join("lessons"),
+                home,
                 proposals: root.join("state/proposals"),
-                state: root.join("state"),
             };
             Sandbox { root, dirs }
+        }
+
+        /// What a decision changed, committed in the home, as `ohjaa`
+        /// commits it after the decision: in effect.
+        fn commit(&self, outcome: Outcome) -> Outcome {
+            let git = |args: &[&str]| git(&self.dirs.home, args);
+            std::fs::create_dir_all(&self.dirs.home).unwrap();
+            if !self.dirs.home.join(".git").exists() {
+                git(&["init", "-q"]);
+            }
+            let mut args = vec!["add", "-A", "--"];
+            let named: Vec<String> = outcome
+                .committed
+                .iter()
+                .map(|path| {
+                    path.strip_prefix(&self.dirs.home)
+                        .unwrap()
+                        .display()
+                        .to_string()
+                })
+                .collect();
+            if !named.is_empty() {
+                args.extend(named.iter().map(String::as_str));
+                git(&args);
+            }
+            let mut args = vec![
+                "commit",
+                "-q",
+                "--allow-empty",
+                "--only",
+                "-m",
+                "decided",
+                "--",
+            ];
+            args.extend(named.iter().map(String::as_str));
+            git(&args);
+            outcome
+        }
+
+        fn accept(&self, id: &str, today: Date) -> Result<Outcome> {
+            accept(&self.dirs, id, today).map(|outcome| self.commit(outcome))
+        }
+
+        fn reject(&self, id: &str) -> Result<Outcome> {
+            reject(&self.dirs, id).map(|outcome| self.commit(outcome))
+        }
+
+        fn retire(&self, id: &str, why: &str, today: Date) -> Result<Outcome> {
+            retire(&self.dirs, id, why, today).map(|outcome| self.commit(outcome))
+        }
+
+        fn confirm(&self, id: &str, today: Date) -> Result<Outcome> {
+            confirm(&self.dirs, id, today).map(|outcome| self.commit(outcome))
         }
 
         fn proposal(&self, scope: Scope, id: &str) -> Proposal {
@@ -1453,6 +1782,43 @@ mod tests {
         parse_date(text).unwrap()
     }
 
+    /// `git <args>` in `dir`, as a person with no config of their own.
+    fn git(dir: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    }
+
+    fn node(id: &str, status: Status, body: &str) -> Node {
+        Node {
+            id: id.to_owned(),
+            kind: Kind::Fact,
+            status,
+            as_of: date("2026-09-01"),
+            origin: vec!["accepted before".to_owned()],
+            supersedes: Vec::new(),
+            refines: None,
+            holds_while: Vec::new(),
+            body: body.to_owned(),
+        }
+    }
+
     #[test]
     fn a_proposal_may_refine_one_still_waiting_and_is_accepted_after_it() {
         let sandbox = Sandbox::new("refinewaiting");
@@ -1471,10 +1837,10 @@ mod tests {
             "kept, marked as refining"
         );
         let today = date("2026-09-25");
-        let refused = accept(&sandbox.dirs, "base-in-codex", today).unwrap_err();
+        let refused = sandbox.accept("base-in-codex", today).unwrap_err();
         assert!(format!("{refused:#}").contains("`base`"), "{refused:#}");
-        accept(&sandbox.dirs, "base", today).unwrap();
-        accept(&sandbox.dirs, "base-in-codex", today).unwrap();
+        sandbox.accept("base", today).unwrap();
+        sandbox.accept("base-in-codex", today).unwrap();
     }
 
     #[test]
@@ -1508,7 +1874,7 @@ mod tests {
             "and it never reaches the briefing"
         );
 
-        let outcome = accept(&sandbox.dirs, "rust-only", date("2026-09-25")).unwrap();
+        let outcome = sandbox.accept("rust-only", date("2026-09-25")).unwrap();
         assert!(!path.exists(), "accepting removes the waiting proposal");
         assert_eq!(
             outcome.written,
@@ -1531,11 +1897,11 @@ mod tests {
         sandbox
             .propose(sandbox.proposal(Scope::Mine, "use-cell"))
             .unwrap();
-        accept(&sandbox.dirs, "use-cell", date("2026-09-01")).unwrap();
+        sandbox.accept("use-cell", date("2026-09-01")).unwrap();
         let mut successor = sandbox.proposal(Scope::Mine, "use-unit");
         successor.supersedes = vec!["use-cell".to_owned()];
         sandbox.propose(successor).unwrap();
-        accept(&sandbox.dirs, "use-unit", date("2026-09-24")).unwrap();
+        sandbox.accept("use-unit", date("2026-09-24")).unwrap();
 
         let loaded = load(&sandbox.dirs).unwrap();
         assert_eq!(
@@ -1554,7 +1920,7 @@ mod tests {
         sandbox
             .propose(sandbox.proposal(Scope::Repo, "team-rule"))
             .unwrap();
-        accept(&sandbox.dirs, "team-rule", date("2026-09-24")).unwrap();
+        sandbox.accept("team-rule", date("2026-09-24")).unwrap();
         let mut mine = sandbox.proposal(Scope::Mine, "my-rule");
         mine.supersedes = vec!["team-rule".to_owned()];
         let error = sandbox.propose(mine).unwrap_err().to_string();
@@ -1568,7 +1934,7 @@ mod tests {
         sandbox
             .propose(sandbox.proposal(Scope::Mine, "my-habit"))
             .unwrap();
-        accept(&sandbox.dirs, "my-habit", date("2026-09-24")).unwrap();
+        sandbox.accept("my-habit", date("2026-09-24")).unwrap();
         let mut shared = sandbox.proposal(Scope::Repo, "repo-rule");
         shared.refines = Some("my-habit".to_owned());
         let error = sandbox.propose(shared).unwrap_err().to_string();
@@ -1621,11 +1987,13 @@ mod tests {
         let (waiting, _) = pending(&sandbox.dirs, &load(&sandbox.dirs).unwrap()).unwrap();
         assert_eq!(waiting[0].repo, Some(clone_key(&elsewhere)), "by its clone");
 
-        let outcome = accept(&sandbox.dirs, "uploader-owner", date("2026-09-24")).unwrap();
+        let outcome = sandbox
+            .accept("uploader-owner", date("2026-09-24"))
+            .unwrap();
         assert_eq!(outcome.written.len(), 1, "{:?}", outcome.written);
         let written = &outcome.written[0];
         assert!(
-            written.starts_with(sandbox.dirs.state.join("lessons")),
+            written.starts_with(&sandbox.dirs.lessons),
             "kept in ohjaa's state until it reaches the repository's AGENTS.md: {}",
             written.display()
         );
@@ -1655,88 +2023,121 @@ mod tests {
         proposal.repo = Some(gone.clone());
         let path = sandbox.propose(proposal).unwrap();
         std::fs::remove_dir_all(&gone).unwrap();
-        let error = accept(&sandbox.dirs, "a-lesson", date("2026-09-25")).unwrap_err();
+        let error = sandbox.accept("a-lesson", date("2026-09-25")).unwrap_err();
         assert!(error.downcast_ref::<Refused>().is_some(), "{error:#}");
         assert!(
             format!("{error:#}").contains("which is no repository here now"),
             "{error:#}"
         );
         assert!(path.is_file(), "it still waits");
-        assert!(!sandbox.dirs.state.join("lessons").exists());
+        assert!(!sandbox.dirs.lessons.exists());
     }
 
+    /// A node accepted before ohjaa kept repo knowledge in the home sits in
+    /// the checkout's `.ohjaa/knowledge/`. Untracked there, it is in no
+    /// history, so no agent gets it: it waits for a person, and accepting it
+    /// takes it into the home, and out of the checkout.
     #[test]
-    fn retiring_or_confirming_an_untracked_node_takes_it_out_of_the_checkout() {
-        let sandbox = Sandbox::new("amend-untracked");
+    fn an_untracked_node_in_the_checkout_waits_and_accepting_it_moves_it_into_the_home() {
+        let sandbox = Sandbox::new("legacy-untracked");
         let root = sandbox.dirs.repo_root.clone().unwrap();
         let untracked = repo_knowledge(&root);
         std::fs::create_dir_all(&untracked).unwrap();
-        for id in ["to-retire", "to-confirm"] {
-            let node = Node {
-                id: id.to_owned(),
-                kind: Kind::Fact,
-                status: Status::Current,
-                as_of: date("2026-09-01"),
-                origin: vec!["accepted before".to_owned()],
-                supersedes: Vec::new(),
-                refines: None,
-                holds_while: Vec::new(),
-                body: format!("{id}."),
-            };
-            std::fs::write(untracked.join(format!("{id}.md")), fk::to_text(&node)).unwrap();
+        for id in ["to-keep", "to-drop"] {
+            let text = fk::to_text(&node(id, Status::Current, &format!("{id}.")));
+            std::fs::write(untracked.join(format!("{id}.md")), text).unwrap();
         }
-        let accepted = accepted_dir(&sandbox.dirs.state, &root);
-        let outcome = retire(&sandbox.dirs, "to-retire", "gone", date("2026-09-24")).unwrap();
-        assert_eq!(outcome.written, vec![accepted.join("to-retire.md")]);
-        assert_eq!(outcome.removed, vec![untracked.join("to-retire.md")]);
-        assert!(untracked.is_dir(), "the other is still there");
-        let outcome = confirm(&sandbox.dirs, "to-confirm", date("2026-09-24")).unwrap();
-        assert_eq!(outcome.written, vec![accepted.join("to-confirm.md")]);
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert!(loaded.nodes.is_empty(), "no agent gets it");
+        assert_eq!(loaded.unreviewed.len(), 2);
+        assert!(loaded
+            .unreviewed
+            .iter()
+            .all(|edit| edit.change == Change::New
+                && edit.checkout.as_deref() == Some(root.as_path())));
+        let (waiting, _) = pending(&sandbox.dirs, &loaded).unwrap();
+        assert_eq!(waiting.len(), 2);
+
+        let accepted = accepted_dir(&sandbox.dirs.lessons, &root);
+        let outcome = sandbox.accept("to-keep", date("2026-09-24")).unwrap();
+        assert_eq!(outcome.written, vec![accepted.join("to-keep.md")]);
+        assert_eq!(outcome.removed, vec![untracked.join("to-keep.md")]);
+        assert_eq!(outcome.committed, outcome.written);
+        let outcome = sandbox.reject("to-drop").unwrap();
+        assert_eq!(outcome.removed, vec![untracked.join("to-drop.md")]);
+        assert!(outcome.committed.is_empty(), "the history never held it");
         assert!(
             !root.join(".ohjaa").exists(),
             "nothing of ohjaa's is left in the checkout"
         );
         let loaded = load(&sandbox.dirs).unwrap();
-        assert_eq!(
-            loaded.get("to-retire").unwrap().node.status,
-            Status::Retired
+        assert_eq!(loaded.get("to-keep").unwrap().node.status, Status::Current);
+        assert!(loaded.unreviewed.is_empty());
+    }
+
+    /// A repo node committed in the repository's own `.ohjaa/knowledge/`.
+    fn committed_in_the_repository(sandbox: &Sandbox, id: &str, body: &str) -> PathBuf {
+        let root = sandbox.dirs.repo_root.clone().unwrap();
+        let dir = repo_knowledge(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{id}.md"));
+        std::fs::write(&file, fk::to_text(&node(id, Status::Current, body))).unwrap();
+        git(&root, &["add", "-f", &format!(".ohjaa/knowledge/{id}.md")]);
+        git(&root, &["commit", "-q", "-m", "keep it"]);
+        file
+    }
+
+    /// One committed in the repository is what that repository's HEAD holds:
+    /// delivered, never an edit of it; and retiring it takes it into the home.
+    #[test]
+    fn a_node_the_repository_committed_is_its_heads_and_retiring_it_moves_it_into_the_home() {
+        let sandbox = Sandbox::new("legacy-committed");
+        let root = sandbox.dirs.repo_root.clone().unwrap();
+        let file = committed_in_the_repository(&sandbox, "old-way", "The old way.");
+        std::fs::write(
+            &file,
+            fk::to_text(&node("old-way", Status::Current, "Edited.")),
+        )
+        .unwrap();
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(loaded.get("old-way").unwrap().node.body, "The old way.");
+        assert_eq!(loaded.unreviewed.len(), 1);
+        assert_eq!(loaded.unreviewed[0].change, Change::Changed);
+        let refused = sandbox
+            .retire("old-way", "gone", date("2026-09-24"))
+            .unwrap_err();
+        assert!(refused.downcast_ref::<Refused>().is_some(), "{refused:#}");
+        git(
+            &root,
+            &["checkout", "-q", "--", ".ohjaa/knowledge/old-way.md"],
         );
-        assert_eq!(
-            loaded.get("to-confirm").unwrap().node.as_of,
-            date("2026-09-24")
-        );
+
+        let outcome = sandbox
+            .retire("old-way", "gone", date("2026-09-24"))
+            .unwrap();
+        let accepted = accepted_dir(&sandbox.dirs.lessons, &root);
+        assert_eq!(outcome.written, vec![accepted.join("old-way.md")]);
+        assert_eq!(outcome.removed, vec![file.clone()]);
+        assert_eq!(outcome.committed, outcome.written);
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(loaded.get("old-way").unwrap().node.status, Status::Retired);
     }
 
     #[test]
-    fn a_successor_takes_the_untracked_node_it_supersedes_out_of_the_checkout() {
-        let sandbox = Sandbox::new("supersede-untracked");
+    fn a_successor_takes_the_node_it_supersedes_out_of_the_checkout_into_the_home() {
+        let sandbox = Sandbox::new("supersede-checkout");
         let root = sandbox.dirs.repo_root.clone().unwrap();
-        let untracked = repo_knowledge(&root);
-        std::fs::create_dir_all(&untracked).unwrap();
-        let old = Node {
-            id: "old-way".to_owned(),
-            kind: Kind::Decision,
-            status: Status::Current,
-            as_of: date("2026-09-01"),
-            origin: vec!["accepted before".to_owned()],
-            supersedes: Vec::new(),
-            refines: None,
-            holds_while: Vec::new(),
-            body: "The old way.".to_owned(),
-        };
-        std::fs::write(untracked.join("old-way.md"), fk::to_text(&old)).unwrap();
+        let file = committed_in_the_repository(&sandbox, "old-way", "The old way.");
         let mut successor = sandbox.proposal(Scope::Repo, "new-way");
         successor.supersedes = vec!["old-way".to_owned()];
         sandbox.propose(successor).unwrap();
 
-        let outcome = accept(&sandbox.dirs, "new-way", date("2026-09-24")).unwrap();
-        let accepted = accepted_dir(&sandbox.dirs.state, &root);
-        assert!(
-            !untracked.join("old-way.md").exists(),
-            "out of the checkout"
-        );
-        assert!(outcome.removed.contains(&untracked.join("old-way.md")));
+        let outcome = sandbox.accept("new-way", date("2026-09-24")).unwrap();
+        let accepted = accepted_dir(&sandbox.dirs.lessons, &root);
+        assert!(!file.exists(), "out of the checkout");
+        assert!(outcome.removed.contains(&file));
         assert!(outcome.written.contains(&accepted.join("old-way.md")));
+        assert_eq!(outcome.committed, outcome.written);
         let loaded = load(&sandbox.dirs).unwrap();
         assert_eq!(
             loaded.get("old-way").unwrap().node.status,
@@ -1746,21 +2147,85 @@ mod tests {
         assert_eq!(outcome.repo, Some(clone_key(&root)));
     }
 
+    /// An edit no decision made is a proposal of its own: accepting it makes
+    /// it what agents get, as of today; rejecting it puts back what the
+    /// history holds. Either way the decision commits that file alone.
+    #[test]
+    fn an_edit_no_decision_made_is_accepted_or_put_back() {
+        let sandbox = Sandbox::new("edits");
+        for id in ["to-take", "to-undo"] {
+            sandbox.propose(sandbox.proposal(Scope::Mine, id)).unwrap();
+            sandbox.accept(id, date("2026-09-24")).unwrap();
+        }
+        let file = |id: &str| sandbox.dirs.mine.join(format!("{id}.md"));
+        let decided = std::fs::read_to_string(file("to-undo")).unwrap();
+        for id in ["to-take", "to-undo"] {
+            let text = std::fs::read_to_string(file(id)).unwrap();
+            std::fs::write(file(id), text.replace("Knowledge", "Edited")).unwrap();
+        }
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(
+            loaded.get("to-take").unwrap().node.body,
+            "Knowledge to-take."
+        );
+        let (waiting, _) = pending(&sandbox.dirs, &loaded).unwrap();
+        assert_eq!(waiting.len(), 2);
+        assert!(waiting
+            .iter()
+            .all(|p| matches!(p.edit, Some((Change::Changed, Some(_))))));
+
+        let taken = sandbox.accept("to-take", date("2026-10-01")).unwrap();
+        assert_eq!(taken.committed, [file("to-take")]);
+        let undone = sandbox.reject("to-undo").unwrap();
+        assert_eq!(undone.committed, [file("to-undo")]);
+        assert_eq!(std::fs::read_to_string(file("to-undo")).unwrap(), decided);
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert!(loaded.unreviewed.is_empty(), "{:?}", loaded.unreviewed);
+        let taken = &loaded.get("to-take").unwrap().node;
+        assert_eq!(taken.body, "Edited to-take.");
+        assert_eq!(taken.as_of, date("2026-10-01"));
+        assert_eq!(
+            loaded.get("to-undo").unwrap().node.body,
+            "Knowledge to-undo."
+        );
+    }
+
+    /// A node file deleted by hand is still delivered as the history holds
+    /// it, and retiring it writes it back, retired.
+    #[test]
+    fn a_node_deleted_by_hand_is_still_delivered_and_can_be_retired() {
+        let sandbox = Sandbox::new("deleted");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "gone"))
+            .unwrap();
+        sandbox.accept("gone", date("2026-09-24")).unwrap();
+        let file = sandbox.dirs.mine.join("gone.md");
+        std::fs::remove_file(&file).unwrap();
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(loaded.get("gone").unwrap().node.status, Status::Current);
+        assert_eq!(loaded.unreviewed[0].change, Change::Deleted);
+        let outcome = sandbox
+            .retire("gone", "no longer", date("2026-09-25"))
+            .unwrap();
+        assert_eq!(outcome.committed, std::slice::from_ref(&file));
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(loaded.get("gone").unwrap().node.status, Status::Retired);
+        assert!(loaded.unreviewed.is_empty());
+    }
+
     #[test]
     fn retire_keeps_the_node_and_its_why() {
         let sandbox = Sandbox::new("retire");
         sandbox
             .propose(sandbox.proposal(Scope::Mine, "old-habit"))
             .unwrap();
-        accept(&sandbox.dirs, "old-habit", date("2026-09-01")).unwrap();
-        assert!(retire(&sandbox.dirs, "old-habit", " ", date("2026-09-24")).is_err());
-        retire(
-            &sandbox.dirs,
-            "old-habit",
-            "moved to Lima",
-            date("2026-09-24"),
-        )
-        .unwrap();
+        sandbox.accept("old-habit", date("2026-09-01")).unwrap();
+        assert!(sandbox
+            .retire("old-habit", " ", date("2026-09-24"))
+            .is_err());
+        sandbox
+            .retire("old-habit", "moved to Lima", date("2026-09-24"))
+            .unwrap();
         let loaded = load(&sandbox.dirs).unwrap();
         let node = &loaded.get("old-habit").unwrap().node;
         assert_eq!(node.status, Status::Retired);
@@ -1778,7 +2243,7 @@ mod tests {
         fact.kind = Kind::Fact;
         fact.holds_while = vec!["command:definitely-not-a-real-command-xyz".to_owned()];
         sandbox.propose(fact).unwrap();
-        accept(&sandbox.dirs, "old-fact", date("2026-01-01")).unwrap();
+        sandbox.accept("old-fact", date("2026-01-01")).unwrap();
 
         let loaded = load(&sandbox.dirs).unwrap();
         let found = flags(&loaded, None, date("2026-09-24"), &[]);
@@ -1791,7 +2256,7 @@ mod tests {
         assert!(briefing.contains("may no longer hold: command:definitely-not-a-real-command-xyz"));
         assert!(briefing.contains("fact last confirmed 266 days ago"));
 
-        confirm(&sandbox.dirs, "old-fact", date("2026-09-24")).unwrap();
+        sandbox.confirm("old-fact", date("2026-09-24")).unwrap();
         let loaded = load(&sandbox.dirs).unwrap();
         assert_eq!(flags(&loaded, None, date("2026-09-24"), &[]).len(), 1);
     }
@@ -1800,10 +2265,25 @@ mod tests {
     fn broken_files_are_reported_never_skipped_silently() {
         let sandbox = Sandbox::new("broken");
         std::fs::create_dir_all(&sandbox.dirs.mine).unwrap();
-        std::fs::write(sandbox.dirs.mine.join("typo.md"), "+++\nid = \"typo\"\n").unwrap();
+        let typo = sandbox.dirs.mine.join("typo.md");
+        std::fs::write(&typo, "+++\nid = \"typo\"\n").unwrap();
+        // Not committed: an edit no agent gets, said with why it cannot be read.
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert!(loaded.broken.is_empty());
+        assert_eq!(loaded.unreviewed.len(), 1);
+        assert!(matches!(
+            &loaded.unreviewed[0].now,
+            Some(Err(reason)) if reason.contains("missing-frontmatter")
+        ));
+        // Committed: knowledge that cannot be read.
+        sandbox.commit(Outcome {
+            committed: vec![typo],
+            ..Outcome::default()
+        });
         let loaded = load(&sandbox.dirs).unwrap();
         assert_eq!(loaded.broken.len(), 1);
         assert!(loaded.broken[0].reason.contains("missing-frontmatter"));
+        assert!(loaded.unreviewed.is_empty());
     }
 
     #[test]
@@ -2191,21 +2671,24 @@ mod tests {
         proposal.body = "Code is Rust or Elixir.\n\nNever Python.".to_owned();
         proposal.origin = vec!["2026-09-16: 'we dont do python'".to_owned()];
         sandbox.propose(proposal).unwrap();
-        let accepted = accept(&sandbox.dirs, "code-is-rust", date("2026-10-27")).unwrap();
-        assert!(accepted.in_the_home());
+        let accepted = sandbox.accept("code-is-rust", date("2026-10-27")).unwrap();
+        assert_eq!(
+            accepted.committed,
+            [sandbox.dirs.mine.join("code-is-rust.md")]
+        );
         assert_eq!(
             decision_message("accept", "code-is-rust", &accepted, None),
             "accept code-is-rust: Code is Rust or Elixir.\n\n\
              decision, mine: current as of 2026-10-27\n\
              why: 2026-09-16: 'we dont do python'"
         );
-        let retired = retire(
-            &sandbox.dirs,
-            "code-is-rust",
-            "moved to the repository",
-            date("2026-10-28"),
-        )
-        .unwrap();
+        let retired = sandbox
+            .retire(
+                "code-is-rust",
+                "moved to the repository",
+                date("2026-10-28"),
+            )
+            .unwrap();
         assert_eq!(
             decision_message(
                 "retire",
@@ -2219,7 +2702,7 @@ mod tests {
         sandbox
             .propose(sandbox.proposal(Scope::Machine, "lima"))
             .unwrap();
-        let rejected = reject(&sandbox.dirs, "lima").unwrap();
+        let rejected = sandbox.reject("lima").unwrap();
         assert_eq!(
             decision_message("reject", "lima", &rejected, None),
             "reject lima: Knowledge lima.\n\n\
@@ -2229,10 +2712,24 @@ mod tests {
         sandbox
             .propose(sandbox.proposal(Scope::Repo, "team"))
             .unwrap();
-        let shared = accept(&sandbox.dirs, "team", date("2026-10-27")).unwrap();
+        let shared = sandbox.accept("team", date("2026-10-27")).unwrap();
+        let root = sandbox.dirs.repo_root.clone().unwrap();
+        assert_eq!(
+            shared.committed,
+            [accepted_dir(&sandbox.dirs.lessons, &root).join("team.md")],
+            "a repository's knowledge is kept in the home, and committed there"
+        );
+        assert_eq!(
+            decision_message("accept", "team", &shared, None),
+            format!(
+                "accept team: Knowledge team.\n\n\
+                 decision, repo {}: current as of 2026-10-27\nwhy: a test",
+                std::fs::canonicalize(&root).unwrap().display()
+            )
+        );
         assert!(
-            !shared.in_the_home(),
-            "a repository's knowledge is kept in ohjaa's state, not the home's history"
+            rejected.committed.is_empty(),
+            "a proposal rejected changes nothing in the home: an empty commit records it"
         );
     }
 
@@ -2251,9 +2748,9 @@ mod tests {
         sandbox
             .propose(sandbox.proposal(Scope::Mine, "shared-x"))
             .unwrap();
-        accept(&sandbox.dirs, "shared-x", date("2026-09-24")).unwrap();
-        // A proposed node with the same id, committed into the repo scope.
-        let repo_dir = repo_knowledge(sandbox.dirs.repo_root.as_ref().unwrap());
+        sandbox.accept("shared-x", date("2026-09-24")).unwrap();
+        // A proposed node with the same id, committed into another scope.
+        let repo_dir = sandbox.dirs.machine.clone();
         std::fs::create_dir_all(&repo_dir).unwrap();
         let mut proposed = load(&sandbox.dirs)
             .unwrap()
@@ -2263,9 +2760,15 @@ mod tests {
             .clone();
         proposed.status = Status::Proposed;
         std::fs::write(repo_dir.join("shared-x.md"), fk::to_text(&proposed)).unwrap();
+        sandbox.commit(Outcome {
+            committed: vec![repo_dir.join("shared-x.md")],
+            ..Outcome::default()
+        });
 
         let mine_file = sandbox.dirs.mine.join("shared-x.md");
-        let error = retire(&sandbox.dirs, "shared-x", "why", date("2026-09-24")).unwrap_err();
+        let error = sandbox
+            .retire("shared-x", "why", date("2026-09-24"))
+            .unwrap_err();
         assert!(error.downcast_ref::<Refused>().is_some(), "{error}");
         // The committed proposal is the one pending, by its own file...
         let loaded = load(&sandbox.dirs).unwrap();
@@ -2273,9 +2776,14 @@ mod tests {
         assert_eq!(waiting.len(), 1);
         assert_eq!(waiting[0].path, repo_dir.join("shared-x.md"));
         // ...so rejecting it removes exactly that file, never the current node.
-        let outcome = reject(&sandbox.dirs, "shared-x").unwrap();
+        let outcome = sandbox.reject("shared-x").unwrap();
         assert_eq!(outcome.removed, vec![repo_dir.join("shared-x.md")]);
+        assert_eq!(
+            outcome.committed, outcome.removed,
+            "the history held it: its removal is committed"
+        );
         assert!(mine_file.is_file(), "the current knowledge is untouched");
+        assert!(load(&sandbox.dirs).unwrap().unreviewed.is_empty());
     }
 
     #[test]
@@ -2287,7 +2795,7 @@ mod tests {
             (Scope::Machine, "box"),
         ] {
             sandbox.propose(sandbox.proposal(scope, id)).unwrap();
-            accept(&sandbox.dirs, id, date("2026-09-24")).unwrap();
+            sandbox.accept(id, date("2026-09-24")).unwrap();
         }
         let loaded = load(&sandbox.dirs).unwrap();
         let shared = render_scopes(&loaded, &[], &[Scope::Repo]);

@@ -686,7 +686,7 @@ fn an_apply_that_fails_midway_can_be_undone() {
     fs::write(sandbox.dir.join("config/git/ignore"), "*.swp\n").unwrap();
     // Claude Code's folder cannot be written: apply fails at its instruction
     // file, after the ignore block is in git's global excludes.
-    knowledge_node(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
+    sandbox.accepted(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
     sandbox.agent_file(".claude/CLAUDE.md");
     let claude = sandbox.home().join(".claude");
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o555)).unwrap();
@@ -716,7 +716,8 @@ fn apply_writes_the_ignore_block_where_core_excludes_file_points() {
     assert!(!sandbox.dir.join("config/git/ignore").exists());
 }
 
-/// A current node of the home's own knowledge, as a person's accept leaves it.
+/// A current node of the home's own knowledge, written by hand: in no
+/// history, so no agent gets it.
 fn knowledge_node(dir: &Path, id: &str, kind: &str, body: &str) {
     fs::create_dir_all(dir).unwrap();
     fs::write(
@@ -730,6 +731,36 @@ fn knowledge_node(dir: &Path, id: &str, kind: &str, body: &str) {
 }
 
 impl Sandbox {
+    /// A current node of the home's own knowledge, as a person's accept
+    /// leaves it: written, and committed in the home, one commit.
+    fn accepted(&self, dir: &Path, id: &str, kind: &str, body: &str) {
+        knowledge_node(dir, id, kind, body);
+        let config = self.config();
+        if !config.join(".git").exists() {
+            self.git(&config, &["init", "-q"]);
+        }
+        let file = dir.join(format!("{id}.md"));
+        let named = file
+            .strip_prefix(&config)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        self.git(&config, &["add", "-A", "--", &named]);
+        self.git(
+            &config,
+            &[
+                "commit",
+                "-q",
+                "-m",
+                &format!("accept {id}"),
+                "--only",
+                "--",
+                &named,
+            ],
+        );
+    }
+
     /// The home's history, newest first: each commit's subject and body.
     fn history(&self) -> Vec<String> {
         let output = self.git_out(&self.config(), &["log", "--format=%B%x00"]);
@@ -769,14 +800,14 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
     sandbox.git(&opencode, &["init", "-q"]);
     fs::write(opencode.join("AGENTS.md"), "# opencode\n").unwrap();
     let mine = sandbox.config().join("mine");
-    knowledge_node(
+    sandbox.accepted(
         &mine,
         "code-is-rust",
         "decision",
         "Code is Rust\nor Elixir.",
     );
-    knowledge_node(&mine, "answer-first", "taste", "Answer first.");
-    knowledge_node(
+    sandbox.accepted(&mine, "answer-first", "taste", "Answer first.");
+    sandbox.accepted(
         &sandbox.config().join("machine"),
         "lima",
         "fact",
@@ -798,6 +829,9 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
     );
     let lines = "- decision: Code is Rust or Elixir.\n\
                  - taste: Answer first.\n- fact: Lima is here.\n<!-- ohjaa:knowledge end -->\n";
+    // The three decisions, a commit each.
+    let decided = sandbox.history().len();
+    assert_eq!(decided, 3);
 
     let output = sandbox.ohjaa(&["apply", "--dry-run"]);
     let (stdout, stderr) = text(&output);
@@ -812,7 +846,11 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
         );
     }
     assert_eq!(fs::read_to_string(&claude).unwrap(), claude_text);
-    assert!(sandbox.history().is_empty(), "a dry run commits nothing");
+    assert_eq!(
+        sandbox.history().len(),
+        decided,
+        "a dry run commits nothing"
+    );
 
     let output = sandbox.ohjaa(&["apply"]);
     let (stdout, stderr) = text(&output);
@@ -852,7 +890,7 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
         "# opencode\n"
     );
     let history = sandbox.history();
-    assert_eq!(history.len(), 1, "{history:#?}");
+    assert_eq!(history.len(), decided + 1, "{history:#?}");
     assert!(
         history[0].starts_with("apply: ")
             && history[0].contains(&format!(
@@ -872,12 +910,42 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
     // Applied again: nothing to change, and no commit.
     let output = sandbox.ohjaa(&["apply"]);
     assert!(text(&output).0.contains("nothing to change"), "{output:?}");
-    assert_eq!(sandbox.history().len(), 1);
+    assert_eq!(sandbox.history().len(), decided + 1);
 
-    // Knowledge changed by hand: the block is rewritten where it is.
+    // Knowledge written by hand: in no history, so no agent gets it. Apply
+    // names it, is not done (4), and commits nothing of it.
     knowledge_node(&mine, "short", "taste", "Short answers.");
     let output = sandbox.ohjaa(&["apply"]);
-    let (stdout, _) = text(&output);
+    let (stdout, stderr) = text(&output);
+    assert_eq!(output.status.code(), Some(4), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(&format!(
+            "ohjaa apply: not delivered as it is: {}: not in the home's history, so no agent \
+             gets it: decide it with `ohjaa review`, or remove the file",
+            mine.join("short.md").display()
+        )),
+        "{stdout}"
+    );
+    assert!(!fs::read_to_string(&claude)
+        .unwrap()
+        .contains("Short answers."));
+    assert_eq!(sandbox.history().len(), decided + 1, "nothing committed");
+    // Another change beside it: apply's commit holds its record, never the
+    // hand-written node.
+    sandbox.agent_file(".pi/agent/AGENTS.md");
+    let output = sandbox.ohjaa(&["apply"]);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let shown = sandbox.git(&sandbox.config(), &["show", "--stat", "--format=", "HEAD"]);
+    assert!(
+        shown.contains("applied.toml") && !shown.contains("short.md"),
+        "{shown}"
+    );
+    // Accepted, it is committed, and the block is rewritten where it is.
+    fs::remove_file(mine.join("short.md")).unwrap();
+    sandbox.accepted(&mine, "short", "taste", "Short answers.");
+    let output = sandbox.ohjaa(&["apply"]);
+    let (stdout, stderr) = text(&output);
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
     assert!(
         stdout.contains(&format!(
             "rewrote the knowledge block (4 nodes) in {}",
@@ -888,7 +956,7 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
     assert!(fs::read_to_string(&claude)
         .unwrap()
         .contains("- taste: Answer first.\n- taste: Short answers.\n"));
-    assert_eq!(sandbox.history().len(), 2);
+    assert_eq!(sandbox.history().len(), decided + 4);
 
     let tracked = sandbox.git(&sandbox.config(), &["ls-files"]);
     for file in ["mine/short.md", "applied.toml"] {
@@ -914,7 +982,7 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
         "# opencode\n"
     );
     let history = sandbox.history();
-    assert_eq!(history.len(), 3, "{history:#?}");
+    assert_eq!(history.len(), decided + 5, "{history:#?}");
     assert!(history[0].starts_with("apply --undo: "), "{history:#?}");
 }
 
@@ -925,7 +993,7 @@ fn apply_writes_the_knowledge_block_into_each_agents_own_file_and_undo_takes_it_
 fn the_homes_history_never_takes_a_stray_file() {
     let sandbox = Sandbox::new("strays");
     let config = sandbox.config();
-    knowledge_node(&config.join("mine"), "lima", "fact", "Lima is here.");
+    sandbox.accepted(&config.join("mine"), "lima", "fact", "Lima is here.");
     let strays = [
         ".DS_Store",
         "mine/.DS_Store",
@@ -997,7 +1065,7 @@ fn a_home_that_is_a_linked_worktree_keeps_its_allowlist_to_itself() {
             &config.to_string_lossy(),
         ],
     );
-    knowledge_node(&config.join("mine"), "lima", "fact", "Lima is here.");
+    sandbox.accepted(&config.join("mine"), "lima", "fact", "Lima is here.");
     // The person's own global excludes still keep out what they name: a merge
     // tool's `.orig` here.
     fs::create_dir_all(sandbox.dir.join("config/git")).unwrap();
@@ -1043,7 +1111,7 @@ fn a_home_that_is_a_linked_worktree_keeps_its_allowlist_to_itself() {
 #[test]
 fn a_commit_its_ohjaa_was_killed_in_holds_the_homes_lock_until_it_ends() {
     let sandbox = Sandbox::new("killed-commit");
-    knowledge_node(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
+    sandbox.accepted(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
     sandbox.apply();
     let config = sandbox.config();
     // The home's first commit after `hold` is made says it began, and waits
@@ -1121,7 +1189,7 @@ fn a_commit_its_ohjaa_was_killed_in_holds_the_homes_lock_until_it_ends() {
 #[test]
 fn nothing_the_homes_git_leaves_running_holds_the_homes_lock() {
     let sandbox = Sandbox::new("lingering");
-    knowledge_node(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
+    sandbox.accepted(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
     let linger = |name: &str| {
         format!("#!/bin/sh\ntouch \"$SANDBOX/ran-{name}\"\nsleep 15 >/dev/null 2>&1 &\nexit 1\n")
     };
@@ -1193,7 +1261,7 @@ fn nothing_the_homes_git_leaves_running_holds_the_homes_lock() {
 #[test]
 fn a_block_apply_did_not_write_is_left_as_the_persons() {
     let sandbox = Sandbox::new("theirs");
-    knowledge_node(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
+    sandbox.accepted(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
     let codex = sandbox.home().join(".codex/AGENTS.md");
     fs::create_dir_all(codex.parent().unwrap()).unwrap();
     let theirs = "# Codex\r\n<!-- ohjaa:knowledge begin: generated by `ohjaa brief --write`; edit \
@@ -1232,7 +1300,7 @@ fn a_block_apply_did_not_write_is_left_as_the_persons() {
 #[test]
 fn undo_takes_back_every_file_apply_wrote_a_block_into() {
     let sandbox = Sandbox::new("moved-folders");
-    knowledge_node(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
+    sandbox.accepted(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
     let claude = sandbox.home().join(".claude/CLAUDE.md");
     let opencode = sandbox.dir.join("config/opencode/AGENTS.md");
     let moved_claude = sandbox.dir.join("elsewhere/claude/CLAUDE.md");
@@ -1295,7 +1363,7 @@ fn undo_takes_back_every_file_apply_wrote_a_block_into() {
 fn a_file_named_two_ways_is_recorded_once_and_undone_exactly() {
     let sandbox = Sandbox::new("two-spellings");
     let mine = sandbox.config().join("mine");
-    knowledge_node(&mine, "rust", "decision", "Rust.");
+    sandbox.accepted(&mine, "rust", "decision", "Rust.");
     let real = sandbox.home().join("real-claude");
     fs::create_dir_all(&real).unwrap();
     std::os::unix::fs::symlink(&real, sandbox.home().join(".claude")).unwrap();
@@ -1304,7 +1372,7 @@ fn a_file_named_two_ways_is_recorded_once_and_undone_exactly() {
     let output = sandbox.ohjaa(&["apply"]);
     let (stdout, stderr) = text(&output);
     assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
-    knowledge_node(&mine, "lima", "fact", "Lima is here.");
+    sandbox.accepted(&mine, "lima", "fact", "Lima is here.");
     let output = sandbox
         .command("ohjaa", &sandbox.dir)
         .env("CLAUDE_CONFIG_DIR", &real)
@@ -1339,7 +1407,7 @@ fn a_file_named_two_ways_is_recorded_once_and_undone_exactly() {
 #[test]
 fn one_broken_agent_file_is_skipped_and_the_rest_is_applied() {
     let sandbox = Sandbox::new("broken-file");
-    knowledge_node(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
+    sandbox.accepted(&sandbox.config().join("mine"), "rust", "decision", "Rust.");
     let claude = sandbox.home().join(".claude/CLAUDE.md");
     let pi = sandbox.home().join(".pi/agent/AGENTS.md");
     let block =
@@ -1369,6 +1437,7 @@ fn one_broken_agent_file_is_skipped_and_the_rest_is_applied() {
         .unwrap()
         .contains("- decision: Rust.\n"));
     let history = sandbox.history();
+    let applied = history.len();
     assert!(
         history[0].starts_with("apply: ")
             && history[0].contains("1 agent file not written")
@@ -1387,7 +1456,7 @@ fn one_broken_agent_file_is_skipped_and_the_rest_is_applied() {
             "{args:?}: {stdout}"
         );
     }
-    assert_eq!(sandbox.history().len(), 1, "nothing more to commit");
+    assert_eq!(sandbox.history().len(), applied, "nothing more to commit");
     let output = sandbox.ohjaa(&["doctor"]);
     let (stdout, stderr) = text(&output);
     assert_eq!(output.status.code(), Some(4), "{stdout}{stderr}");
@@ -1541,6 +1610,8 @@ fn every_command_stays_within_its_git_budget() {
     );
     assert!(!started(&starts, "maintenance"), "{starts:#?}");
     budget("ohjaa apply (first run)", starts.len(), 1 + 3);
+    // apply with nothing to change: git's global config, once, and what the
+    // home's history holds (`status`), once.
     let (starts, output) = sandbox.git_starts(&mut ohjaa_here(&["apply"]));
     assert!(
         text(&output).0.contains("nothing to change"),
@@ -1548,23 +1619,26 @@ fn every_command_stays_within_its_git_budget() {
         text(&output).0
     );
     assert!(started(&starts, "--global"), "{starts:#?}");
-    budget("ohjaa apply (no change)", starts.len(), 1);
+    assert!(started(&starts, "status"), "{starts:#?}");
+    budget("ohjaa apply (no change)", starts.len(), 2);
 
-    // doctor: git's global config, once; no clone is read.
+    // doctor: the same two; no clone is read.
     let (starts, output) = sandbox.git_starts(&mut ohjaa_here(&["doctor"]));
     let (stdout, _) = text(&output);
     assert!(stdout.contains("ohjaa doctor: healthy"), "{stdout}");
     assert!(started(&starts, "--global"), "{starts:#?}");
-    budget("ohjaa doctor", starts.len(), 1);
+    assert!(started(&starts, "status"), "{starts:#?}");
+    budget("ohjaa doctor", starts.len(), 2);
 
-    // brief in a clone: the repository's root, asked once, and no clone read
-    // beyond it.
+    // brief in a clone: what the home's history holds, once; the repository
+    // is found from its layout, and no clone is read beyond it.
     let (starts, output) = sandbox.git_starts(sandbox.command("ohjaa", &widget).arg("brief"));
     let (stdout, stderr) = text(&output);
     assert!(
         stdout.contains("No knowledge recorded yet"),
         "{stdout}{stderr}"
     );
+    assert!(started(&starts, "status"), "{starts:#?}");
     budget("ohjaa brief", starts.len(), 1);
 
     let over: Vec<_> = report
