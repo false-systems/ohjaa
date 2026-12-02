@@ -603,7 +603,8 @@ Accepted knowledge is in the home, never in the state folder. An ohjaa
 before this one kept accepted repo knowledge in the state folder's
 `lessons/<clone>/`, which this one does not read: to keep it, move each
 `lessons/<clone>/` folder into the home's `lessons/`, then commit it there
-(`git -C ~/.config/ohjaa add lessons && git -C ~/.config/ohjaa commit`).
+(`git -C ~/.config/ohjaa add -f lessons && git -C ~/.config/ohjaa commit`:
+`-f`, since an earlier home's allowlist may not let `lessons/` in yet).
 
 ### Few git processes
 
