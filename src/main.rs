@@ -339,7 +339,8 @@ const DECIDE_EXIT: &str = concat!(
     "  2  wrong usage: an argument that is not what it names\n",
     "  3  refused: not at an interactive terminal, or the result would not hold together\n",
     "  4  decided, but not committed in the home, so not in effect: agents get what\n     \
-       the home's history holds, and `ohjaa review` decides it again"
+       the home's history holds, and `ohjaa review` decides it again; or not decided:\n     \
+       a file at its destination waits for a decision of its own, or cannot be read"
 );
 
 fn git(args: &[&str], cwd: Option<&Path>) -> Result<String> {
@@ -1624,6 +1625,8 @@ fn main() {
                 REFUSED
             } else if is(|cause| cause.is::<Usage>()) {
                 USAGE
+            } else if is(|cause| cause.is::<knowledge::NotDone>()) {
+                INCOMPLETE
             } else {
                 1
             });

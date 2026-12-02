@@ -206,6 +206,20 @@ fn refuse<T>(reason: String) -> Result<T> {
     Err(Refused(reason).into())
 }
 
+/// A decision not made because something in its way cannot be decided by
+/// it: a file at its destination that cannot be read, or that waits for a
+/// decision of its own. Exit code 4, done in part: nothing was written.
+#[derive(Debug)]
+pub struct NotDone(pub String);
+
+impl std::fmt::Display for NotDone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotDone {}
+
 /// A node file that is not as its history holds it: written or edited by
 /// hand, or by a decision whose commit failed. It reaches no agent (what the
 /// history holds of it does) until a person decides it, or it is undone.
@@ -1590,9 +1604,37 @@ pub fn accept(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
     check_fits(&loaded, pending.scope, &node, &replaced, &[])?;
 
     let dir = target_dir(dirs, pending.scope, pending.repo.as_deref())?;
+    let path = dir.join(format!("{}.md", node.id));
+    // What is at the destination is never written over, unless it is the
+    // very file decided: one that waits for a decision of its own, or that
+    // cannot be read, stops this one (not done); one the history holds is
+    // knowledge that exists (refused).
+    if path != pending.path {
+        let not_done = |what: String| -> Result<Outcome> {
+            Err(NotDone(format!(
+                "`{id}` is not accepted, and nothing is written: {}: {what}",
+                path.display()
+            ))
+            .into())
+        };
+        if let Some(edit) = loaded.unreviewed.iter().find(|edit| edit.path == path) {
+            return not_done(edit.describe(&dirs.home));
+        }
+        if let Some(broken) = loaded.broken.iter().find(|broken| broken.path == path) {
+            return not_done(format!(
+                "cannot be read as a node ({}): fix or remove it first",
+                broken.reason
+            ));
+        }
+        if loaded.files.contains(&path) {
+            return refuse(format!(
+                "`{id}` is not accepted: {} holds a node of that id already",
+                path.display()
+            ));
+        }
+    }
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let mut outcome = Outcome::default();
-    let path = dir.join(format!("{}.md", node.id));
     write_atomic(&path, &fk::to_text(&node))?;
     outcome.written.push(path.clone());
     for (old, old_path) in replaced.iter().zip(replaced_files) {
@@ -2444,6 +2486,43 @@ mod tests {
         let loaded = load(&sandbox.dirs).unwrap();
         assert!(fk::validate_set(&loaded.nodes).is_empty());
         assert_eq!(loaded.unreviewed.len(), 1, "it still waits");
+    }
+
+    /// Accepting never writes over what waits at its destination: a file
+    /// there that cannot be read, or one the history does not hold, is
+    /// named, and the decision is not made (not done: exit 4).
+    #[test]
+    fn accept_never_writes_over_an_undecided_or_unreadable_file_at_its_destination() {
+        let sandbox = Sandbox::new("destination");
+        for id in ["over-unreadable", "over-retired-edit"] {
+            sandbox.propose(sandbox.proposal(Scope::Mine, id)).unwrap();
+        }
+        std::fs::create_dir_all(&sandbox.dirs.mine).unwrap();
+        // A file that cannot be read, never committed.
+        let unreadable = sandbox.dirs.mine.join("over-unreadable.md");
+        std::fs::write(&unreadable, "not a node\n").unwrap();
+        // A file of that id whose own id is another: no node of that name.
+        let other = sandbox.dirs.mine.join("over-retired-edit.md");
+        std::fs::write(&other, "+++\nid = \"another\"\n+++\nx\n").unwrap();
+        for (id, file) in [
+            ("over-unreadable", &unreadable),
+            ("over-retired-edit", &other),
+        ] {
+            let before = std::fs::read_to_string(file).unwrap();
+            let error = sandbox.accept(id, date("2026-09-25")).unwrap_err();
+            assert!(error.downcast_ref::<NotDone>().is_some(), "{id}: {error:#}");
+            assert!(
+                format!("{error:#}").contains(&file.display().to_string()),
+                "{error:#}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(file).unwrap(),
+                before,
+                "never overwritten"
+            );
+        }
+        let (waiting, _) = pending(&sandbox.dirs, &load(&sandbox.dirs).unwrap()).unwrap();
+        assert_eq!(waiting.len(), 2, "both still wait");
     }
 
     #[test]
