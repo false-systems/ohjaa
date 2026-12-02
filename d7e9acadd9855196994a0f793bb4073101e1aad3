@@ -1,0 +1,43 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "d7e9acadd9855196994a0f793bb4073101e1aad3",
+  "head": "01a6ca3d5358ca9ab0e266d362fa5f901fd20f44",
+  "base": "226f59e7ae8c61a4b40f9eb51968315e536a59f8",
+  "level": "blocking",
+  "findings": [
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:470 — A failed directory metadata lookup is treated as “not a directory,” so `review` and `check` can silently omit a repository’s lessons and report a complete scan."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1409 — If a nested clone’s `.git` directory remains after its `HEAD` disappears, the proposal lookup can assign its pending lessons to the enclosing repository and accept them there."
+    },
+    {
+      "level": "blocking",
+      "text": "src/knowledge.rs:1760 — Accept and reject by ID discard read failures, so an unreadable local item can cause the command to decide a same-ID lesson in another repository."
+    },
+    {
+      "level": "blocking",
+      "text": "src/word_diff.rs:106 — Inserting an entry into an ordered field can hide its position, so changing `[a, b]` to `[a, x, b]` looks identical to appending `x`."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796221426,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.13.1/bin/node",
+      "sha256": "a56388d53be92f39c69f60e25f18ef2d6c84b9692c67ac03fe4f9f208c40c208"
+    }
+  }
+}
