@@ -1872,6 +1872,177 @@ fn only_what_the_homes_history_holds_reaches_an_agent() {
     fixture.cleanup();
 }
 
+/// A path as the home and the state folder name a clone's folder.
+fn encoded(path: &Path) -> String {
+    path.to_string_lossy()
+        .trim_start_matches('/')
+        .replace('%', "%25")
+        .replace('/', "%2F")
+}
+
+/// A current lesson as a hand writes one, outside any decision.
+fn hand_written(id: &str, body: &str) -> String {
+    format!(
+        "+++\nid = \"{id}\"\nkind = \"lesson\"\nstatus = \"current\"\nas_of = 2026-09-20\n\
+         origin = [\"a test\"]\n+++\n{body}\n"
+    )
+}
+
+/// What waits for a decision is seen from any folder: the proposals of
+/// every scope, and every repository's lessons a hand changed or wrote,
+/// each labelled with its repository, and one of a clone that is gone
+/// still listed, saying so. Inside a repository its own come first. `check`
+/// counts and names the same items, from any folder.
+#[test]
+fn review_and_check_show_what_waits_in_every_repository_from_any_folder() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("everywhere");
+    let alpha = fixture.make_git_repo("alpha");
+    let beta = fixture.make_git_repo("beta");
+    fixture.repo_node(&alpha, "alpha-builds", "lesson", "Alpha builds in the VM.");
+    fixture.repo_node(&beta, "beta-docs", "lesson", "Beta docs live in docs.");
+    // Changed and written by hand, none by a decision.
+    for (repo, id, body) in [
+        (&alpha, "alpha-builds", "Alpha builds in the guest."),
+        (&alpha, "alpha-new", "Alpha has a new rule."),
+        (&beta, "beta-docs", "Beta docs live in the wiki."),
+    ] {
+        fs::write(
+            fixture.lessons_of(repo).join(format!("{id}.md")),
+            hand_written(id, body),
+        )
+        .unwrap();
+    }
+    // A clone gone since, once inside alpha's folder: its folder of lessons
+    // and a proposal name it, never alpha.
+    let root = fs::canonicalize(&fixture.dir).unwrap();
+    let gone = root.join("alpha/gone/.git");
+    let gone_lessons = fixture.home_dir().join("lessons").join(encoded(&gone));
+    fs::create_dir_all(&gone_lessons).unwrap();
+    fs::write(
+        gone_lessons.join("gone-rule.md"),
+        hand_written("gone-rule", "A rule of a gone clone."),
+    )
+    .unwrap();
+    waiting_proposal(
+        &fixture
+            .dir
+            .join("state/ohjaa/proposals/repo")
+            .join(encoded(&gone)),
+        "gone-proposal",
+        "A lesson for a gone clone.",
+    );
+    // Proposed the usual way, from outside every repository.
+    for args in [
+        &["--scope", "repo", "--repo", beta.to_str().unwrap()][..],
+        &["--scope", "mine"][..],
+    ] {
+        let id = if args[1] == "repo" {
+            "beta-proposal"
+        } else {
+            "mine-proposal"
+        };
+        let (stdout, stderr, code) = output_of(
+            fixture
+                .ohjaa_in(&fixture.dir)
+                .arg("propose")
+                .args(args)
+                .args(["--id", id, "--kind", "lesson", "--origin", "a test"])
+                .arg("A proposal."),
+        );
+        assert_eq!(code, Some(0), "{id}: {stdout}{stderr}");
+    }
+    let of = |repo: &Path| {
+        format!(
+            "[lesson · repo · {}]",
+            fs::canonicalize(repo).unwrap().display()
+        )
+    };
+    let gone_label = format!(
+        "[lesson · repo · {} (no repository here now)]",
+        root.join("alpha/gone").display()
+    );
+    let items = [
+        ("alpha-builds", of(&alpha)),
+        ("alpha-new", of(&alpha)),
+        ("beta-docs", of(&beta)),
+        ("beta-proposal", of(&beta)),
+        ("mine-proposal", "[lesson · mine]".to_owned()),
+        ("gone-rule", gone_label.clone()),
+        ("gone-proposal", gone_label),
+    ];
+
+    let (outside, stderr, code) =
+        output_of(fixture.ohjaa_in(&fixture.dir).args(["review", "--list"]));
+    assert_eq!(code, Some(0), "{outside}{stderr}");
+    for (id, label) in &items {
+        assert!(
+            outside.contains(&format!("\n{id}  {label}\n")),
+            "{id} {label}: {outside}"
+        );
+    }
+    assert!(outside.contains("\n7 waiting;"), "{outside}");
+
+    // Inside a repository, its own first, then the rest.
+    let (inside, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["review", "--list"])
+            .current_dir(&beta),
+    );
+    assert_eq!(code, Some(0), "{inside}{stderr}");
+    let at = |id: &str| {
+        inside
+            .find(&format!("\n{id}  ["))
+            .unwrap_or_else(|| panic!("{id}: {inside}"))
+    };
+    let first_other = ["alpha-builds", "alpha-new", "mine-proposal", "gone-rule"]
+        .map(at)
+        .into_iter()
+        .chain([at("gone-proposal")])
+        .min()
+        .unwrap();
+    assert!(
+        at("beta-docs") < first_other && at("beta-proposal") < first_other,
+        "{inside}"
+    );
+    assert!(inside.contains("\n7 waiting;"), "{inside}");
+
+    // check counts and names the same, wherever it runs.
+    for cwd in [&fixture.dir, &beta] {
+        let (stdout, stderr, code) = output_of(fixture.ohjaa_in(cwd).arg("check"));
+        // A file no decision made, in any repository's lessons: not
+        // delivered as it is.
+        assert_eq!(code, Some(4), "{}: {stdout}{stderr}", cwd.display());
+        assert!(
+            stdout.contains(", 7 waiting for a decision,"),
+            "{}: {stdout}{stderr}",
+            cwd.display()
+        );
+        for (id, label) in &items {
+            assert!(
+                stdout.contains(&format!("\nwaiting  {id}  {label}\n")),
+                "{} {id}: {stdout}",
+                cwd.display()
+            );
+        }
+        // Each hand edit is named for what it is, with its repository.
+        let alpha_new = fixture.lessons_of(&alpha).join("alpha-new.md");
+        assert!(
+            stdout.contains(&format!(
+                "edit     {} (lesson of {}): not in the home's history",
+                alpha_new.display(),
+                fs::canonicalize(&alpha).unwrap().display()
+            )),
+            "{}: {stdout}",
+            cwd.display()
+        );
+    }
+    fixture.cleanup();
+}
+
 /// A node that cannot be read is never shown as fine: every command that
 /// reads the knowledge names it, and none says it is done or healthy (exit
 /// 4; check, whose job it is, counts it an error, exit 1).

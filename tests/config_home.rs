@@ -1581,7 +1581,7 @@ fn every_command_stays_within_its_git_budget() {
             (".toimija/repo.yaml", "repo:\n  name: widget\n"),
         ],
     );
-    sandbox.repo("other", "free", &[]);
+    let (free, _) = sandbox.repo("other", "free", &[]);
     let mut report = Vec::new();
     let mut budget = |what: &str, starts: usize, at_most: usize| {
         eprintln!("{what:<44} {starts} git processes (budget {at_most})");
@@ -1640,6 +1640,47 @@ fn every_command_stays_within_its_git_budget() {
     );
     assert!(started(&starts, "cat-file"), "{starts:#?}");
     budget("ohjaa brief", starts.len(), 1);
+
+    // review --list and check: every repository's lessons, and what the
+    // home's history holds of them, read at once, never once a repository.
+    // Outside every repository, where it runs is asked of git once too, as
+    // no layout says.
+    for repo in [&widget, &free] {
+        let name = repo.join(".git").to_string_lossy().replace('/', "%2F");
+        let lessons = sandbox
+            .config()
+            .join("lessons")
+            .join(name.trim_start_matches("%2F"));
+        sandbox.accepted(&lessons, "a-lesson", "lesson", "As decided.");
+        knowledge_node(&lessons, "a-lesson", "lesson", "As a hand wrote it.");
+    }
+    for (cwd, args, what, at_most) in [
+        (
+            &sandbox.dir,
+            &["review", "--list"][..],
+            "ohjaa review --list (outside)",
+            1 + 1,
+        ),
+        (&sandbox.dir, &["check"][..], "ohjaa check (outside)", 1 + 1),
+        (
+            &widget,
+            &["review", "--list"][..],
+            "ohjaa review --list (in a clone)",
+            1,
+        ),
+        (&widget, &["check"][..], "ohjaa check (in a clone)", 1),
+    ] {
+        let (starts, output) = sandbox.git_starts(sandbox.command("ohjaa", cwd).args(args));
+        let (stdout, stderr) = text(&output);
+        for repo in [&widget, &free] {
+            assert!(
+                stdout.contains(&format!("a-lesson  [lesson · repo · {}]", repo.display())),
+                "{what}: {stdout}{stderr}"
+            );
+        }
+        assert!(started(&starts, "cat-file"), "{starts:#?}");
+        budget(what, starts.len(), at_most);
+    }
 
     let over: Vec<_> = report
         .iter()

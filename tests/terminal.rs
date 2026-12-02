@@ -532,9 +532,18 @@ impl Terminal {
     /// `ohjaa review` at the shell, each of `answers` given at its card in
     /// turn: its exit status and all it said.
     fn review(&mut self, answers: &[&str]) -> (Option<i32>, String) {
+        self.review_from(None, answers)
+    }
+
+    /// [`Terminal::review`], run in the folder `from` when one is given.
+    fn review_from(&mut self, from: Option<&Path>, answers: &[&str]) -> (Option<i32>, String) {
         static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(500);
         let n = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.type_line(&format!("ohjaa review; echo \"STATUS-$?-END$(({n}*1))\""));
+        let review = match from {
+            Some(dir) => format!("(cd '{}' && ohjaa review)", dir.display()),
+            None => "ohjaa review".to_owned(),
+        };
+        self.type_line(&format!("{review}; echo \"STATUS-$?-END$(({n}*1))\""));
         let start = self.mark;
         for answer in answers {
             assert!(self.expect("[a]ccept", 15), "{}", self.report());
@@ -967,4 +976,140 @@ fn a_lesson_proposed_in_a_worktree_removed_before_it_is_accepted_is_the_clones()
         said.contains("repo     current    lesson    builds-in-lima"),
         "the clone's own lesson: {said}"
     );
+}
+
+/// A repository's lesson changed by hand waits for `ohjaa review` and
+/// `ohjaa accept` wherever they run, and deciding it from another folder is
+/// what deciding it in its repository is: the same file, the same commit.
+#[test]
+fn a_lesson_changed_by_hand_is_decided_from_any_folder_as_in_its_repository() {
+    let Some(mut tty) = Terminal::new("decide-anywhere") else {
+        return;
+    };
+    let home = tty.dir.join("home");
+    fs::write(
+        home.join("gitconfig"),
+        "[user]\n\tname = A Person\n\temail = person@example.invalid\n",
+    )
+    .unwrap();
+    let work = tty.dir.join("work");
+    let ids = ["cli-rule", "inside-rule", "outside-rule", "undone-rule"];
+    for id in ids {
+        let (code, said) = tty.run(&format!(
+            "ohjaa propose --scope repo --id {id} --kind lesson --origin 'a correction' \
+             Rule {id} as decided. && ohjaa accept {id}"
+        ));
+        assert_eq!(code, Some(0), "{said}");
+    }
+    let config = tty.config();
+    let lessons_of = |repo: &Path| {
+        let clone = repo.join(".git").to_string_lossy().into_owned();
+        config.join("lessons").join(
+            clone
+                .trim_start_matches('/')
+                .replace('%', "%25")
+                .replace('/', "%2F"),
+        )
+    };
+    let lessons = lessons_of(&work);
+    let file = |id: &str| lessons.join(format!("{id}.md"));
+    let decided = fs::read_to_string(file("undone-rule")).unwrap();
+    for id in ids {
+        let text = fs::read_to_string(file(id)).unwrap();
+        fs::write(file(id), text.replace("as decided.", "as a hand wrote it.")).unwrap();
+    }
+
+    // From the home folder, by its id; in the repository, by review; from
+    // the home folder again, by review.
+    let (code, said) = tty.run(&format!(
+        "(cd '{}' && ohjaa accept cli-rule)",
+        home.display()
+    ));
+    assert_eq!(code, Some(0), "{said}");
+    let (code, said) = tty.review(&["a", "q"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("Accepted: Inside rule"),
+        "its own first: {said}"
+    );
+    let (code, said) = tty.review_from(Some(&home), &["a", "r"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains(&format!("Repository: {}", work.display())),
+        "{said}"
+    );
+    assert!(said.contains("Accepted: Outside rule"), "{said}");
+    assert!(said.contains("Rejected: Undone rule"), "{said}");
+    assert!(said.contains("0 still waiting"), "{said}");
+
+    // Each commit as `git show` gives it, its own id taken out.
+    let shown = |at: usize, id: &str| {
+        let output = Command::new("git")
+            .args([
+                "show",
+                "--name-status",
+                "--format=%B",
+                &format!("HEAD~{at}"),
+            ])
+            .current_dir(tty.config())
+            .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).replace(id, "<id>")
+    };
+    assert_eq!(tty.history().len(), ids.len() * 2);
+    let named = format!(
+        "\nM\tlessons/{}/<id>.md",
+        lessons.file_name().unwrap().to_string_lossy()
+    );
+    let inside = shown(2, "inside-rule");
+    assert!(
+        inside.starts_with(&format!(
+            "accept <id>: Rule <id> as a hand wrote it.\n\nlesson, repo {}: current as of ",
+            work.display()
+        )) && inside.contains(&named),
+        "{inside}"
+    );
+    assert_eq!(
+        shown(1, "outside-rule"),
+        inside,
+        "by review, from the home folder"
+    );
+    assert_eq!(
+        shown(3, "cli-rule"),
+        inside,
+        "by its id, from the home folder"
+    );
+    // Put back as the history holds it: the commit changes no file.
+    let undone = shown(0, "undone-rule");
+    assert!(
+        undone.starts_with(&format!(
+            "reject <id>: Rule <id> as a hand wrote it.\n\nlesson, repo {}: ",
+            work.display()
+        )),
+        "{undone}"
+    );
+    assert_eq!(fs::read_to_string(file("undone-rule")).unwrap(), decided);
+
+    // Two repositories' lessons of one id, both changed by hand: review,
+    // from the home folder, decides each card's own file.
+    let second = tty.dir.join("second");
+    fs::create_dir_all(&second).unwrap();
+    git(&second, &["init", "-q", "-b", "main"], &home);
+    for repo in [&work, &second] {
+        let (code, said) = tty.run(&format!(
+            "(cd '{}' && ohjaa propose --scope repo --id shared-rule --kind lesson \
+             --origin 'a correction' Shared as decided. && ohjaa accept shared-rule)",
+            repo.display()
+        ));
+        assert_eq!(code, Some(0), "{said}");
+        let shared = lessons_of(repo).join("shared-rule.md");
+        let text = fs::read_to_string(&shared).unwrap();
+        fs::write(&shared, text.replace("as decided.", "as a hand wrote it.")).unwrap();
+    }
+    let (code, said) = tty.review_from(Some(&home), &["a", "a"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(said.matches("Accepted: Shared rule").count(), 2, "{said}");
+    assert!(said.contains("0 still waiting"), "{said}");
 }
