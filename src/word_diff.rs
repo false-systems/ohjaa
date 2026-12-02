@@ -70,25 +70,64 @@ pub fn node_changes(held: &Node, now: &Node, color: bool) -> Vec<String> {
         lines.push(text);
     }
     for (name, old, new) in fields {
-        let gone = old
-            .iter()
-            .filter(|value| !new.contains(value))
-            .map(|value| mark(Op::Gone, value, color));
-        let came = new
-            .iter()
-            .filter(|value| !old.contains(value))
-            .map(|value| mark(Op::Came, value, color));
-        let changed: Vec<String> = gone.chain(came).collect();
-        if !changed.is_empty() {
-            lines.push(format!("{name}: {}", changed.join(" ")));
+        if let Some(changed) = values_changed(&old, &new, color) {
+            lines.push(format!("{name}: {changed}"));
         }
     }
     lines
 }
 
+/// A field's values as the history holds them (`old`) against the file's
+/// (`new`): each removed, then each added, counting repeats; or both lists
+/// whole when the values both hold changed their order. `None` when they
+/// are the same.
+fn values_changed(old: &[String], new: &[String], color: bool) -> Option<String> {
+    if old == new {
+        return None;
+    }
+    let mut matched = vec![false; new.len()];
+    let mut kept_old = Vec::new();
+    let mut gone = Vec::new();
+    for value in old {
+        match (0..new.len()).find(|at| !matched[*at] && new[*at] == *value) {
+            Some(at) => {
+                matched[at] = true;
+                kept_old.push(value);
+            }
+            None => gone.push(value),
+        }
+    }
+    let kept_new: Vec<&String> = new
+        .iter()
+        .zip(&matched)
+        .filter(|(_, m)| **m)
+        .map(|(v, _)| v)
+        .collect();
+    if kept_old != kept_new {
+        return Some(format!(
+            "{} {}",
+            mark(Op::Gone, &old.join(", "), color),
+            mark(Op::Came, &new.join(", "), color)
+        ));
+    }
+    let came = new
+        .iter()
+        .zip(&matched)
+        .filter(|(_, m)| !**m)
+        .map(|(v, _)| v);
+    let said: Vec<String> = gone
+        .into_iter()
+        .map(|value| mark(Op::Gone, value, color))
+        .chain(came.map(|value| mark(Op::Came, value, color)))
+        .collect();
+    Some(said.join(" "))
+}
+
 /// `old` against `new`, word by word, each change with [`CONTEXT`] words
-/// around it; an empty string when they hold the same words. Line breaks
-/// are kept; other spacing is not compared.
+/// around it; an empty string when they hold the same words, spaced the
+/// same. Line breaks are kept, and so is spacing other than one space
+/// between two words (indentation, two spaces, a tab), which goes with the
+/// word after it; spacing at the end of a line is not compared.
 pub fn words(old: &str, new: &str, color: bool) -> String {
     let (old, new) = (tokens(old), tokens(new));
     render(&compare(&old, &new), color)
@@ -101,14 +140,28 @@ enum Op {
     Came,
 }
 
-/// `text` as its words, with each line break a token of its own (`\n`).
+/// `text` as its words, each with the spacing before it unless that is one
+/// space after another word, and each line break a token of its own (`\n`).
 fn tokens(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     for (at, line) in text.split('\n').enumerate() {
         if at > 0 {
             out.push("\n");
         }
-        out.extend(line.split_whitespace());
+        let mut from = 0;
+        while let Some(start) = line[from..].find(|c: char| !c.is_whitespace()) {
+            let start = from + start;
+            let end = line[start..]
+                .find(char::is_whitespace)
+                .map_or(line.len(), |end| start + end);
+            let plain = &line[from..start] == " " && from > 0 || start == from;
+            out.push(if plain {
+                &line[start..end]
+            } else {
+                &line[from..end]
+            });
+            from = end;
+        }
     }
     out
 }
@@ -194,22 +247,29 @@ fn render(ops: &[(Op, &str)], color: bool) -> String {
         return String::new();
     }
     let word = |at: usize| ops[at].1 != "\n";
-    let mut shown = vec![false; ops.len()];
+    // Where each word is, so each change finds its context at once, and
+    // each stretch shown is marked at its ends: linear in the words.
+    let words: Vec<usize> = (0..ops.len()).filter(|at| word(*at)).collect();
+    let mut ends = vec![0i64; ops.len() + 1];
     for at in (0..ops.len()).filter(|at| ops[*at].0 != Op::Same) {
-        shown[at] = true;
-        let (mut before, mut words) = (at, 0);
-        while before > 0 && words < CONTEXT {
-            before -= 1;
-            shown[before] = true;
-            words += usize::from(word(before));
-        }
-        let (mut after, mut words) = (at, 0);
-        while after + 1 < ops.len() && words < CONTEXT {
-            after += 1;
-            shown[after] = true;
-            words += usize::from(word(after));
-        }
+        let before = words.partition_point(|word| *word < at);
+        let from = before.checked_sub(CONTEXT).map_or(0, |first| words[first]);
+        let after = words.partition_point(|word| *word <= at);
+        let to = words
+            .get(after + CONTEXT - 1)
+            .copied()
+            .unwrap_or(ops.len() - 1);
+        ends[from] += 1;
+        ends[to + 1] -= 1;
     }
+    let mut open = 0;
+    let mut shown: Vec<bool> = ends[..ops.len()]
+        .iter()
+        .map(|end| {
+            open += end;
+            open > 0
+        })
+        .collect();
     let mut at = 0;
     while at < ops.len() {
         let gap = at;
@@ -256,6 +316,11 @@ struct Out {
     fresh: bool,
 }
 
+/// Whether `token` carries the spacing before it ([`tokens`]).
+fn spaced(token: &str) -> bool {
+    token.starts_with(char::is_whitespace) && token != "\n"
+}
+
 impl Out {
     fn token(&mut self, token: &str) {
         if token == "\n" {
@@ -263,7 +328,7 @@ impl Out {
             self.fresh = true;
             return;
         }
-        if !self.fresh && !self.text.is_empty() {
+        if !self.fresh && !self.text.is_empty() && !spaced(token) {
             self.text.push(' ');
         }
         self.text.push_str(token);
@@ -271,7 +336,11 @@ impl Out {
     }
 
     fn marked(&mut self, op: Op, run: &[&str], glued: bool, color: bool) {
-        if !self.fresh && !glued && !self.text.is_empty() {
+        // Spacing the run carries, or a line break, needs none before it.
+        let first_spaced = run
+            .first()
+            .is_some_and(|token| spaced(token) || *token == "\n");
+        if !self.fresh && !glued && !self.text.is_empty() && !first_spaced {
             self.text.push(' ');
         }
         let mut inner = Out {
@@ -326,7 +395,7 @@ mod tests {
             words("Keep it very short.", "Keep it short.", false),
             "Keep it [-very-] short."
         );
-        assert_eq!(words("Same words.", "Same   words.", false), "");
+        assert_eq!(words("Same words.", "Same words.", false), "");
     }
 
     #[test]
@@ -335,8 +404,41 @@ mod tests {
         let new = "Run the checks:\n  cargo test --all\n  cargo fmt\nThen push.";
         assert_eq!(
             words(old, new, false),
-            "Run the checks:\ncargo test {+--all+}\ncargo fmt\nThen push."
+            "Run the checks:\n  cargo test {+--all+}\n  cargo fmt\nThen push."
         );
+    }
+
+    /// Spacing a single space does not make is part of what is compared:
+    /// indentation, and spaces inside a literal, are said when they change.
+    #[test]
+    fn indentation_and_spacing_inside_a_literal_are_said() {
+        assert_eq!(
+            words("Run:\n  cargo test", "Run:\n    cargo test", false),
+            "Run:\n[-  cargo-]{+    cargo+} test"
+        );
+        assert_eq!(
+            words("Say `a  b` here.", "Say `a b` here.", false),
+            "Say `a[-  b`-]{+b`+} here."
+        );
+        assert_eq!(
+            words("Same words.", "Same   words.", false),
+            "Same [-words.-]{+   words.+}"
+        );
+    }
+
+    /// A change of thousands of blank lines is said in time linear in its
+    /// length, never once a line for each line.
+    #[test]
+    fn many_blank_lines_are_said_without_rescanning_them() {
+        let blank = "\n".repeat(200_000);
+        let started = std::time::Instant::now();
+        let said = words("a b", &format!("a{blank}b"), false);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(said.starts_with("a{+\n\n"), "{:?}", &said[..10]);
     }
 
     #[test]
@@ -405,5 +507,22 @@ mod tests {
             ]
         );
         assert!(node_changes(&held, &held, false).is_empty());
+    }
+
+    /// A list whose order or repeats changed is said whole, as it was and
+    /// as it is: accepting the edit keeps that order.
+    #[test]
+    fn a_list_reordered_or_repeated_is_said() {
+        let held = node("rule", "supersedes = [\"one\", \"two\"]\n", "A rule.");
+        let mut now = held.clone();
+        now.supersedes = vec!["two".to_owned(), "one".to_owned()];
+        now.origin = vec!["a test".to_owned(), "a test".to_owned()];
+        assert_eq!(
+            node_changes(&held, &now, false),
+            [
+                "origin: {+a test+}",
+                "supersedes: [-one, two-] {+two, one+}",
+            ]
+        );
     }
 }

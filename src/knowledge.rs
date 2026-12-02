@@ -320,9 +320,11 @@ pub struct Loaded {
     /// Every other repository's lessons the home keeps, read only by
     /// [`load_everywhere`], for what waits there for a decision.
     pub elsewhere: Vec<Elsewhere>,
-    /// What [`load_everywhere`] could not list of them, and why: whether
-    /// something there waits cannot be told.
+    /// What [`load_everywhere`] could not list or read of them, and why:
+    /// whether something there waits cannot be told.
     pub elsewhere_broken: Vec<Broken>,
+    /// The clone the command runs in, when it runs in one.
+    pub own: Option<PathBuf>,
 }
 
 /// The accepted lessons of a repository other than the one a command runs
@@ -336,6 +338,8 @@ pub struct Elsewhere {
     pub clone: PathBuf,
     /// Their folder in the home, `lessons/<clone>/`.
     pub folder: PathBuf,
+    /// Every node the history holds there.
+    pub nodes: Vec<Located>,
     /// The nodes the history holds there as proposed, each with its file.
     pub proposed: Vec<(Node, PathBuf)>,
     /// Their files not as the history holds them.
@@ -352,6 +356,27 @@ impl Loaded {
     /// The first node with this id, for questions an ambiguous id cannot hurt.
     pub fn get(&self, id: &str) -> Option<&Located> {
         self.nodes.iter().find(|located| located.node.id == id)
+    }
+
+    /// The node `id` names as `waiting` sees it: for another repository's
+    /// item, among that repository's lessons ([`load_everywhere`]), mine
+    /// and machine; else among what this command loaded ([`Loaded::get`]).
+    pub fn named_by(&self, waiting: &Pending, id: &str) -> Option<&Located> {
+        let theirs =
+            waiting.scope == Scope::Repo && waiting.repo.is_some() && waiting.repo != self.own;
+        if !theirs {
+            return self.get(id);
+        }
+        self.elsewhere
+            .iter()
+            .filter(|there| Some(&there.clone) == waiting.repo.as_ref())
+            .flat_map(|there| &there.nodes)
+            .chain(
+                self.nodes
+                    .iter()
+                    .filter(|located| located.scope != Scope::Repo),
+            )
+            .find(|located| located.node.id == id)
     }
 
     /// The one node with this id and its file. An id defined in more than one
@@ -451,7 +476,10 @@ fn lesson_folders(lessons: &Path) -> std::result::Result<Vec<PathBuf>, String> {
 }
 
 fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
-    let mut loaded = Loaded::default();
+    let mut loaded = Loaded {
+        own: dirs.repo_clone(),
+        ..Loaded::default()
+    };
     let folders: Vec<(Scope, PathBuf)> = SCOPES
         .into_iter()
         .filter_map(|scope| dirs.scope_dir(scope).map(|dir| (scope, dir)))
@@ -518,6 +546,7 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
         let mut there = Elsewhere {
             clone: decode_repo(&name),
             folder: folder.clone(),
+            nodes: Vec::new(),
             proposed: Vec::new(),
             unreviewed: Vec::new(),
         };
@@ -525,20 +554,33 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             .iter()
             .filter(|file| file.path.parent() == Some(folder))
         {
-            if let Some(Ok(node)) = file
+            match file
                 .head
                 .as_deref()
                 .map(|head| node_from_bytes(&file.path, head))
             {
-                if node.status == Status::Proposed {
-                    there.proposed.push((node, file.path.clone()));
+                Some(Ok(node)) => {
+                    if node.status == Status::Proposed {
+                        there.proposed.push((node.clone(), file.path.clone()));
+                    }
+                    there.nodes.push(Located {
+                        scope: Scope::Repo,
+                        node,
+                    });
                 }
+                // It may be a proposal: whether it waits cannot be told.
+                Some(Err(reason)) => loaded.elsewhere_broken.push(Broken {
+                    path: file.path.clone(),
+                    reason: format!(
+                        "what the home's history holds of it cannot be read as a node \
+                         ({reason}), so whether it waits for a decision cannot be told"
+                    ),
+                }),
+                None => {}
             }
             there.unreviewed.extend(unreviewed(Scope::Repo, file));
         }
-        if !there.proposed.is_empty() || !there.unreviewed.is_empty() {
-            loaded.elsewhere.push(there);
-        }
+        loaded.elsewhere.push(there);
     }
     for (scope, dir) in &folders {
         for file in files.iter().filter(|file| file.path.parent() == Some(dir)) {
@@ -1709,19 +1751,29 @@ pub enum Which<'a> {
     /// repository it runs in); when none is, among every other repository's
     /// lessons. Two of one id there are refused, never guessed between.
     Id(&'a str),
-    /// The one in this file, as review shows it.
-    File(&'a Path),
+    /// The one review showed, as it showed it.
+    Shown(&'a Pending),
 }
 
 /// The one pending node `which` names ([`Which`]).
 fn one_pending(dirs: &Dirs, loaded: &Loaded, which: Which) -> Result<Pending> {
     let (waiting, _) = pending(dirs, loaded)?;
     let id = match which {
-        Which::File(path) => {
-            return waiting
+        Which::Shown(shown) => {
+            let now = waiting
                 .into_iter()
-                .find(|p| p.path == path)
-                .with_context(|| format!("{} no longer waits for a decision", path.display()))
+                .find(|p| p.path == shown.path)
+                .with_context(|| {
+                    format!("{} no longer waits for a decision", shown.path.display())
+                })?;
+            if now.node != shown.node || now.edit != shown.edit || now.repo != shown.repo {
+                return refuse(format!(
+                    "`{}` changed since it was shown ({}): nothing is decided; review it again",
+                    shown.node.id,
+                    shown.path.display()
+                ));
+            }
+            return Ok(now);
         }
         Which::Id(id) => id,
     };
@@ -2441,7 +2493,12 @@ mod tests {
         let taken = sandbox.commit(accept(&in_other, Which::Id("same"), today).unwrap());
         assert_eq!(taken.committed, [lesson(&other, "same")]);
         // Review decides the very file it shows.
-        let undone = sandbox.commit(reject(&outside, Which::File(&lesson(&here, "same"))).unwrap());
+        let (waiting, _) = pending(&outside, &load_everywhere(&outside).unwrap()).unwrap();
+        let shown = waiting
+            .iter()
+            .find(|p| p.path == lesson(&here, "same"))
+            .unwrap();
+        let undone = sandbox.commit(reject(&outside, Which::Shown(shown)).unwrap());
         assert_eq!(undone.committed, [lesson(&here, "same")]);
         // Both were accepted alike: what the history holds of the one here
         // is the other's text as it was decided.
@@ -2452,6 +2509,39 @@ mod tests {
         let (waiting, _) = pending(&outside, &load_everywhere(&outside).unwrap()).unwrap();
         let left: Vec<&str> = waiting.iter().map(|p| p.node.id.as_str()).collect();
         assert_eq!(left, ["own-there"]);
+    }
+
+    /// A decision on what review showed is refused once it changed: what is
+    /// decided is what the person saw, or nothing.
+    #[test]
+    fn a_decision_on_what_was_shown_is_refused_once_it_changed() {
+        let sandbox = Sandbox::new("shown");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "shown"))
+            .unwrap();
+        sandbox.accept("shown", date("2026-09-24")).unwrap();
+        let file = sandbox.dirs.mine.join("shown.md");
+        let decided = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, decided.replace("Knowledge", "Seen")).unwrap();
+        let waiting = |dirs: &Dirs| pending(dirs, &load_everywhere(dirs).unwrap()).unwrap().0;
+        let shown = waiting(&sandbox.dirs).remove(0);
+        let after = decided.replace("Knowledge", "Unseen");
+        std::fs::write(&file, &after).unwrap();
+        for error in [
+            accept(&sandbox.dirs, Which::Shown(&shown), date("2026-10-01")).unwrap_err(),
+            reject(&sandbox.dirs, Which::Shown(&shown)).unwrap_err(),
+        ] {
+            assert!(error.downcast_ref::<Refused>().is_some(), "{error:#}");
+            assert!(
+                format!("{error:#}").contains("changed since it was shown"),
+                "{error:#}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), after);
+        // Shown again, it is decided as it is.
+        let shown = waiting(&sandbox.dirs).remove(0);
+        let taken = accept(&sandbox.dirs, Which::Shown(&shown), date("2026-10-01")).unwrap();
+        assert_eq!(taken.decided.unwrap().node.body, "Unseen shown.");
     }
 
     /// A proposal for a clone that is no longer here is refused, never

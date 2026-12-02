@@ -165,9 +165,11 @@ what the home's history holds of a lesson.
 A node a hand changed is shown as what it changed against what the home's
 history holds: the words of its text removed and added, with a few words
 around each change and `…` for the rest, then each front-matter field that
-changed. They are marked as git's plain word diff marks them, readable
-without color, and painted red and green when stdout is a terminal that
-shows color (`NO_COLOR` turns that off):
+changed, a list whose order changed shown whole as it was and as it is.
+Spacing other than one space between words (indentation, two spaces, a tab)
+is compared with the word after it. They are marked as git's plain word
+diff marks them, readable without color, and painted red and green when
+stdout is a terminal that shows color (`NO_COLOR` turns that off):
 
 ```
 long-rule  [decision · mine]
@@ -187,7 +189,8 @@ shown whole, as a proposal is.
   stops without skipping the rest.
 - Each decision is saved at once, with a short confirmation. A failure to
   write the history or an agent's instruction file is shown.
-- Review decides the very file it shows. `ohjaa accept <id>` and `reject
+- Review decides the very file it shows, as it showed it: one changed since
+  is refused, to be reviewed again. `ohjaa accept <id>` and `reject
   <id>` take the one of that id among the proposals and the knowledge with a
   home where they run (mine, machine, the repository it runs in); only when
   none is, the one among every other repository's lessons. Two of one id
@@ -196,7 +199,8 @@ shown whole, as a proposal is.
 - The final summary counts the decisions and the proposals still waiting.
 - `review --list` is read-only.
 - Unreadable proposals make the review incomplete (exit 4), never an empty
-  or complete queue.
+  or complete queue; so does a node of the home, any repository's lessons
+  too, whose committed text cannot be read, as it may be one waiting.
 
 ### Possible duplicates
 

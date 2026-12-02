@@ -2043,6 +2043,74 @@ fn review_and_check_show_what_waits_in_every_repository_from_any_folder() {
     fixture.cleanup();
 }
 
+/// A lesson of another repository whose committed text cannot be read is
+/// said from any folder: review and check never list what waits as if it
+/// were all.
+#[test]
+fn a_lesson_that_cannot_be_read_in_any_repository_is_said_from_any_folder() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("everywhere-unreadable");
+    let alpha = fixture.make_git_repo("alpha");
+    let bad = fixture.lessons_of(&alpha).join("bad.md");
+    fs::create_dir_all(bad.parent().unwrap()).unwrap();
+    fs::write(&bad, "+++\nid = \"bad\"\nkind = \"lesson\"\n").unwrap();
+    fixture.commit_home(&bad);
+    let (stdout, stderr, code) =
+        output_of(fixture.ohjaa_in(&fixture.dir).args(["review", "--list"]));
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(stderr.contains(&bad.display().to_string()), "{stderr}");
+    assert!(!stdout.contains("nothing is waiting"), "{stdout}");
+    let (stdout, stderr, code) = output_of(fixture.ohjaa_in(&fixture.dir).arg("check"));
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.contains(&format!("error    {}: ", bad.display())),
+        "{stdout}"
+    );
+    fixture.cleanup();
+}
+
+/// What another repository's waiting lesson builds on is looked up in that
+/// repository (and mine and machine), never in the one review runs in.
+#[test]
+fn what_a_waiting_lesson_builds_on_is_found_in_its_own_repository() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("everywhere-refines");
+    let alpha = fixture.make_git_repo("alpha");
+    let beta = fixture.make_git_repo("beta");
+    fixture.repo_node(&alpha, "base-rule", "lesson", "Alpha's base.");
+    fixture.repo_node(&beta, "base-rule", "lesson", "Beta's base.");
+    fixture.repo_node(&beta, "beta-only", "lesson", "Only in beta.");
+    for (id, base) in [("builds-on", "base-rule"), ("builds-on-own", "beta-only")] {
+        fs::write(
+            fixture.lessons_of(&beta).join(format!("{id}.md")),
+            format!(
+                "+++\nid = \"{id}\"\nkind = \"lesson\"\nstatus = \"current\"\n\
+                 as_of = 2026-09-20\norigin = [\"a test\"]\nrefines = \"{base}\"\n+++\n\
+                 It builds on {base}.\n"
+            ),
+        )
+        .unwrap();
+    }
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["review", "--list"])
+            .current_dir(&alpha),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(
+        stdout.contains("refines: base-rule (current: Beta's base.)")
+            && stdout.contains("refines: beta-only (current: Only in beta.)"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Alpha's base."), "{stdout}");
+    fixture.cleanup();
+}
+
 /// A hand edit is shown as what it changed against what the home's history
 /// holds, word by word, marked plainly (no color off a terminal), with a
 /// few words around each change and each front-matter field that changed;
@@ -2139,6 +2207,8 @@ fn an_unreadable_node_fails_every_command_that_reads_it() {
         (&["apply"][..], 4),
         (&["doctor"][..], 4),
         (&["check"][..], 1),
+        // Whether it waits for a decision cannot be told.
+        (&["review", "--list"][..], 4),
     ] {
         let mut command = fixture.ohjaa();
         command.args(args).current_dir(&repo);

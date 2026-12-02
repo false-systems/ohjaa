@@ -1172,19 +1172,27 @@ fn waiting_label(pending: &knowledge::Pending) -> String {
     )
 }
 
-/// A file that could not be read for what waits: a proposal, or a folder
-/// of lessons that could not be listed.
-fn unreadable_line(loaded: &knowledge::Loaded, broken: &knowledge::Broken) -> String {
-    let what = if loaded
-        .elsewhere_broken
-        .iter()
-        .any(|b| b.path == broken.path)
-    {
-        ""
-    } else {
+/// A file that could not be read for what waits, named for what it is:
+/// a proposal, or a node or folder of the home.
+fn unreadable_line(dirs: &Dirs, broken: &knowledge::Broken) -> String {
+    let what = if broken.path.starts_with(&dirs.proposals) {
         "proposal "
+    } else {
+        ""
     };
     format!("{what}{}: {}", broken.path.display(), broken.reason)
+}
+
+/// What review cannot read, so whether it waits cannot be told: what
+/// [`knowledge::pending`] could not read, and the knowledge's own files
+/// that cannot be read.
+fn unreadable_for_review(
+    loaded: &knowledge::Loaded,
+    broken: Vec<knowledge::Broken>,
+) -> Vec<knowledge::Broken> {
+    let mut all = broken;
+    all.extend(loaded.broken.iter().cloned());
+    all
 }
 
 /// Whether to paint what changed: stdout is a terminal that shows color,
@@ -1274,19 +1282,26 @@ fn show_pending_relationships(
     plain: bool,
 ) {
     let node = &pending.node;
-    // What a node it names is now: current, still waiting, or gone.
+    // What a node it names is now, where the item is (another repository's
+    // in that repository): current, still waiting, or gone.
+    let named = |id: &str| loaded.named_by(pending, id);
+    let waits_too = |id: &str| {
+        waiting
+            .iter()
+            .any(|p| p.node.id == id && (p.scope != Scope::Repo || p.repo == pending.repo))
+    };
     let standing = |id: &str| {
-        if let Some(located) = loaded.get(id).filter(|l| l.node.status != Status::Proposed) {
+        if let Some(located) = named(id).filter(|l| l.node.status != Status::Proposed) {
             let first = located.node.body.lines().next().unwrap_or("");
             format!("{id} ({}: {first})", located.node.status.name())
-        } else if waiting.iter().any(|p| p.node.id == id) {
+        } else if waits_too(id) {
             format!("{id} (waiting too)")
         } else {
             format!("{id} (no longer here)")
         }
     };
     if let Some(base) = &node.refines {
-        let waits = loaded.get(base).is_none() && waiting.iter().any(|p| p.node.id == *base);
+        let waits = named(base).is_none() && waits_too(base);
         let relation = format!(
             "{}{}",
             standing(base),
@@ -1417,11 +1432,12 @@ fn cmd_review(list: bool) -> Result<i32> {
         return Ok(INCOMPLETE);
     }
     let (waiting, broken) = knowledge::pending(&dirs, &loaded)?;
+    let broken = unreadable_for_review(&loaded, broken);
     // What each may repeat, derived now, and each right after that one.
     let marks = duplicates::possible_duplicates(&loaded, &waiting, dirs.repo_clone().as_deref());
     let reviewed = duplicates::review_order(waiting.iter().cloned().zip(marks).collect());
     for broken in &broken {
-        eprintln!("ohjaa: unreadable {}", unreadable_line(&loaded, broken));
+        eprintln!("ohjaa: unreadable {}", unreadable_line(&dirs, broken));
     }
     if waiting.is_empty() {
         if broken.is_empty() {
@@ -1451,10 +1467,19 @@ fn cmd_review(list: bool) -> Result<i32> {
         "Reject dismisses a proposal. Skip or Enter leaves it for later. Quit keeps the rest."
     );
     let (mut accepted, mut rejected, mut skipped) = (0, 0, 0);
-    'proposals: for (index, (pending, of)) in reviewed.iter().enumerate() {
+    'proposals: for (index, (listed, of)) in reviewed.iter().enumerate() {
         // Earlier choices may have made a referenced proposal current.
         let current = knowledge::load_everywhere(&dirs)?;
         let (still_waiting, _) = knowledge::pending(&dirs, &current)?;
+        // Shown as it is now, and decided only as shown: an earlier choice,
+        // or a hand, may have decided or changed it since it was listed.
+        let Some(pending) = still_waiting.iter().find(|p| p.path == listed.path) else {
+            println!(
+                "\n  {}: no longer waits for a decision.",
+                review_title(&listed.node.id)
+            );
+            continue;
+        };
         show_review_card(pending, index + 1, reviewed.len());
         show_pending_relationships(pending, of.as_deref(), &current, &still_waiting, true);
         let accepting = loop {
@@ -1484,7 +1509,7 @@ fn cmd_review(list: bool) -> Result<i32> {
         let lock = decision_lock();
         let action = if accepting { "accept" } else { "reject" };
         // The very file shown: another repository may wait with its id too.
-        let which = knowledge::Which::File(&pending.path);
+        let which = knowledge::Which::Shown(pending);
         let result = if accepting {
             knowledge::accept(&dirs, which, today)
         } else {
@@ -1524,6 +1549,7 @@ fn cmd_review(list: bool) -> Result<i32> {
     }
     let now = knowledge::load_everywhere(&dirs)?;
     let (remaining, unreadable) = knowledge::pending(&dirs, &now)?;
+    let unreadable = unreadable_for_review(&now, unreadable);
     println!("\nReview finished: {accepted} accepted, {rejected} rejected, {skipped} skipped; {} still waiting.", remaining.len());
     if !unreadable.is_empty() {
         println!(
@@ -1533,7 +1559,7 @@ fn cmd_review(list: bool) -> Result<i32> {
     }
     for broken in unreadable {
         incomplete = true;
-        eprintln!("ohjaa: unreadable {}", unreadable_line(&now, &broken));
+        eprintln!("ohjaa: unreadable {}", unreadable_line(&dirs, &broken));
     }
     if !remaining.is_empty() {
         println!("Continue with `ohjaa review`.");
@@ -1642,7 +1668,7 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
         .iter()
         .filter(|broken| !edited(&broken.path))
     {
-        println!("error    {}", unreadable_line(&loaded, broken));
+        println!("error    {}", unreadable_line(&dirs, broken));
         errors += 1;
     }
     // Each waiting for a decision, named as `ohjaa review --list` names it.
