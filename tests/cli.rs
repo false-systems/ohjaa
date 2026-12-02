@@ -1934,6 +1934,22 @@ fn review_and_check_show_what_waits_in_every_repository_from_any_folder() {
         "gone-proposal",
         "A lesson for a gone clone.",
     );
+    // Filed by a worktree whose path is a plain folder in alpha now, and by
+    // a clone of which only an empty `.git` is left: neither is alpha's.
+    let plain = root.join("alpha/plain");
+    let husk = root.join("alpha/husk/.git");
+    for (filed, id) in [(&plain, "plain-proposal"), (&husk, "husk-proposal")] {
+        fs::create_dir_all(filed).unwrap();
+        waiting_proposal(
+            &fixture
+                .dir
+                .join("state/ohjaa/proposals/repo")
+                .join(encoded(filed)),
+            id,
+            "A lesson filed by a folder that is no repository now.",
+        );
+    }
+
     // Proposed the usual way, from outside every repository.
     for args in [
         &["--scope", "repo", "--repo", beta.to_str().unwrap()][..],
@@ -1972,6 +1988,20 @@ fn review_and_check_show_what_waits_in_every_repository_from_any_folder() {
         ("mine-proposal", "[lesson · mine]".to_owned()),
         ("gone-rule", gone_label.clone()),
         ("gone-proposal", gone_label),
+        (
+            "plain-proposal",
+            format!(
+                "[lesson · repo · {} (no repository here now)]",
+                plain.display()
+            ),
+        ),
+        (
+            "husk-proposal",
+            format!(
+                "[lesson · repo · {} (no repository here now)]",
+                root.join("alpha/husk").display()
+            ),
+        ),
     ];
 
     let (outside, stderr, code) =
@@ -1983,7 +2013,7 @@ fn review_and_check_show_what_waits_in_every_repository_from_any_folder() {
             "{id} {label}: {outside}"
         );
     }
-    assert!(outside.contains("\n7 waiting;"), "{outside}");
+    assert!(outside.contains("\n9 waiting;"), "{outside}");
 
     // Inside a repository, its own first, then the rest.
     let (inside, stderr, code) = output_of(
@@ -2008,7 +2038,7 @@ fn review_and_check_show_what_waits_in_every_repository_from_any_folder() {
         at("beta-docs") < first_other && at("beta-proposal") < first_other,
         "{inside}"
     );
-    assert!(inside.contains("\n7 waiting;"), "{inside}");
+    assert!(inside.contains("\n9 waiting;"), "{inside}");
 
     // check counts and names the same, wherever it runs.
     for cwd in [&fixture.dir, &beta] {
@@ -2017,7 +2047,7 @@ fn review_and_check_show_what_waits_in_every_repository_from_any_folder() {
         // delivered as it is.
         assert_eq!(code, Some(4), "{}: {stdout}{stderr}", cwd.display());
         assert!(
-            stdout.contains(", 7 waiting for a decision,"),
+            stdout.contains(", 9 waiting for a decision,"),
             "{}: {stdout}{stderr}",
             cwd.display()
         );
@@ -2057,17 +2087,31 @@ fn a_lesson_that_cannot_be_read_in_any_repository_is_said_from_any_folder() {
     fs::create_dir_all(bad.parent().unwrap()).unwrap();
     fs::write(&bad, "+++\nid = \"bad\"\nkind = \"lesson\"\n").unwrap();
     fixture.commit_home(&bad);
+    // And a folder of lessons that cannot be read at all.
+    let root = fs::canonicalize(&fixture.dir).unwrap();
+    let dangling = fixture
+        .home_dir()
+        .join("lessons")
+        .join(encoded(&root.join("dangling/.git")));
+    std::os::unix::fs::symlink(root.join("nowhere"), &dangling).unwrap();
     let (stdout, stderr, code) =
         output_of(fixture.ohjaa_in(&fixture.dir).args(["review", "--list"]));
     assert_eq!(code, Some(4), "{stdout}{stderr}");
-    assert!(stderr.contains(&bad.display().to_string()), "{stderr}");
+    for path in [&bad, &dangling] {
+        assert!(
+            stderr.contains(&format!("ohjaa: unreadable {}: ", path.display())),
+            "{stderr}"
+        );
+    }
     assert!(!stdout.contains("nothing is waiting"), "{stdout}");
     let (stdout, stderr, code) = output_of(fixture.ohjaa_in(&fixture.dir).arg("check"));
     assert_eq!(code, Some(1), "{stdout}{stderr}");
-    assert!(
-        stdout.contains(&format!("error    {}: ", bad.display())),
-        "{stdout}"
-    );
+    for path in [&bad, &dangling] {
+        assert!(
+            stdout.contains(&format!("error    {}: ", path.display())),
+            "{stdout}"
+        );
+    }
     fixture.cleanup();
 }
 

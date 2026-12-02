@@ -457,22 +457,41 @@ pub fn load_everywhere(dirs: &Dirs) -> Result<Loaded> {
 
 /// The folders of `lessons/` in the home, by name; none when there is no
 /// such folder, and why when it cannot be listed.
-fn lesson_folders(lessons: &Path) -> std::result::Result<Vec<PathBuf>, String> {
+/// The folders of `lessons/` in the home, by name, and each entry whose
+/// kind cannot be told (a link that leads nowhere, say), with why; none
+/// when there is no such folder, and why when it cannot be listed.
+fn lesson_folders(lessons: &Path) -> std::result::Result<(Vec<PathBuf>, Vec<Broken>), String> {
     let entries = match std::fs::read_dir(lessons) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), Vec::new()))
+        }
         Err(error) => return Err(error.to_string()),
     };
     let mut folders = Vec::new();
+    let mut unknown = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| error.to_string())?;
-        let hidden = entry.file_name().to_string_lossy().starts_with('.');
-        if !hidden && entry.path().is_dir() {
-            folders.push(entry.path());
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        // What the entry is, following a link: a failure is never "not a
+        // folder".
+        match std::fs::metadata(entry.path()) {
+            Ok(meta) if meta.is_dir() => folders.push(entry.path()),
+            Ok(_) => {}
+            Err(error) => unknown.push(Broken {
+                path: entry.path(),
+                reason: format!(
+                    "cannot be read ({error}): whether a repository's lessons there wait for \
+                     a decision cannot be told"
+                ),
+            }),
         }
     }
     folders.sort();
-    Ok(folders)
+    unknown.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((folders, unknown))
 }
 
 fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
@@ -487,11 +506,14 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
     let mut others: Vec<PathBuf> = Vec::new();
     if everywhere {
         match lesson_folders(&dirs.lessons) {
-            Ok(found) => others.extend(
-                found
-                    .into_iter()
-                    .filter(|dir| !folders.iter().any(|(_, own)| own == dir)),
-            ),
+            Ok((found, unknown)) => {
+                others.extend(
+                    found
+                        .into_iter()
+                        .filter(|dir| !folders.iter().any(|(_, own)| own == dir)),
+                );
+                loaded.elsewhere_broken.extend(unknown);
+            }
             Err(why) => loaded.elsewhere_broken.push(Broken {
                 path: dirs.lessons.clone(),
                 reason: format!(
@@ -1404,11 +1426,15 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
             // Filed by clone; one filed by a worktree, by the clone it is
             // of. One whose folder is gone keeps the name it was filed by:
             // a folder above it is no clone of it.
+            // Filed by a clone's git directory, as it is; by a checkout,
+            // as the clone it is of. Never by a folder above it: one filed
+            // by what is no repository now (gone, a plain folder, a `.git`
+            // without its HEAD) keeps its own name.
             let filed = decode_repo(&name);
-            let clone = if filed.exists() {
-                clone_key(&filed)
-            } else {
+            let clone = if clone_is_here(&filed) {
                 filed
+            } else {
+                crate::gitconfig::common_dir_in(&filed).unwrap_or(filed)
             };
             take(Scope::Repo, Some(clone), &dir, &mut found)?;
         }
@@ -1757,7 +1783,7 @@ pub enum Which<'a> {
 
 /// The one pending node `which` names ([`Which`]).
 fn one_pending(dirs: &Dirs, loaded: &Loaded, which: Which) -> Result<Pending> {
-    let (waiting, _) = pending(dirs, loaded)?;
+    let (waiting, broken) = pending(dirs, loaded)?;
     let id = match which {
         Which::Shown(shown) => {
             let now = waiting
@@ -1794,6 +1820,24 @@ fn one_pending(dirs: &Dirs, loaded: &Loaded, which: Which) -> Result<Pending> {
     }
     if let Some(first) = here.into_iter().next() {
         return Ok(first);
+    }
+    // A file here that cannot be read may be the one named so: another
+    // repository's is not taken in its place.
+    let named_so = |broken: &&Broken| {
+        broken.path.file_stem().and_then(|stem| stem.to_str()) == Some(id)
+            && !loaded
+                .elsewhere
+                .iter()
+                .any(|there| broken.path.parent() == Some(there.folder.as_path()))
+    };
+    if let Some(unread) = broken.iter().find(named_so).filter(|_| !there.is_empty()) {
+        return Err(NotDone(format!(
+            "nothing is decided: {} cannot be read ({}), and may be the `{id}` meant; fix or \
+             remove it, or decide with `ohjaa review`",
+            unread.path.display(),
+            unread.reason
+        ))
+        .into());
     }
     if there.len() > 1 {
         let repos: Vec<String> = there
@@ -2509,6 +2553,40 @@ mod tests {
         let (waiting, _) = pending(&outside, &load_everywhere(&outside).unwrap()).unwrap();
         let left: Vec<&str> = waiting.iter().map(|p| p.node.id.as_str()).collect();
         assert_eq!(left, ["own-there"]);
+    }
+
+    /// A proposal here that cannot be read may be the one an id names: a
+    /// decision by that id is not made on another repository's lesson of
+    /// the same id instead.
+    #[test]
+    fn an_unreadable_proposal_here_keeps_an_id_from_another_repository() {
+        let sandbox = Sandbox::new("unreadable-here");
+        let other = sandbox.root.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        git(&other, &["init", "-q"]);
+        let mut proposal = sandbox.proposal(Scope::Repo, "twin");
+        proposal.repo = Some(other.clone());
+        sandbox.propose(proposal).unwrap();
+        sandbox.accept("twin", date("2026-09-24")).unwrap();
+        let theirs = accepted_dir(&sandbox.dirs.lessons, &other).join("twin.md");
+        let edited = std::fs::read_to_string(&theirs)
+            .unwrap()
+            .replace("Knowledge", "Edited");
+        std::fs::write(&theirs, &edited).unwrap();
+        let mine = sandbox.dirs.proposals.join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("twin.md"), "+++\nid = \"twin\"\n").unwrap();
+        for error in [
+            accept(&sandbox.dirs, Which::Id("twin"), date("2026-10-01")).unwrap_err(),
+            reject(&sandbox.dirs, Which::Id("twin")).unwrap_err(),
+        ] {
+            assert!(error.downcast_ref::<NotDone>().is_some(), "{error:#}");
+            assert!(
+                format!("{error:#}").contains(&mine.join("twin.md").display().to_string()),
+                "{error:#}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), edited);
     }
 
     /// A decision on what review showed is refused once it changed: what is

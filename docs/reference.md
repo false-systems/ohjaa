@@ -158,7 +158,9 @@ possible duplicates are shown before the choice.
 
 Each item is labelled with its scope and, for a repository's, the working
 copy of its clone: `beta-docs  [lesson · repo · /home/you/projects/beta]`.
-One whose clone is gone is still listed, marked `(no repository here now)`:
+One whose clone is gone (its folder removed, or no repository now) is still
+listed under the name it was filed by, never a repository above it, marked
+`(no repository here now)`:
 accepting it is refused, and rejecting it removes the proposal, or puts back
 what the home's history holds of a lesson.
 

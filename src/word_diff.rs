@@ -78,9 +78,9 @@ pub fn node_changes(held: &Node, now: &Node, color: bool) -> Vec<String> {
 }
 
 /// A field's values as the history holds them (`old`) against the file's
-/// (`new`): each removed, then each added, counting repeats; or both lists
-/// whole when the values both hold changed their order. `None` when they
-/// are the same.
+/// (`new`): each removed, then each added at the end, counting repeats; or
+/// both lists whole when the values both hold changed their order, or one
+/// was added before another. `None` when they are the same.
 fn values_changed(old: &[String], new: &[String], color: bool) -> Option<String> {
     if old == new {
         return None;
@@ -103,7 +103,10 @@ fn values_changed(old: &[String], new: &[String], color: bool) -> Option<String>
         .filter(|(_, m)| **m)
         .map(|(v, _)| v)
         .collect();
-    if kept_old != kept_new {
+    // Added values all after those both hold read as added; one between
+    // them, or a new order, only as the whole list.
+    let appended = matched.iter().skip_while(|m| **m).all(|m| !*m);
+    if kept_old != kept_new || !appended {
         return Some(format!(
             "{} {}",
             mark(Op::Gone, &old.join(", "), color),
@@ -524,5 +527,15 @@ mod tests {
                 "supersedes: [-one, two-] {+two, one+}",
             ]
         );
+        // One added between two is said where it goes; one added at the
+        // end, as added.
+        now.supersedes = vec!["one".to_owned(), "new".to_owned(), "two".to_owned()];
+        now.origin = held.origin.clone();
+        assert_eq!(
+            node_changes(&held, &now, false),
+            ["supersedes: [-one, two-] {+one, new, two+}"]
+        );
+        now.supersedes = vec!["one".to_owned(), "two".to_owned(), "new".to_owned()];
+        assert_eq!(node_changes(&held, &now, false), ["supersedes: {+new+}"]);
     }
 }
