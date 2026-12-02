@@ -1,0 +1,35 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "b653d70d06206877f701f186c4387c2cba82e8ae",
+  "head": "2888a9221cb8bb3daab28de3874d1056932bf7ec",
+  "base": "188e5e1f0ec4a02ae4f086408d2ab30ceb9b5405",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "README.md:77 — Upgrading silently drops `ours` rules from briefings and hides pending `ours` proposals, but the README gives existing users no migration instructions."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:188 — Existing homes can still commit changes to an already tracked `ours` file because Git’s exclude rules only affect untracked files."
+    },
+    {
+      "level": "look",
+      "text": "docs/reference.md:521 — `brief --write` selects repository knowledge from the current directory, so running it from one repository with a destination in another can copy the source repository’s rules into the destination."
+    },
+    {
+      "level": "look",
+      "text": "tests/cli.rs:370 — Every invocation sets `OHJAA_OURS`, so the test would miss a regression that reads the legacy `ours` file only when the variable is unset."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796175990,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v2",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0
+}
