@@ -312,9 +312,9 @@ Knowledge (ohjaa): what the person you work for has decided and knows. …
 <!-- ohjaa:knowledge end -->
 ```
 
-- Past 8,000 bytes the block keeps every decision in full, then taste,
-  lesson and fact while they fit, then counts the rest
-  (``30 more: `ohjaa list` ``). Apply says so.
+- Past its budget, 8,000 bytes ([The budget](#the-budget)), the block keeps
+  every decision in full, then taste, lesson and fact while they fit, then
+  counts the rest (``30 more: `ohjaa list` ``). Apply says so.
 - After each decision the block is rewritten where it is, and only there. A
   block you take out stays out until the next apply.
 - Apply records every file it writes a block into. Undo takes back each one,
@@ -330,7 +330,8 @@ Knowledge (ohjaa): what the person you work for has decided and knows. …
 ## The briefing
 
 `ohjaa brief` prints the knowledge and context for the repository it runs
-in. It is what an agent gets when it asks, and what `ohjaa check` measures.
+in. It is what an agent gets when it asks, and, in a repository, what
+`ohjaa check` measures against the briefing's budget.
 
 ```bash
 ohjaa brief                          # this repository
@@ -341,9 +342,9 @@ ohjaa brief --write notes/AGENTS.md  # write the knowledge as a block into a fil
 ```
 
 - Global knowledge is delivered once, not repeated for each repository.
-- Every repository named by `--scope` adds its repo knowledge, all of it,
-  labelled with its path, within a budget of its own. A scope repository
-  that is missing makes `brief` exit 4, never an empty success.
+- Every repository named by `--scope` adds its repo knowledge, labelled with
+  its path, within a briefing budget of its own. A scope repository that is
+  missing makes `brief` exit 4, never an empty success.
 - `--write <file>` writes the knowledge as a generated block into an
   instruction file such as `CLAUDE.md` or `AGENTS.md`, and leaves everything
   else in the file alone.
@@ -351,13 +352,40 @@ ohjaa brief --write notes/AGENTS.md  # write the knowledge as a block into a fil
 
 ### The budget
 
-A briefing longer than an agent reliably reads (8,000 bytes by default)
-degrades, and says so on stderr. It keeps every decision in full, then the
-rest by priority while it fits: taste, then lesson, then fact, each with the
-most recently confirmed first. The filling stops at the first node that does
-not fit, and the briefing ends with the count of the rest
-(``3 more: `ohjaa list` ``). No node is cut short. `ohjaa check` still
-measures all of it. The fix is to merge or retire nodes.
+Every agent loads its knowledge before its first task, in every session,
+and a short list is followed more reliably than a long one. So ohjaa holds
+the knowledge to two budgets. The numbers are chosen, not measured.
+
+| Budget | Bytes | What it holds |
+|---|---|---|
+| The agents' own block | 8,000 | Mine and machine, one line a node, as `ohjaa apply` writes them into each agent's own instruction file. Every session loads it, wherever it starts. |
+| A repository's briefing | 12,000 | What `ohjaa brief` prints there: mine and machine in full, plus the repository's lessons. |
+
+`ohjaa brief` holds to the briefing's budget wherever it runs. Outside every
+repository its briefing is mine and machine alone, which the block's budget
+already keeps small. Each `--scope` section has a briefing budget of its
+own.
+
+Past its budget, the block or the briefing degrades the same way, and says
+so on stderr. It keeps every decision in full, then the rest by priority
+while it fits: taste, then lesson, then fact, each with the most recently
+confirmed first. The filling stops at the first node that does not fit, and
+it ends with the count of the rest (``3 more: `ohjaa list` ``). No node is
+cut short. A briefing cut this way makes `brief` exit 4: it delivered only
+part.
+
+`ohjaa check` measures all of each, whatever an agent's own file already
+holds, and flags each one over its budget, naming it. It measures the block
+everywhere and the briefing only inside a repository:
+
+```
+budget   the agents' own block (mine and machine): 6348 of 8000 bytes
+budget   this repository's briefing: 9702 of 12000 bytes
+```
+
+`check --budget <bytes>` checks the repository's briefing against another
+number. The block keeps its 8,000, as apply holds it. The fix for either is
+to merge or retire nodes.
 
 ### What an agent already reads is not repeated
 
@@ -528,7 +556,9 @@ what may no longer hold:
   propose it again;
 - a proposed node kept in a scope's folder instead of among the proposals
   that supersedes a node still current: decide it with `ohjaa review`;
-- a briefing over the budget (`--budget`, 8,000 bytes by default).
+- the agents' own block over its budget of 8,000 bytes, and, inside a
+  repository, its briefing over its budget of 12,000 (`--budget` sets that
+  one; see [The budget](#the-budget)).
 
 A flag never hides a node. The briefing shows the node with the flag beside
 it. `check --strict` exits non-zero on flags too, not only on errors. Ohjaa

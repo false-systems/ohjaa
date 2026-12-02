@@ -41,7 +41,8 @@ flag     containers-run-in-podman: may no longer hold: command:podman is false
 scope    repo     (no home here)
 scope    mine     ~/.config/ohjaa/mine
 scope    machine  ~/.config/ohjaa/machine
-summary  2 current, 1 waiting for a decision, 0 error(s), 1 flag(s), briefing 599/8000
+budget   the agents' own block (mine and machine): 356 of 8000 bytes
+summary  2 current, 1 waiting for a decision, 0 error(s), 1 flag(s)
 ```
 
 </details>
@@ -115,6 +116,18 @@ The commands, in the order a person meets them:
 
 `ohjaa <command> --help` describes each one, with its exit codes.
 [docs/reference.md](docs/reference.md) has the detail.
+
+Every agent loads this knowledge before its first task, in every session,
+and a short list is followed more reliably than a long one. So ohjaa holds
+it to two budgets, numbers chosen rather than measured:
+
+- 8,000 bytes for the block `ohjaa apply` writes into each agent's own
+  instruction file: your mine and machine knowledge.
+- 12,000 bytes for a repository's briefing, what `ohjaa brief` prints there:
+  the same knowledge in full, plus the repository's lessons.
+
+Past its budget, each keeps every decision in full and names the rest by
+count, and says so. `ohjaa check` flags each one that is over.
 
 ## How it fits
 
