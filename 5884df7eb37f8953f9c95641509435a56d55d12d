@@ -40,7 +40,10 @@
   ],
   "independent": "yes",
   "at": 1796223416,
-  "overruled": null,
+  "overruled": {
+    "why": "Edges left after 4 review rounds need a symlink planted inside the person's own ohjaa home; every link is now refused (ohjaa#115)",
+    "at": 1796224174
+  },
   "prompt": "sykli-review-prompt.v2",
   "addressed_reviewer": false,
   "verdict_like_lines": 0,
