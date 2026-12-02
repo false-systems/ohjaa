@@ -45,9 +45,9 @@ pub const IGNORE_BEGIN: &str =
     "# >>> ohjaa apply: workflow files no repository tracks (edits inside are replaced)";
 const IGNORE_END: &str = "# <<< ohjaa apply";
 /// What every repository ignores without being told: the workflow's own files.
-/// `.sykli/` holds sykli's receipts. `.ohjaa/` holds accepted lessons that sit
-/// in a checkout; untracked, they would count in sykli's tree digest, and no
-/// receipt would match a commit.
+/// `.sykli/` holds sykli's receipts. `.ohjaa/` is where an earlier ohjaa kept
+/// accepted lessons in a checkout; untracked, they would count in sykli's
+/// tree digest, and no receipt would match a commit.
 pub const IGNORED: &[&str] = &[".sykli/", ".ohjaa/"];
 
 const RECORD_SCHEMA: &str = "ohjaa-applied.v1";

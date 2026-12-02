@@ -1696,3 +1696,43 @@ fn check_flags_what_no_longer_holds_together() {
     );
     fixture.cleanup();
 }
+
+/// Repo knowledge is what the home's history holds: a node file in a
+/// checkout's `.ohjaa/knowledge/`, where ohjaa once kept accepted lessons,
+/// is not read, whether the checkout tracks it or not.
+#[test]
+fn a_node_file_in_a_checkout_is_not_knowledge() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("checkout-file");
+    let repo = fixture.make_git_repo("work");
+    let dir = repo.join(".ohjaa/knowledge");
+    fs::create_dir_all(&dir).unwrap();
+    for id in ["tracked", "untracked"] {
+        fs::write(
+            dir.join(format!("{id}.md")),
+            format!(
+                "+++\nid = \"{id}\"\nkind = \"decision\"\nstatus = \"current\"\n\
+                 as_of = 2026-09-20\norigin = [\"a test\"]\n+++\nRule {id}.\n"
+            ),
+        )
+        .unwrap();
+    }
+    run_git(&repo, &["add", "-f", ".ohjaa/knowledge/tracked.md"]);
+    run_git(&repo, &["commit", "-q", "-m", "a lesson in the checkout"]);
+    for args in [
+        &["list", "--all"][..],
+        &["check"][..],
+        &["brief", "--knowledge-only"][..],
+        &["review", "--list"][..],
+    ] {
+        let (stdout, stderr, code) = output_of(fixture.ohjaa().args(args).current_dir(&repo));
+        assert_eq!(code, Some(0), "{args:?}: {stdout}{stderr}");
+        assert!(
+            !stdout.contains("Rule ") && !stderr.contains(".ohjaa/knowledge"),
+            "{args:?}: {stdout}{stderr}"
+        );
+    }
+    fixture.cleanup();
+}

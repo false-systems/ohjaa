@@ -10,12 +10,12 @@
 //! briefing leaves that node to the file, for an agent shown to read it;
 //! until then it carries it, marked ([`Standing`]).
 //!
-//! ohjaa's state keeps each accepted node, with its why, in
-//! `$XDG_STATE_HOME/ohjaa/lessons/<clone>/<id>.md`; `<clone>` is the clone's
-//! common git directory, so every worktree of it shares them. Nodes accepted
-//! before ohjaa kept them there sit in the checkout's `.ohjaa/knowledge/`,
-//! and are read from there too. What ohjaa writes into a repository names no
-//! tool: not its marks, nor its words around the lines.
+//! The home keeps each accepted node, with its why, in
+//! `$XDG_CONFIG_HOME/ohjaa/lessons/<clone>/<id>.md`, committed in its
+//! history; `<clone>` is the clone's common git directory, so every worktree
+//! of it shares them. What the home's history holds is what is written.
+//! What ohjaa writes into a repository names no tool: not its marks, nor its
+//! words around the lines.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -427,27 +427,17 @@ pub fn write(at: &Path, dry_run: bool) -> Result<i32> {
     let (root, _) = gitconfig::repo_at(at)?;
     let dirs = Dirs::resolve(Some(&root))?;
     let loaded = knowledge::load(&dirs)?;
-    let homes = [
-        knowledge::accepted_dir(&dirs.lessons, &root),
-        knowledge::repo_knowledge(&root),
-    ];
+    let accepted = knowledge::accepted_dir(&dirs.lessons, &root);
     let broken: Vec<_> = loaded
         .broken
         .iter()
-        .filter(|broken| homes.iter().any(|dir| broken.path.starts_with(dir)))
+        .filter(|broken| broken.path.starts_with(&accepted) || accepted.starts_with(&broken.path))
         .collect();
     for broken in &broken {
         eprintln!(
             "ohjaa lessons: unreadable {}: {}; AGENTS.md keeps what it holds of it",
             broken.path.display(),
             broken.reason
-        );
-    }
-    for left in &loaded.shadowed {
-        eprintln!(
-            "ohjaa lessons: left {}: the home holds that node, so this copy is not read; \
-             take it out of the checkout",
-            left.display()
         );
     }
     // A repo node file not as its history holds it: what the history holds

@@ -258,8 +258,8 @@ ohjaa doctor              # read-only; exits 4 on drift
   global instruction file, from one source, the nodes as the home's history
   holds them.
 - **The ignore block.** A marked block in git's global excludes file ignores
-  `.sykli/` (sykli's receipts) and `.ohjaa/` (lessons accepted before ohjaa
-  kept them in the home, untracked in a checkout), in every repository.
+  `.sykli/` (sykli's receipts) and `.ohjaa/` (where an earlier ohjaa kept
+  accepted lessons, untracked in a checkout), in every repository.
 
 Every change is planned before any is made, and each is recorded in
 `applied.toml` before it is made. So `--undo` puts back exactly what was
@@ -439,12 +439,9 @@ ohjaa lessons ../widget/src  # the working copy that folder is in
 
 **The node** is kept in the home, with its why: `lessons/<clone>/<id>.md`,
 where `<clone>` is the clone's common git directory, so every worktree of it
-shares them. What the home's history holds is what is read. A node accepted
-before ohjaa kept repo knowledge there sits in the checkout's
-`.ohjaa/knowledge/`: what the repository's HEAD holds there is read, when
-the checkout has that folder. One untracked there, as such nodes were, is in
-no history: it waits for a decision, and accepting it moves it into the
-home. A decision on one the repository holds moves it into the home too.
+shares them. What the home's history holds is what is read. Nothing in a
+checkout is read as knowledge: a `.ohjaa/knowledge/` folder where an earlier
+ohjaa kept accepted lessons is not.
 
 **The line**, one per node, holds its body on one line, marked with its id:
 
@@ -569,10 +566,8 @@ is each in full, with what ohjaa keeps where.
   either: `ohjaa lessons` writes the `## Lessons` section of the working
   copy's `AGENTS.md`, and `ohjaa brief --write <file>` a marked block in that
   file, which in a repository holds only that repository's knowledge. Either
-  is a working-copy change, read and committed like any other. A decision on
-  a repo node accepted before ohjaa kept them in the home takes that node's
-  file out of the checkout's `.ohjaa/knowledge/`. No hook or config
-  of a repository is written.
+  is a working-copy change, read and committed like any other. No hook or
+  config of a repository is written.
 - **Ohjaa checks nothing and refuses nothing for the workflow.** The checks
   a commit must pass, and refusing a push without them, are sykli's: `sykli
   run` proves a commit from the repository's own `sykli.json`, and `sykli
@@ -612,8 +607,7 @@ Git is slow to start, so ohjaa counts the git processes it starts.
   what its HEAD holds, read from HEAD itself and never from the index
   (`brief` reads it once more for each repository `--scope` names). Only
   when HEAD holds a node file the folder no longer does, one more. A home
-  with no history yet costs none. A checkout's `.ohjaa/knowledge/`, where
-  there is one, costs the same in that repository.
+  with no history yet costs none.
 - `apply` and `doctor` read git's global config in one process, then the
   knowledge, and no clone.
 - The home's history costs two per commit (`add` and `commit`; only

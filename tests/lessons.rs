@@ -253,16 +253,6 @@ impl World {
         path
     }
 
-    /// A node accepted before ohjaa kept repo knowledge in the home: an
-    /// untracked file in the checkout.
-    fn legacy(&self, id: &str, kind: &str, body: &str) -> PathBuf {
-        let dir = self.checkout.join(".ohjaa/knowledge");
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(format!("{id}.md"));
-        fs::write(&path, node_text(id, kind, body)).unwrap();
-        path
-    }
-
     /// The checkout's AGENTS.md as it is now.
     fn agents_md(&self) -> String {
         fs::read_to_string(self.checkout.join("AGENTS.md")).unwrap()
@@ -787,64 +777,6 @@ fn a_scoped_repositorys_lessons_are_carried_though_its_agents_md_holds_them() {
     assert_eq!(code, Some(0), "{stderr}");
     assert!(briefing.contains(RUST), "{briefing}");
     assert!(briefing.contains("in AGENTS.md too"), "{briefing}");
-}
-
-/// A node left untracked in the checkout is in no history: no agent gets
-/// it, and `ohjaa lessons` writes no line of it and says so. Accepted at a
-/// terminal, it goes into the home, and out of the checkout.
-#[test]
-fn an_untracked_node_in_the_checkout_waits_and_accepting_it_takes_it_into_the_home() {
-    let world = World::new("accept-untracked");
-    let file = world.legacy("widget-old-rule", "decision", "An old rule.");
-    let (stdout, stderr, code) = world.lessons(&[]);
-    assert_eq!(code, Some(4), "{stdout}{stderr}");
-    assert!(
-        stderr.contains(&format!(
-            "{}: not in the history of {}",
-            file.display(),
-            world.checkout.display()
-        )),
-        "{stderr}"
-    );
-    assert!(!world.agents_md().contains("An old rule."));
-    let said = world.decide(&["accept", "widget-old-rule"]);
-    assert!(
-        !world.checkout.join(".ohjaa").exists(),
-        "nothing is left in the checkout: {said}"
-    );
-    let node = fs::read_to_string(world.accepted().join("widget-old-rule.md")).unwrap();
-    assert!(node.contains("status = \"current\""), "{node}");
-    let (stdout, stderr, code) = world.lessons(&[]);
-    assert_eq!(code, Some(0), "{stdout}{stderr}");
-    assert!(world.agents_md().contains("An old rule."));
-    world.sent_nothing();
-}
-
-#[test]
-fn a_node_in_both_the_checkout_and_the_home_is_the_homes() {
-    let world = World::new("both");
-    let accepted = world.accepted_node("widget-uses-rust", "decision", RUST);
-    let text = fs::read_to_string(&accepted).unwrap();
-    world.decide(&["retire", "widget-uses-rust", "--why", "gone"]);
-    // A move that was cut short: the checkout's copy back beside the home's.
-    world.put(".ohjaa/knowledge/widget-uses-rust.md", &text);
-    let file = world.checkout.join(".ohjaa/knowledge/widget-uses-rust.md");
-    let mut brief = world.ohjaa(&world.checkout);
-    brief.args(["brief", "--knowledge-only", "--agent", "codex"]);
-    let (briefing, stderr, code) = world.run(&mut brief);
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(
-        !briefing.contains(RUST),
-        "the retired node stays retired: {briefing}"
-    );
-    assert!(!stderr.contains("duplicate"), "{stderr}");
-    let (stdout, stderr, code) = world.lessons(&[]);
-    assert_eq!(code, Some(0), "{stdout}{stderr}");
-    assert!(
-        stderr.contains(&format!("left {}", file.display())),
-        "{stderr}"
-    );
-    assert!(!world.agents_md().contains(RUST));
 }
 
 #[test]

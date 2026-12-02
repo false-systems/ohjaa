@@ -54,41 +54,26 @@ impl File {
     }
 }
 
-/// Where the repository is, for git: the home's own (its `.git`, whatever
-/// encloses it), or the checkout a folder is in.
+/// The home's repository: `<home>/.git`, whatever encloses the home.
 #[derive(Debug, Clone, Copy)]
-pub enum Repository<'a> {
-    /// `<home>/.git`.
-    Home(&'a Path),
-    /// The repository `git -C <root>` finds.
-    Checkout(&'a Path),
-}
+pub struct Repository<'a>(pub &'a Path);
 
 impl Repository<'_> {
     fn root(&self) -> &Path {
-        match self {
-            Repository::Home(root) | Repository::Checkout(root) => root,
-        }
+        self.0
     }
 
     /// Whether there is a history to read: a home with no `.git` has none.
     fn born(&self) -> bool {
-        match self {
-            Repository::Home(home) => {
-                let dot_git = home.join(".git");
-                dot_git.is_file() || dot_git.join("HEAD").exists()
-            }
-            Repository::Checkout(_) => true,
-        }
+        let dot_git = self.0.join(".git");
+        dot_git.is_file() || dot_git.join("HEAD").exists()
     }
 
     fn cat_file(&self, requests: &[String]) -> Result<Vec<Option<Object>>> {
         let mut command = Command::new("git");
-        match self {
-            Repository::Home(home) => command.arg("--git-dir").arg(home.join(".git")),
-            Repository::Checkout(root) => command.arg("-C").arg(root),
-        };
         command
+            .arg("--git-dir")
+            .arg(self.0.join(".git"))
             .args(["cat-file", "--batch"])
             .current_dir(self.root());
         for var in crate::gitconfig::REPO_ENV {

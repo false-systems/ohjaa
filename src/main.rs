@@ -450,13 +450,6 @@ fn knowledge_briefing_for(
     for line in &unreviewed {
         eprintln!("ohjaa: not delivered as it is: {line}");
     }
-    for left in &loaded.shadowed {
-        eprintln!(
-            "ohjaa: left {}: ohjaa's state holds that node, so this copy is not read; \
-             take it out of the checkout",
-            left.display()
-        );
-    }
     for error in fk::validate_set(&loaded.nodes) {
         eprintln!("ohjaa: knowledge does not hold together: {error}");
     }
@@ -1401,12 +1394,6 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
         println!("error    {}: {}", broken.path.display(), broken.reason);
         errors += 1;
     }
-    for left in &loaded.shadowed {
-        println!(
-            "flag     {}: left beside the home's copy of the node, which is read",
-            left.display()
-        );
-    }
     // A node file not as its history holds it: not delivered as it is.
     let unreviewed = knowledge::unreviewed_lines(&loaded, &dirs);
     for line in &unreviewed {
@@ -1453,22 +1440,13 @@ fn cmd_check(budget: usize, strict: bool) -> Result<i32> {
         .count();
     for scope in knowledge::SCOPES {
         match (scope, dirs.scope_dir(scope), dirs.repo_root.as_deref()) {
-            (Scope::Repo, Some(legacy), Some(root)) => {
-                println!(
-                    "scope    {:<8} {} ({}), accepted in {}",
-                    scope.name(),
-                    root.join("AGENTS.md").display(),
-                    lessons::HEADING,
-                    knowledge::accepted_dir(&dirs.lessons, root).display()
-                );
-                if legacy.is_dir() {
-                    println!(
-                        "scope    {:<8} {} (accepted before ohjaa kept them in its state)",
-                        scope.name(),
-                        legacy.display()
-                    );
-                }
-            }
+            (Scope::Repo, Some(accepted), Some(root)) => println!(
+                "scope    {:<8} {} ({}), accepted in {}",
+                scope.name(),
+                root.join("AGENTS.md").display(),
+                lessons::HEADING,
+                accepted.display()
+            ),
             (_, Some(dir), _) => println!("scope    {:<8} {}", scope.name(), dir.display()),
             (_, None, _) => println!("scope    {:<8} (no home here)", scope.name()),
         }
