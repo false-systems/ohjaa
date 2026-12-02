@@ -1408,11 +1408,16 @@ fn propose_refuses_a_repo_that_is_not_one_and_a_repo_for_mine_or_machine() {
     // A folder that only has a `.git` folder in it is no repository either.
     let hollow = fixture.dir.join("hollow");
     fs::create_dir_all(hollow.join(".git")).unwrap();
+    // Nor one whose `.git` holds only a HEAD: git says what a repository is.
+    let headed = fixture.dir.join("headed");
+    fs::create_dir_all(headed.join(".git")).unwrap();
+    fs::write(headed.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
     for (scope, at, said) in [
         ("repo", missing.clone(), "is not a folder"),
         ("repo", repo.join("not-there"), "is not a folder"),
         ("repo", plain.clone(), "is not inside a git repository"),
         ("repo", hollow.clone(), "is not inside a git repository"),
+        ("repo", headed.clone(), "is not inside a git repository"),
         (
             "mine",
             repo.clone(),

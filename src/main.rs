@@ -943,19 +943,21 @@ fn cmd_propose(
     Ok(0)
 }
 
-/// The root of the repository `path`, a folder in it, names: a path that is
-/// no folder, or a folder in no repository, is wrong usage.
+/// The root of the repository `path`, a folder in it, names, as git says
+/// (one process: what a person names is checked by git, not guessed from
+/// the layout): a path that is no folder, or a folder in no repository, is
+/// wrong usage.
 fn repository_named(path: &Path) -> Result<PathBuf> {
     if !path.is_dir() {
         return Err(Usage(format!("--repo {} is not a folder", path.display())).into());
     }
-    let (root, _) = gitconfig::repo_at(path).map_err(|_| {
+    gitconfig::repo_of(path).ok_or_else(|| {
         Usage(format!(
             "--repo {} is not inside a git repository",
             path.display()
         ))
-    })?;
-    Ok(std::fs::canonicalize(&root).unwrap_or(root))
+        .into()
+    })
 }
 
 fn report(outcome: &Outcome) {
