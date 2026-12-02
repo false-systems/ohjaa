@@ -18,7 +18,7 @@ you have to repeat is knowledge that did not reach the agent. Ohjaa holds
 that knowledge in one place, as decisions, facts, taste and lessons, and
 delivers it to Claude Code, Codex, pi and opencode alike, so every agent
 starts from the same rules. Anyone can propose knowledge, an agent included.
-Only a person at a terminal makes it current.
+A person makes it current, at a terminal.
 
 ## See it
 
@@ -86,7 +86,7 @@ A 60-second start:
 # Propose your first rule. It waits; nothing is told to an agent yet.
 ohjaa propose --scope mine --id code-is-rust --kind decision \
     --origin "we keep one language" "Code is Rust. Ask before adding another."
-ohjaa review           # accept it: only a person at a terminal can
+ohjaa review           # accept it, at a terminal: a person's step
 ohjaa apply --dry-run  # see what would go into each agent's instruction file
 ohjaa apply            # write it; `ohjaa apply --undo` takes it all back
 ```
@@ -99,7 +99,8 @@ The commands, in the order a person meets them:
 - `ohjaa propose --scope mine --id <id> --kind lesson --origin "<why>" "<text>"`:
   propose knowledge. It waits until a person decides.
 - `ohjaa review`: go through the proposals, one at a time, and accept or
-  dismiss each. Only a person at a terminal can.
+  dismiss each. It runs only at an interactive terminal, which keeps agents
+  out by convention (see below).
 - `ohjaa list`: the knowledge that applies where you are.
 - `ohjaa check`: validate every entry, and flag what may no longer hold.
 - `ohjaa lessons`: write a repository's lessons into its `AGENTS.md`, in the

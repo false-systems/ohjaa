@@ -243,7 +243,7 @@ const KNOWLEDGE_PREAMBLE: &str =
     "Knowledge (ohjaa, knowledge-node.v1): what the people you work for know and\n\
      have decided, as of the date on each entry. Follow it. If an entry looks\n\
      wrong or stale, say so instead of quietly working around it. Propose new\n\
-     knowledge with `ohjaa propose`; only a person makes it current.\n";
+     knowledge with `ohjaa propose`; a person accepts it, never you.\n";
 
 /// The block `ohjaa apply` writes into an agent's own instruction file,
 /// holding these lines.
@@ -253,8 +253,8 @@ fn applied_block(lines: &[&str]) -> String {
          decision, removed by `ohjaa apply --undo`; edit the nodes (`ohjaa list`), not this \
          block -->\nKnowledge (ohjaa): what the person you work for has decided and knows. \
          Follow it; if an entry looks wrong or stale, say so instead of \
-         quietly working around it. Propose changes with `ohjaa propose`; only a person makes \
-         them current.\n{}\n<!-- ohjaa:knowledge end -->\n",
+         quietly working around it. Propose changes with `ohjaa propose`; a person accepts \
+         them, never you.\n{}\n<!-- ohjaa:knowledge end -->\n",
         lines.join("\n")
     )
 }

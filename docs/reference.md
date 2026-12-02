@@ -101,7 +101,9 @@ ohjaa review
   repository by itself. The body can come from stdin (`-`). `--repo <path>`
   names the repository of a repo proposal when it is not the current one.
 - `ohjaa review`, `accept`, `reject`, `retire` and `confirm` refuse to run
-  without an interactive terminal. Agents run without one.
+  unless stdin and stdout are terminals. That is the whole check: it refuses
+  an agent run without a terminal, as agents usually run, and proves no
+  person (see below).
 - Accepting a node that supersedes another marks the old node `superseded`
   in the same step, and refuses outright if the result would not hold
   together. Nothing is deleted: retired and superseded knowledge keeps its
@@ -111,9 +113,11 @@ ohjaa review
   through the repository's own review.
 
 **How strong the person-only guard is.** It stops a careless agent. It does
-not stop a determined one. A program can fake a terminal, so for personal
-scopes the terminal check is a line an honest agent does not cross, not a
-lock.
+not stop a determined one: a program can fake a terminal (`script -q
+/dev/null ohjaa accept <id>` gets past it). The terminal check is a line an
+honest agent does not cross, not a lock. Mine and machine have no other
+gate. Repo knowledge reaches a repository only in a commit, through that
+repository's own checks and review.
 
 ### Review
 
@@ -516,11 +520,12 @@ is each in full, with what ohjaa keeps where.
 - **Ohjaa runs no sessions.** Agents start as they are typed and read the
   knowledge from their own instruction files. The note for the next agent is
   `toimija handover`. What agents used is vessa's.
-- **Agents propose; only a person makes knowledge current**, retires it or
-  rejects it. Ohjaa's own words in a repository (its marks and the Lessons
-  section's intro) name no tool; each line is a node's text as a person
-  accepted it. All of it goes into a working copy, never sent: a person
-  reads it before it is committed.
+- **Agents propose; a person makes knowledge current**, retires it or
+  rejects it, at an interactive terminal: a check that keeps agents out by
+  convention, not proof. Ohjaa's own words in a repository (its marks and
+  the Lessons section's intro) name no tool; each line is a node's text as a
+  person accepted it. All of it goes into a working copy, never sent: a
+  person reads it before it is committed.
 - **Cross-repo yes, messaging no.** There is no request and response between
   agents, no presence and no dispatch.
 - **No network and no gh.** Every command works from the filesystem and

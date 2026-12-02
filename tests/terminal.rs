@@ -568,8 +568,8 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
              each decision, removed by `ohjaa apply --undo`; edit the nodes (`ohjaa list`), not \
              this block -->\nKnowledge (ohjaa): what the person you work for has decided and \
              knows. Follow it; if an entry looks wrong or stale, say so instead \
-             of quietly working around it. Propose changes with `ohjaa propose`; only a person \
-             makes them current.\n{body}<!-- ohjaa:knowledge end -->\n"
+             of quietly working around it. Propose changes with `ohjaa propose`; a person \
+             accepts them, never you.\n{body}<!-- ohjaa:knowledge end -->\n"
         )
     };
     let (before, after) = ("# Mine\n\nKeep me.\n\n", "\nAfter me.");

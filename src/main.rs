@@ -4,7 +4,9 @@
 //! the graph of what the people an agent works for know and have decided
 //! (knowledge-node.v1), and it hands that graph to every
 //! agent *before* it acts, together with the live perimeter of the fleet.
-//! Agents may propose Knowledge; only a person makes it current.
+//! Agents may propose Knowledge; a person accepts it, at an interactive
+//! terminal. That check keeps agents out by convention: a program can fake
+//! a terminal ([`knowledge::require_person`]).
 
 mod apply;
 mod doctor;
@@ -43,7 +45,9 @@ const INCOMPLETE: i32 = 4;
     about = "Steering knowledge for agents, handed to them before they act.",
     long_about = "Toimija reports facts and refuses to decide. Ohjaa holds what the people \
                   an agent works for know and have decided, and writes it into each \
-                  agent's own instruction file. Agents propose; only a person makes knowledge current."
+                  agent's own instruction file. Agents propose; a person accepts, at an \
+                  interactive terminal. That check keeps agents out by convention, not proof: \
+                  a program can fake a terminal."
 )]
 struct Cli {
     #[command(subcommand)]

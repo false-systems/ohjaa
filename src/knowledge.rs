@@ -472,7 +472,7 @@ pub const PREAMBLE: &str =
     "Knowledge (ohjaa, knowledge-node.v1): what the people you work for know and\n\
      have decided, as of the date on each entry. Follow it. If an entry looks\n\
      wrong or stale, say so instead of quietly working around it. Propose new\n\
-     knowledge with `ohjaa propose`; only a person makes it current.\n";
+     knowledge with `ohjaa propose`; a person accepts it, never you.\n";
 
 /// The briefing limited to some scopes, in full: a file other people read
 /// gets only shared Knowledge, never one person's `mine` or `machine`.
@@ -825,7 +825,7 @@ pub fn write_block(existing: &str, briefing: &str) -> Result<String> {
 pub const INSTRUCTIONS_PREAMBLE: &str =
     "Knowledge (ohjaa): what the person you work for has decided and knows. \
      Follow it; if an entry looks wrong or stale, say so instead of quietly working around it. \
-     Propose changes with `ohjaa propose`; only a person makes them current.";
+     Propose changes with `ohjaa propose`; a person accepts them, never you.";
 
 /// The knowledge an agent's own instruction file holds, and how much of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -898,8 +898,11 @@ pub fn render_compact(loaded: &Loaded, scopes: &[Scope], budget: usize) -> Compa
 
 // ---- proposing and deciding ------------------------------------------------
 
-/// Only a person may make Knowledge current, retire it or reject it (law 2).
-/// Agents run without a terminal; this is the line they do not cross.
+/// Law 2: only a person makes Knowledge current, retires it or rejects it.
+/// All this checks is that stdin and stdout are terminals. It refuses an
+/// agent run without one, but a program can fake a terminal (`script -q
+/// /dev/null ohjaa accept <id>` gets past it): it keeps agents out by
+/// convention, and proves no person.
 pub fn require_person(action: &str) -> Result<()> {
     if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
         return Ok(());
