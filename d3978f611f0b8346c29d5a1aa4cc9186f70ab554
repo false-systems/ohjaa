@@ -1,0 +1,31 @@
+{
+  "schema": "sykli-review.v1",
+  "tree": "d3978f611f0b8346c29d5a1aa4cc9186f70ab554",
+  "head": "e473a96f486883be229853ca08792d97bec94801",
+  "base": "91ea6e929e18287bc7397c73241d131fa763f859",
+  "level": "look",
+  "findings": [
+    {
+      "level": "look",
+      "text": "src/scan.rs:86 duplicates Toimija’s label validator, so a future change to Toimija’s rules could make ohjaa silently omit names or roles that Toimija accepts."
+    }
+  ],
+  "reviewer": "codex",
+  "authors": [
+    "claude"
+  ],
+  "independent": "yes",
+  "at": 1796686849,
+  "overruled": null,
+  "prompt": "sykli-review-prompt.v3",
+  "addressed_reviewer": false,
+  "verdict_like_lines": 0,
+  "reviewer_program": {
+    "path": "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js",
+    "sha256": "0e0c66f50074965a40cbd12f625b0a35963baf41bbd8c201a93e32fddbe2e073",
+    "interpreter": {
+      "path": "/opt/homebrew/Cellar/node/26.14.0_1/bin/node",
+      "sha256": "168019caf1512c841006ba95f2b88e08363719b7f296c9e7a00e6554f7436d9a"
+    }
+  }
+}
