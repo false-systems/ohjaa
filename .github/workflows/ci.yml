@@ -114,10 +114,11 @@ jobs:
           $sudo_cmd apt-get update
           $sudo_cmd apt-get install -y --no-install-recommends build-essential ca-certificates
 
-      # sykli has no release yet, so it is built from the commit that wrote
-      # and locked this contract (sykli 0.7.0), as toimija's CI does.
+      # sykli has no release yet, so it is built from one exact commit, as
+      # toimija's CI does: main of 2026-12-07, whose receipts name their
+      # platform. Every machine that runs this contract installs the same.
       - name: Install sykli
-        run: cargo install --locked --git https://github.com/false-systems/sykli --rev 49018290537876467ed0bf7ed8caf8001d3187bf sykli
+        run: cargo install --locked --git https://github.com/false-systems/sykli --rev 75b2150cfb85c252cdeb453ecc9d0ce48d1e048f sykli
 
       - name: Run the sykli contract
         run: sykli run
