@@ -493,6 +493,10 @@ launch repository and each scoped one is, and who is working there.
   work in the folder `brief` runs in, or whose scope names a folder inside
   the launch or a scoped repository, or one that contains it. A session
   listed twice is said once.
+- A session is named by its agent, then the name and role it declared to
+  toimija, where toimija reports them: `codex salmon (reviewer)`. They are
+  the session's own words, and ohjaa checks neither. One that is not a
+  single line of at most 40 characters is left out.
 - A listing toimija gives only in part (exit 4) is used, and said to be
   partial, with toimija's own reason.
 - A session toimija reports as `stale` stays visible, with its age: "quiet

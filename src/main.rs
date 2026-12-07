@@ -1902,6 +1902,8 @@ mod tests {
         scan::Session {
             id: "1-1".into(),
             agent: "claude".into(),
+            name: None,
+            role: None,
             worktree: PathBuf::from(worktree),
             branch: None,
             work: None,

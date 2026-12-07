@@ -64,6 +64,10 @@ pub enum Found {
 pub struct Session {
     pub id: String,
     pub agent: String,
+    /// The name and role the session declared, in its own words; `None`
+    /// where it declared none or toimija reports none.
+    pub name: Option<String>,
+    pub role: Option<String>,
     pub worktree: PathBuf,
     pub branch: Option<String>,
     /// The branch its worktree has checked out now, when toimija says.
@@ -76,7 +80,34 @@ pub struct Session {
     pub idle_seconds: i64,
 }
 
+/// A declared name or role, held to toimija's own rule for one: a single
+/// line of at most 40 characters. Anything else is not one toimija wrote, and
+/// is left out of a briefing an agent reads.
+fn label(raw: Option<String>) -> Option<String> {
+    let value = raw?.trim().to_string();
+    let odd = value.is_empty()
+        || value.chars().count() > 40
+        || value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
+    (!odd).then_some(value)
+}
+
 impl Session {
+    /// The session as a briefing names it: its agent, then the name and the
+    /// role it declared, where it declared them (`codex salmon (reviewer)`).
+    pub fn who(&self) -> String {
+        let mut who = self.agent.clone();
+        if let Some(name) = &self.name {
+            who.push(' ');
+            who.push_str(name);
+        }
+        if let Some(role) = &self.role {
+            who.push_str(&format!(" ({role})"));
+        }
+        who
+    }
+
     /// Whether this session may still be working the checkout.
     ///
     /// Deliberately *not* `is_active`. Toimija's `stale` conflates two very
@@ -202,6 +233,10 @@ struct RawSession {
     id: String,
     #[serde(default)]
     agent: Vec<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    role: Option<String>,
     worktree: String,
     #[serde(default)]
     branch: Option<String>,
@@ -241,6 +276,8 @@ fn parse(repo: &Path, stdout: &str, at: i64) -> Result<Scan, serde_json::Error> 
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| "unknown".into()),
+            name: label(s.name),
+            role: label(s.role),
             worktree: PathBuf::from(s.worktree),
             branch: s.branch,
             work: s.work,
@@ -405,6 +442,26 @@ mod tests {
         assert_eq!(session.branch.as_deref(), Some("main"));
         assert_eq!(session.idle_seconds, 10);
         assert!(session.occupies());
+    }
+
+    /// The name and role a session declared are read as toimija reports
+    /// them; one that is not a short single line is not taken for one.
+    #[test]
+    fn a_declared_name_and_role_are_read_and_an_odd_one_is_left_out() {
+        let raw = payload(
+            r#"{"id":"1-2","agent":["codex"],"worktree":"/tmp/r","name":"salmon","role":"reviewer"},
+               {"id":"3-4","agent":["codex"],"worktree":"/tmp/r","name":"a\nb","role":"  "},
+               {"id":"5-6","agent":["codex"],"worktree":"/tmp/r","role":"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+               {"id":"7-8","agent":["codex"],"worktree":"/tmp/r"}"#,
+        );
+        let scan = parse(Path::new(REPO), &raw, 100).unwrap();
+        assert_eq!(scan.sessions[0].name.as_deref(), Some("salmon"));
+        assert_eq!(scan.sessions[0].role.as_deref(), Some("reviewer"));
+        assert_eq!(scan.sessions[0].who(), "codex salmon (reviewer)");
+        for odd in &scan.sessions[1..] {
+            assert_eq!((odd.name.as_deref(), odd.role.as_deref()), (None, None));
+            assert_eq!(odd.who(), "codex");
+        }
     }
 
     #[test]

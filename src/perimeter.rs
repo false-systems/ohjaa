@@ -217,7 +217,7 @@ pub fn briefing(view: &Perimeter, here: &Path) -> String {
             let _ = writeln!(
                 out,
                 "- {} {}: \"{}\" ({}; seen {})",
-                session.agent,
+                session.who(),
                 place,
                 intent,
                 session.liveness,
@@ -302,6 +302,8 @@ mod tests {
                 sessions: vec![Session {
                     id: "1-1".into(),
                     agent: "codex".into(),
+                    name: None,
+                    role: None,
                     worktree: PathBuf::from("/fleet/tasker"),
                     branch: Some("main".into()),
                     work: None,
@@ -329,6 +331,7 @@ mod tests {
             text.contains("codex in tasker: \"change the parser\""),
             "{text}"
         );
+
         assert!(text.contains("(stale; seen 10m ago)"), "{text}");
         assert!(!text.contains("Live now"), "{text}");
         assert!(
@@ -340,6 +343,15 @@ mod tests {
             view.exit_code(),
             4,
             "an underivable role makes it incomplete"
+        );
+
+        // A session that declared a name and a role is listed with both.
+        view.scans[0].sessions[0].name = Some("salmon".into());
+        view.scans[0].sessions[0].role = Some("reviewer".into());
+        let text = briefing(&view, Path::new("/fleet/tasker"));
+        assert!(
+            text.contains("codex salmon (reviewer) in tasker: \"change the parser\""),
+            "{text}"
         );
 
         for liveness in ["active", "unknown", "suspended", "closed"] {
