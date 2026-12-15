@@ -218,6 +218,9 @@ enum Cmd {
         /// Only list what is waiting; decide nothing.
         #[arg(long)]
         list: bool,
+        /// Emit the waiting list as JSON instead of text (with `--list`).
+        #[arg(long, requires = "list")]
+        json: bool,
     },
     /// Make a proposal current. A person only. A repo proposal's line then
     /// goes into its repository's AGENTS.md with `ohjaa lessons`.
@@ -1426,7 +1429,36 @@ fn show_review_card(pending: &knowledge::Pending, index: usize, total: usize) {
     }
 }
 
-fn cmd_review(list: bool) -> Result<i32> {
+/// The waiting list as `ohjaa review --list --json` reports it.
+#[derive(serde::Serialize)]
+struct PendingJson {
+    schema: &'static str,
+    waiting: Vec<WaitingJson>,
+    unreadable: Vec<String>,
+}
+
+/// One proposal waiting for a decision, named for a machine reader.
+#[derive(serde::Serialize)]
+struct WaitingJson {
+    id: String,
+    kind: String,
+    scope: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repo: Option<String>,
+    /// Its first line, for a one-line listing.
+    title: String,
+}
+
+/// A proposal's first line, or its id when it has no words.
+fn node_title(id: &str, body: &str) -> String {
+    body.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| id.to_owned())
+}
+
+fn cmd_review(list: bool, json: bool) -> Result<i32> {
     let dirs = dirs()?;
     // What waits anywhere on this machine: every repository's too.
     let loaded = knowledge::load_everywhere(&dirs)?;
@@ -1442,6 +1474,27 @@ fn cmd_review(list: bool) -> Result<i32> {
     let reviewed = duplicates::review_order(waiting.iter().cloned().zip(marks).collect());
     for broken in &broken {
         eprintln!("ohjaa: unreadable {}", unreadable_line(&dirs, broken));
+    }
+    if list && json {
+        let report = PendingJson {
+            schema: "ohjaa-pending.v1",
+            waiting: reviewed
+                .iter()
+                .map(|(pending, _)| WaitingJson {
+                    id: pending.node.id.clone(),
+                    kind: pending.node.kind.name().to_owned(),
+                    scope: pending.scope.name().to_owned(),
+                    repo: pending.repo.as_ref().map(|path| path.display().to_string()),
+                    title: node_title(&pending.node.id, &pending.node.body),
+                })
+                .collect(),
+            unreadable: broken
+                .iter()
+                .map(|broken| unreadable_line(&dirs, broken))
+                .collect(),
+        };
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(if broken.is_empty() { 0 } else { INCOMPLETE });
     }
     if waiting.is_empty() {
         if broken.is_empty() {
@@ -1853,7 +1906,7 @@ fn main() {
             repo.as_deref(),
             body,
         ),
-        Cmd::Review { list } => cmd_review(*list),
+        Cmd::Review { list, json } => cmd_review(*list, *json),
         Cmd::Accept { id } => cmd_decide("accept", id, None),
         Cmd::Reject { id } => cmd_decide("reject", id, None),
         Cmd::Retire { id, why } => cmd_decide("retire", id, Some(why)),

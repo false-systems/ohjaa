@@ -87,7 +87,7 @@ concepts mean.
 | `ohjaa apply` | Writes the knowledge into each agent's own instruction file, and an ignore block into git's global excludes. `--dry-run`, `--undo`. |
 | `ohjaa doctor` | Reports what differs from what `apply` would make it. Read-only. |
 | `ohjaa propose` | Proposes a node. It waits until a person decides. |
-| `ohjaa review` | Goes through what waits for a decision, from any folder, one at a time; a hand edit as what it changed. A person only. `--list` only lists them. |
+| `ohjaa review` | Goes through what waits for a decision, from any folder, one at a time; a hand edit as what it changed. A person only. `--list` only lists them; `--list --json` emits the waiting list as `ohjaa-pending.v1`. |
 | `ohjaa accept <id>`, `reject <id>` | Decide one proposal. A person only. |
 | `ohjaa retire <id> --why <why>` | Retires a current node, or a superseded one whose every successor is retired. It is kept, with its why. A person only. |
 | `ohjaa confirm <id>` | Confirms that a node still holds, as of today. A person only. |
