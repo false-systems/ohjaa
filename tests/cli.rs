@@ -1430,6 +1430,71 @@ fn review_does_not_claim_an_empty_queue_when_a_proposal_is_unreadable() {
 }
 
 #[test]
+fn review_list_json_reports_the_waiting_proposals_fields() {
+    let fixture = Fixture::new("review-json-fields");
+    let proposals = fixture.dir.join("state/ohjaa/proposals/mine");
+    waiting_proposal(
+        &proposals,
+        "ask-before-deps",
+        "Ask before adding a dependency.",
+    );
+    let (stdout, stderr, code) = output_of(fixture.ohjaa().args(["review", "--list", "--json"]));
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let json: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("valid JSON: {e}: {stdout}"));
+    assert_eq!(json["schema"], "ohjaa-pending.v1");
+    let waiting = json["waiting"].as_array().expect("waiting is an array");
+    assert_eq!(waiting.len(), 1, "{json}");
+    assert_eq!(waiting[0]["id"], "ask-before-deps");
+    assert_eq!(waiting[0]["kind"], "lesson");
+    assert_eq!(waiting[0]["scope"], "mine");
+    assert_eq!(waiting[0]["title"], "Ask before adding a dependency.");
+    assert!(waiting[0].get("repo").is_none(), "{json}");
+    assert_eq!(json["unreadable"], serde_json::json!([]));
+    fixture.cleanup();
+}
+
+#[test]
+fn review_list_json_is_empty_when_nothing_waits() {
+    let fixture = Fixture::new("review-json-empty");
+    let (stdout, stderr, code) = output_of(fixture.ohjaa().args(["review", "--list", "--json"]));
+    assert_eq!(code, Some(0), "{stderr}");
+    let json: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("valid JSON: {e}: {stdout}"));
+    assert_eq!(json["waiting"], serde_json::json!([]));
+    assert_eq!(json["unreadable"], serde_json::json!([]));
+    fixture.cleanup();
+}
+
+#[test]
+fn review_list_json_reports_unreadable_proposals_with_exit_4() {
+    let fixture = Fixture::new("review-json-unreadable");
+    let proposals = fixture.dir.join("state/ohjaa/proposals/mine");
+    fs::create_dir_all(&proposals).unwrap();
+    fs::write(proposals.join("broken.md"), "not a knowledge node\n").unwrap();
+    let (stdout, stderr, code) = output_of(fixture.ohjaa().args(["review", "--list", "--json"]));
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("valid JSON at exit 4: {e}: {stdout}"));
+    assert_eq!(json["waiting"], serde_json::json!([]));
+    assert_eq!(
+        json["unreadable"].as_array().map(|a| a.len()),
+        Some(1),
+        "{json}"
+    );
+    fixture.cleanup();
+}
+
+#[test]
+fn review_json_without_list_is_refused() {
+    let fixture = Fixture::new("review-json-nolist");
+    let (_, stderr, code) = output_of(fixture.ohjaa().args(["review", "--json"]));
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("--list"), "{stderr}");
+    fixture.cleanup();
+}
+
+#[test]
 fn a_file_inside_a_repository_gets_only_the_repositorys_knowledge() {
     if !git_available() {
         return;
