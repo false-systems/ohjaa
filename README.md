@@ -2,9 +2,9 @@
 
 # ohjaa
 
-Ohjaa is a local command-line tool that keeps what a person and their team
+**Ohjaa is a local command-line tool that keeps what a person and their team
 have decided and learned as small knowledge files, and writes the current
-ones into each coding agent's own instruction file. *Ohjaa* is Finnish for
+ones into each coding agent's own instruction file.** *Ohjaa* is Finnish for
 *steer*.
 
 It is for someone who works with coding agents such as Claude Code, Codex, pi
