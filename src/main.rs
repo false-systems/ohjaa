@@ -18,6 +18,7 @@ mod home;
 mod instructions;
 mod knowledge;
 mod lessons;
+mod occurrence;
 mod perimeter;
 mod process;
 mod repo_docs;

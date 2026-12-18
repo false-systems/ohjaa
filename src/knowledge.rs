@@ -1693,6 +1693,16 @@ pub fn propose(dirs: &Dirs, loaded: &Loaded, proposal: Proposal, today: Date) ->
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let path = dir.join(format!("{}.md", node.id));
     write_atomic(&path, &text)?;
+    let occurrence = crate::occurrence::knowledge_proposed(
+        &node.id,
+        &format!("{:?}", proposal.scope).to_lowercase(),
+        &format!("{:?}", proposal.kind).to_lowercase(),
+    );
+    if let Err(error) =
+        occurrence.and_then(|occ| crate::occurrence::write(&dirs.home.join("occurrences"), &occ))
+    {
+        eprintln!("ohjaa: occurrence write failed: {error}");
+    }
     Ok(path)
 }
 
@@ -2113,6 +2123,13 @@ pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
         scope: pending.scope,
         node,
     });
+    let occurrence =
+        crate::occurrence::knowledge_accepted(id, &format!("{:?}", pending.scope).to_lowercase());
+    if let Err(error) =
+        occurrence.and_then(|occ| crate::occurrence::write(&dirs.home.join("occurrences"), &occ))
+    {
+        eprintln!("ohjaa: occurrence write failed: {error}");
+    }
     Ok(outcome.record(dirs))
 }
 
