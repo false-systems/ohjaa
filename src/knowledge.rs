@@ -1698,8 +1698,8 @@ pub fn propose(dirs: &Dirs, loaded: &Loaded, proposal: Proposal, today: Date) ->
         &format!("{:?}", proposal.scope).to_lowercase(),
         &format!("{:?}", proposal.kind).to_lowercase(),
     );
-    if let Err(error) =
-        occurrence.and_then(|occ| crate::occurrence::write(&dirs.home.join("occurrences"), &occ))
+    if let Err(error) = occurrence
+        .and_then(|occ| false_protocol::occurrence::save(&dirs.home.join("occurrences"), &occ))
     {
         eprintln!("ohjaa: occurrence write failed: {error}");
     }
@@ -2125,8 +2125,8 @@ pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
     });
     let occurrence =
         crate::occurrence::knowledge_accepted(id, &format!("{:?}", pending.scope).to_lowercase());
-    if let Err(error) =
-        occurrence.and_then(|occ| crate::occurrence::write(&dirs.home.join("occurrences"), &occ))
+    if let Err(error) = occurrence
+        .and_then(|occ| false_protocol::occurrence::save(&dirs.home.join("occurrences"), &occ))
     {
         eprintln!("ohjaa: occurrence write failed: {error}");
     }

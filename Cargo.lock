@@ -156,8 +156,8 @@ checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
 
 [[package]]
 name = "false-protocol"
-version = "0.2.0"
-source = "git+https://github.com/false-systems/false-protocol.git?tag=v0.2.0#726384b2e2cf116df6590cca530a4ff16e69289a"
+version = "0.2.1"
+source = "git+https://github.com/false-systems/false-protocol.git?tag=v0.2.1#9a7df9f66d6e827b8ae3cf6aa147744012bf61e5"
 dependencies = [
  "serde",
  "serde_json",
