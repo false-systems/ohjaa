@@ -2939,3 +2939,25 @@ fn a_tests_own_git_ignores_the_repository_and_config_it_runs_under() {
     assert_eq!(set(&home_git, "XDG_CONFIG_HOME"), own("config"));
     fixture.cleanup();
 }
+
+#[test]
+fn leon_reports_json_usage_without_polluting_stdout() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_ohjaa"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["not-a-command", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], 2);
+    assert_eq!(error["message"], "wrong usage");
+    assert!(error["cause"].as_str().unwrap().contains("not-a-command"));
+    assert_eq!(error.as_object().unwrap().len(), 3);
+    let help = run(&["--help"]);
+    assert!(String::from_utf8(help.stdout)
+        .unwrap()
+        .contains("Exit codes: 0 done; 1 failed; 2 wrong usage; 3 refused; 4 partial; 75 busy."));
+}

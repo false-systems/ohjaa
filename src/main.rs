@@ -101,9 +101,7 @@ fn why_value(text: &str) -> std::result::Result<String, String> {
                   agent's own instruction file. Agents propose; a person accepts, at an \
                   interactive terminal. That check keeps agents out by convention, not proof: \
                   a program can fake a terminal.",
-    after_help = "Exit codes mean the same for every command: 0 done; 1 it could not run, or \
-                  `check` found errors; 2 wrong usage; 3 refused; 4 done in part, or something \
-                  could not be read. `ohjaa <command> --help` says what each means there."
+    after_help = "Exit codes: 0 done; 1 failed; 2 wrong usage; 3 refused; 4 partial; 75 busy.\nUse ohjaa <command> --help for details."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -1466,7 +1464,7 @@ fn cmd_review(list: bool, json: bool) -> Result<i32> {
     let loaded = knowledge::load_everywhere(&dirs)?;
     // What waits beside the history cannot be told, nor decided against it.
     if let Some(line) = knowledge::unread_line(&loaded, &dirs) {
-        eprintln!("ohjaa: nothing is reviewed: {line}");
+        diagnostic(INCOMPLETE, "ohjaa: nothing is reviewed", Some(&line));
         return Ok(INCOMPLETE);
     }
     let (waiting, broken) = knowledge::pending(&dirs, &loaded)?;
@@ -1475,7 +1473,11 @@ fn cmd_review(list: bool, json: bool) -> Result<i32> {
     let marks = duplicates::possible_duplicates(&loaded, &waiting, dirs.repo_clone().as_deref());
     let reviewed = duplicates::review_order(waiting.iter().cloned().zip(marks).collect());
     for broken in &broken {
-        eprintln!("ohjaa: unreadable {}", unreadable_line(&dirs, broken));
+        diagnostic(
+            INCOMPLETE,
+            &format!("ohjaa: unreadable {}", unreadable_line(&dirs, broken)),
+            None,
+        );
     }
     if list && json {
         let report = PendingJson {
@@ -1877,8 +1879,37 @@ fn scope_reaches(session: &scan::Session, dir: &Path) -> bool {
     })
 }
 
+/// Keep diagnostics off stdout: it may already hold a receipt or a partial report.
+fn json_requested() -> bool {
+    std::env::args_os()
+        .skip(1)
+        .take_while(|arg| arg != "--")
+        .any(|arg| arg == "--json")
+}
+
+fn diagnostic(code: i32, message: &str, cause: Option<&str>) {
+    if json_requested() {
+        eprintln!(
+            "{}",
+            serde_json::json!({"code":code,"message":message,"cause":cause})
+        );
+    } else if let Some(why) = cause {
+        eprintln!("{message}: {why}");
+    } else {
+        eprintln!("{message}");
+    }
+}
+
+fn usage(error: clap::Error) -> ! {
+    if error.use_stderr() && json_requested() {
+        diagnostic(2, "wrong usage", Some(error.to_string().trim()));
+        std::process::exit(2);
+    }
+    error.exit()
+}
+
 fn main() {
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|e| usage(e));
     let result = match &cli.command {
         Cmd::Brief {
             knowledge_only,
@@ -1932,11 +1963,10 @@ fn main() {
     match result {
         Ok(code) => std::process::exit(code),
         Err(error) => {
-            eprintln!("ohjaa: {error:#}");
             // A refusal to act (a person-only change, a set that would not
             // hold) and wrong usage are the errors with codes of their own.
             let is = |test: fn(&(dyn std::error::Error + 'static)) -> bool| error.chain().any(test);
-            std::process::exit(if is(|cause| cause.is::<knowledge::Refused>()) {
+            let code = if is(|cause| cause.is::<knowledge::Refused>()) {
                 REFUSED
             } else if is(|cause| cause.is::<Usage>()) {
                 USAGE
@@ -1944,7 +1974,9 @@ fn main() {
                 INCOMPLETE
             } else {
                 1
-            });
+            };
+            diagnostic(code, "ohjaa", Some(&format!("{error:#}")));
+            std::process::exit(code);
         }
     }
 }
