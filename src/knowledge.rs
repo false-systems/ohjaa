@@ -1693,6 +1693,7 @@ pub fn propose(dirs: &Dirs, loaded: &Loaded, proposal: Proposal, today: Date) ->
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let path = dir.join(format!("{}.md", node.id));
     write_atomic(&path, &text)?;
+    crate::occurrence::proposed(dirs, &node, proposal.scope, repo.as_deref(), &path);
     Ok(path)
 }
 
@@ -1769,6 +1770,7 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// What a decision changed, for the person to see and commit.
 #[derive(Debug, Default)]
 pub struct Outcome {
+    pub(crate) acceptance: Option<crate::occurrence::Acceptance>,
     pub written: Vec<PathBuf>,
     pub removed: Vec<PathBuf>,
     /// The files in the home the decision's commit records, and only those:
@@ -1782,6 +1784,12 @@ pub struct Outcome {
 }
 
 impl Outcome {
+    pub fn committed_in(&self, home: &Path) {
+        if let Some(acceptance) = &self.acceptance {
+            acceptance.publish(home);
+        }
+    }
+
     /// What the decision wrote into the home, to commit: it is in effect
     /// only once the home's history holds it.
     fn record(mut self, dirs: &Dirs) -> Outcome {
@@ -2093,7 +2101,10 @@ pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
             .chain(replaced_files.iter().map(PathBuf::as_path)),
     )?;
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    let mut outcome = Outcome::default();
+    let mut outcome = Outcome {
+        acceptance: Some(crate::occurrence::Acceptance::prepare(dirs, &pending)),
+        ..Outcome::default()
+    };
     write_atomic(&path, &fk::to_text(&node))?;
     outcome.written.push(path.clone());
     for (old, old_path) in replaced.iter().zip(replaced_files) {
@@ -2283,6 +2294,7 @@ mod tests {
             ];
             args.extend(named.iter().map(String::as_str));
             git(&args);
+            outcome.committed_in(&self.dirs.home);
             outcome
         }
 
@@ -2414,6 +2426,79 @@ mod tests {
             date_from_day_number(day_number(date("2024-02-29"))),
             date("2024-02-29")
         );
+    }
+
+    #[test]
+    fn accepted_event_follows_the_exact_proposal_only_after_commit() {
+        let sandbox = Sandbox::new("knowledge-events");
+        let id = "safe-retry";
+        let events = || {
+            std::fs::read_dir(sandbox.dirs.home.join("occurrences"))
+                .unwrap()
+                .map(|entry| {
+                    let bytes = std::fs::read(entry.unwrap().path()).unwrap();
+                    let text = std::str::from_utf8(&bytes).unwrap();
+                    for private in [
+                        "Knowledge safe-retry",
+                        "a test",
+                        sandbox.root.to_str().unwrap(),
+                    ] {
+                        assert!(!text.contains(private));
+                    }
+                    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        sandbox.propose(sandbox.proposal(Scope::Mine, id)).unwrap();
+        let first = events().pop().unwrap();
+        sandbox.reject(id).unwrap();
+        sandbox.propose(sandbox.proposal(Scope::Mine, id)).unwrap();
+        let before = events();
+        assert_eq!(before.len(), 2, "re-proposal is a new transition");
+        let second = before.iter().find(|e| e["id"] != first["id"]).unwrap();
+        assert_eq!(second["correlation_keys"][0], first["correlation_keys"][0]);
+        let outcome = accept(&sandbox.dirs, Which::Id(id), date("2026-09-25")).unwrap();
+        assert_eq!(events().len(), 2, "not in effect before the commit");
+        sandbox.commit(outcome);
+        let after = events();
+        assert_eq!(after.len(), 3);
+        let decided = after
+            .iter()
+            .find(|e| e["type"] == "knowledge.accepted")
+            .unwrap();
+        assert_eq!(decided["causation_id"], second["id"]);
+        assert_ne!(decided["id"], second["id"]);
+        assert_eq!(
+            decided["correlation_keys"][0],
+            second["correlation_keys"][0]
+        );
+    }
+
+    #[test]
+    fn a_missing_proposal_event_does_not_invent_a_parent() {
+        let sandbox = Sandbox::new("knowledge-missing");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "unlinked"))
+            .unwrap();
+        let dir = sandbox.dirs.home.join("occurrences");
+        let proposed = std::fs::read_dir(&dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        std::fs::remove_file(proposed).unwrap();
+        sandbox.accept("unlinked", date("2026-09-25")).unwrap();
+        let accepted = std::fs::read_dir(&dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let event: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(accepted).unwrap()).unwrap();
+        assert_eq!(event["type"], "knowledge.accepted");
+        assert!(event["causation_id"].is_null());
     }
 
     #[test]
