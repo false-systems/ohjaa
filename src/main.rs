@@ -1112,6 +1112,7 @@ fn after_decision(
     let subject = message.lines().next().unwrap_or_default();
     let committed = home::ohjaa_home().map(home::absolute).and_then(|home| {
         home::commit(&home, &message, lock, &outcome.committed)?;
+        outcome.committed_in(&home);
         Ok(home)
     });
     let in_effect = match committed {

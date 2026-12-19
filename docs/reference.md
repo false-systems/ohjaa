@@ -228,6 +228,20 @@ have near titles. The person decides.
 
 ### The home's history
 
+The local `occurrences/` directory in the home retains up to 200 raw
+knowledge events outside the decision history. A saved proposal emits
+`knowledge.proposed`. An acceptance emits `knowledge.accepted` only after
+the decision commit succeeds. The two events have different IDs. Their
+first correlation key identifies the scoped item (including an opaque
+clone discriminator for repo knowledge). A matching Toimija operation is
+a separate key. The proposal file's version identifies the parent when
+that record is still available; otherwise the link is omitted.
+
+Events include the node ID, scope and kind, not the path, body or origin.
+A storage failure warns without changing the decision. The vendored
+`sdlc.v1` dictionary restricts what Ohjaa can publish. It does not make
+a proposal current or authorize an agent to accept it.
+
 Mine, machine and each repository's accepted lessons are versioned in the
 home itself. The home is a local git repository with no remote. Ohjaa makes
 it with its first commit, or uses the repository the home already is, and

@@ -444,18 +444,57 @@ fn a_proposal_emits_a_knowledge_proposed_occurrence() {
             .current_dir(&repo),
     );
     assert_eq!(code, Some(0), "{stderr}");
-    let occurrence: serde_json::Value = serde_json::from_slice(
-        &fs::read(fixture.home_dir().join("occurrences/mine-rust-only.json"))
-            .unwrap_or_else(|e| panic!("occurrence: {e}")),
-    )
-    .unwrap();
+    let files: Vec<_> = fs::read_dir(fixture.home_dir().join("occurrences"))
+        .unwrap()
+        .collect();
+    assert_eq!(files.len(), 1);
+    let path = files[0].as_ref().unwrap().path();
+    let occurrence: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap_or_else(|e| panic!("occurrence: {e}")))
+            .unwrap();
     assert_eq!(occurrence["source"], "ohjaa");
     assert_eq!(occurrence["type"], "knowledge.proposed");
-    assert_eq!(occurrence["id"], "mine-rust-only");
+    assert_eq!(
+        occurrence["id"],
+        path.file_stem().unwrap().to_str().unwrap()
+    );
+    assert!(occurrence["id"]
+        .as_str()
+        .unwrap()
+        .starts_with("proposed-mine-rust-only-"));
     assert_eq!(occurrence["schema_id"], "sdlc.knowledge.proposed");
-    assert_eq!(occurrence["correlation_keys"], serde_json::json!(["rust-only"]));
+    assert_eq!(occurrence["correlation_keys"][0], "mine-rust-only");
     assert_eq!(occurrence["data"]["scope"], "mine");
     assert_eq!(occurrence["data"]["kind"], "decision");
+    fixture.cleanup();
+}
+
+#[test]
+fn an_unwritable_store_does_not_block_a_proposal() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("occurrence-blocked");
+    let repo = fixture.make_git_repo("work");
+    fs::create_dir_all(fixture.home_dir()).unwrap();
+    let blocked = fixture.home_dir().join("occurrences");
+    fs::write(&blocked, "reserved").unwrap();
+    let (_, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args([
+                "propose", "--scope", "mine", "--id", "rule", "--kind", "decision", "--origin",
+                "a test", "Test.",
+            ])
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stderr.contains("occurrence write failed"));
+    assert_eq!(fs::read_to_string(blocked).unwrap(), "reserved");
+    assert!(fixture
+        .dir
+        .join("state/ohjaa/proposals/mine/rule.md")
+        .is_file());
     fixture.cleanup();
 }
 
