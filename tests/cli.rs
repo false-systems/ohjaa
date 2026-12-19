@@ -470,6 +470,93 @@ fn a_proposal_emits_a_knowledge_proposed_occurrence() {
 }
 
 #[test]
+fn repo_events_only_correlate_a_matching_launch() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("knowledge-operation");
+    let here = fixture.make_git_repo("here");
+    let other = fixture.make_git_repo("other");
+    for (id, root, session, start, linked) in [
+        ("here", &here, "100-42", "work-100-42", true),
+        ("other", &other, "100-42", "work-100-42", false),
+        ("invalid", &here, "wrong", "work-wrong", false),
+        ("mismatch", &here, "100-42", "work-101-42", false),
+    ] {
+        let (_, stderr, code) = output_of(
+            fixture
+                .ohjaa()
+                .current_dir(&here)
+                .env("TOIMIJA_SESSION", session)
+                .env("TOIMIJA_WORK_STARTED_ID", start)
+                .env("TOIMIJA_REPO_ROOT", root)
+                .args([
+                    "propose", "--scope", "repo", "--id", id, "--kind", "decision", "--origin",
+                    "a test", "Test.",
+                ]),
+        );
+        assert_eq!(code, Some(0), "{stderr}");
+        let event = fs::read_dir(fixture.home_dir().join("occurrences"))
+            .unwrap()
+            .map(|entry| {
+                serde_json::from_slice::<serde_json::Value>(
+                    &fs::read(entry.unwrap().path()).unwrap(),
+                )
+                .unwrap()
+            })
+            .find(|e| e["data"]["id"] == id)
+            .unwrap();
+        let keys = event["correlation_keys"].as_array().unwrap();
+        assert_eq!(keys.len(), if linked { 2 } else { 1 }, "{id}");
+        if linked {
+            assert_eq!(keys[1], session);
+        }
+    }
+    fixture.cleanup();
+}
+
+#[test]
+fn retention_only_removes_old_raw_knowledge_events() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("knowledge-budget");
+    let repo = fixture.make_git_repo("work");
+    let dir = fixture.home_dir().join("occurrences");
+    fs::create_dir_all(&dir).unwrap();
+    for i in 0..201 {
+        let event = serde_json::json!({
+            "id":i.to_string(), "source":"ohjaa", "type":"knowledge.proposed", "severity":"info",
+            "timestamp":"2026-01-01T00:00:00Z", "schema_id":"sdlc.knowledge.proposed", "schema_version":"1",
+            "enrichment_state":if i == 200 { "entity_resolved" } else { "raw" }, "data":{}
+        });
+        let path = dir.join(format!("{i}.json"));
+        fs::write(&path, event.to_string()).unwrap();
+        if i == 0 || i == 200 {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000))
+                .unwrap();
+        }
+    }
+    fs::write(dir.join("notes.json"), "{}").unwrap();
+    fs::write(dir.join("broken.json"), "{").unwrap();
+    let (_, stderr, code) = output_of(fixture.ohjaa().current_dir(&repo).args([
+        "propose", "--scope", "mine", "--id", "new-item", "--kind", "decision", "--origin",
+        "a test", "Test.",
+    ]));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(!dir.join("0.json").exists());
+    assert!(dir.join("200.json").is_file());
+    assert_eq!(fs::read_to_string(dir.join("notes.json")).unwrap(), "{}");
+    assert_eq!(fs::read_to_string(dir.join("broken.json")).unwrap(), "{");
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 203);
+    fixture.cleanup();
+}
+
+#[test]
 fn an_unwritable_store_does_not_block_a_proposal() {
     if !git_available() {
         return;

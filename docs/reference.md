@@ -239,7 +239,8 @@ that record is still available; otherwise the link is omitted.
 
 Events include the node ID, scope and kind, not the path, body or origin.
 A storage failure warns without changing the decision. The vendored
-`sdlc.v1` dictionary restricts what Ohjaa can publish. It does not make
+`sdlc.v1` dictionary restricts what Ohjaa can publish. The raw event
+envelope is vendored from FALSE v0.2.1, with no build dependency. Neither makes
 a proposal current or authorize an agent to accept it.
 
 Mine, machine and each repository's accepted lessons are versioned in the
