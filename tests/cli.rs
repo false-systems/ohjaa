@@ -1644,6 +1644,10 @@ fn review_list_json_reports_unreadable_proposals_with_exit_4() {
     let json: serde_json::Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|e| panic!("valid JSON at exit 4: {e}: {stdout}"));
     assert_eq!(json["waiting"], serde_json::json!([]));
+    let error: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(error["code"], 4);
+    assert!(error["message"].as_str().unwrap().contains("unreadable"));
+    assert!(error.get("cause").is_some());
     assert_eq!(
         json["unreadable"].as_array().map(|a| a.len()),
         Some(1),
@@ -1657,7 +1661,9 @@ fn review_json_without_list_is_refused() {
     let fixture = Fixture::new("review-json-nolist");
     let (_, stderr, code) = output_of(fixture.ohjaa().args(["review", "--json"]));
     assert_eq!(code, Some(2), "{stderr}");
-    assert!(stderr.contains("--list"), "{stderr}");
+    let error: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(error["code"], 2);
+    assert!(error["cause"].as_str().unwrap().contains("--list"));
     fixture.cleanup();
 }
 
@@ -1906,6 +1912,12 @@ fn every_commands_help_lists_its_exit_codes() {
         assert_eq!(code, Some(0), "{command}");
         assert!(help.contains("Exit codes:\n  0  "), "{command}: {help}");
         assert!(help.contains("\n  2  wrong usage"), "{command}: {help}");
+        if matches!(
+            command.as_str(),
+            "review" | "apply" | "accept" | "reject" | "retire" | "confirm"
+        ) {
+            assert!(help.contains("75  busy"), "{command}: {help}");
+        }
     }
     fixture.cleanup();
 }
@@ -2938,4 +2950,26 @@ fn a_tests_own_git_ignores_the_repository_and_config_it_runs_under() {
     assert_eq!(set(&home_git, "HOME"), own("home"));
     assert_eq!(set(&home_git, "XDG_CONFIG_HOME"), own("config"));
     fixture.cleanup();
+}
+
+#[test]
+fn leon_reports_json_usage_without_polluting_stdout() {
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_ohjaa"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["not-a-command", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], 2);
+    assert_eq!(error["message"], "wrong usage");
+    assert!(error["cause"].as_str().unwrap().contains("not-a-command"));
+    assert_eq!(error.as_object().unwrap().len(), 3);
+    let help = run(&["--help"]);
+    assert!(String::from_utf8(help.stdout)
+        .unwrap()
+        .contains("Exit codes: 0 done; 1 failed; 2 wrong usage; 3 refused; 4 partial; 75 busy."));
 }

@@ -1,5 +1,12 @@
 # ohjaa reference
 
+Exit codes: 0 done; 1 failed; 2 wrong usage; 3 refused; 4 partial; 75 busy.
+A lock timeout exits 75 before that change is written. In interactive review,
+earlier decisions stay committed; the error reports how far the review got.
+With `--json`, command errors on stderr have `code`, `message` and `cause`.
+A report on stdout can still carry warnings. A partial report is not complete.
+
+
 This is the detail behind the [README](../README.md): what knowledge is, what
 each command does, and where ohjaa keeps what. `ohjaa <command> --help` gives
 the flags and exit codes of each command.

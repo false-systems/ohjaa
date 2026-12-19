@@ -101,9 +101,7 @@ fn why_value(text: &str) -> std::result::Result<String, String> {
                   agent's own instruction file. Agents propose; a person accepts, at an \
                   interactive terminal. That check keeps agents out by convention, not proof: \
                   a program can fake a terminal.",
-    after_help = "Exit codes mean the same for every command: 0 done; 1 it could not run, or \
-                  `check` found errors; 2 wrong usage; 3 refused; 4 done in part, or something \
-                  could not be read. `ohjaa <command> --help` says what each means there."
+    after_help = "Exit codes: 0 done; 1 failed; 2 wrong usage; 3 refused; 4 partial; 75 busy.\nUse ohjaa <command> --help for details."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -213,7 +211,8 @@ enum Cmd {
         "  3  refused: not at an interactive terminal\n  \
         4  reviewed in part: a proposal could not be read, or a decision could not be\n     \
            made; each is said. Or nothing reviewed: what the home's history holds\n     \
-           cannot be read"
+           cannot be read\n",
+        " 75  busy: the home is locked; earlier decisions still stand"
     ))]
     Review {
         /// Only list what is waiting; decide nothing.
@@ -317,7 +316,8 @@ enum Cmd {
            apply and dry run until it is fixed by hand; `ohjaa doctor` names it too;\n     \
            or a node file the home's history does not hold as it is: the block holds\n     \
            what the history holds, and the file is named, never committed; or --undo\n     \
-           did not take back all applied.toml holds, and kept the rest\n\n\
+           did not take back all applied.toml holds, and kept the rest\n \
+        75  busy: the home is locked; no change applied\n\n\
         Writes in the home (~/.config/ohjaa):\n  \
         applied.toml  what apply changes outside the home, kept before each change\n  \
         .git/         the home's history: what apply changed, one commit (made on\n                \
@@ -368,7 +368,8 @@ const DECIDE_EXIT: &str = concat!(
     "  3  refused: not at an interactive terminal, or the result would not hold together\n",
     "  4  decided, but not committed in the home, so not in effect: agents get what\n     \
        the home's history holds, and `ohjaa review` decides it again; or not decided:\n     \
-       a file at its destination waits for a decision of its own, or cannot be read"
+       a file at its destination waits for a decision of its own, or cannot be read\n",
+    " 75  busy: the home is locked; the decision was not made"
 );
 
 fn git(args: &[&str], cwd: Option<&Path>) -> Result<String> {
@@ -1038,14 +1039,8 @@ fn report(outcome: &Outcome) {
 
 /// The home's lock, held across a decision: its write, its commit and the
 /// agents' block, so decisions made at once are a commit each, in turn.
-fn decision_lock() -> Option<process::FileLock> {
-    match home::ohjaa_home() {
-        Ok(home) => home::lock(&home::absolute(home)),
-        Err(error) => {
-            eprintln!("ohjaa: warning: no home to lock: {error:#}");
-            None
-        }
-    }
+fn decision_lock() -> Result<process::FileLock> {
+    home::lock(&home::absolute(home::ohjaa_home()?))
 }
 
 /// After a person's decision on repo knowledge (an accept, a retirement, a
@@ -1065,7 +1060,7 @@ fn say_lessons(outcome: &Outcome) {
 
 fn cmd_decide(action: &str, id: &str, why: Option<&str>) -> Result<i32> {
     knowledge::require_person(action)?;
-    let lock = decision_lock();
+    let lock = decision_lock()?;
     let dirs = dirs()?;
     let today = knowledge::today();
     let (outcome, done) = match action {
@@ -1086,7 +1081,7 @@ fn cmd_decide(action: &str, id: &str, why: Option<&str>) -> Result<i32> {
     };
     println!("{done} {id}");
     report(&outcome);
-    let in_effect = after_decision(action, id, &outcome, why, lock.as_ref(), false);
+    let in_effect = after_decision(action, id, &outcome, why, Some(&lock), false);
     if action != "reject" && in_effect {
         say_lessons(&outcome);
     }
@@ -1466,7 +1461,7 @@ fn cmd_review(list: bool, json: bool) -> Result<i32> {
     let loaded = knowledge::load_everywhere(&dirs)?;
     // What waits beside the history cannot be told, nor decided against it.
     if let Some(line) = knowledge::unread_line(&loaded, &dirs) {
-        eprintln!("ohjaa: nothing is reviewed: {line}");
+        diagnostic(INCOMPLETE, "ohjaa: nothing is reviewed", Some(&line));
         return Ok(INCOMPLETE);
     }
     let (waiting, broken) = knowledge::pending(&dirs, &loaded)?;
@@ -1475,7 +1470,11 @@ fn cmd_review(list: bool, json: bool) -> Result<i32> {
     let marks = duplicates::possible_duplicates(&loaded, &waiting, dirs.repo_clone().as_deref());
     let reviewed = duplicates::review_order(waiting.iter().cloned().zip(marks).collect());
     for broken in &broken {
-        eprintln!("ohjaa: unreadable {}", unreadable_line(&dirs, broken));
+        diagnostic(
+            INCOMPLETE,
+            &format!("ohjaa: unreadable {}", unreadable_line(&dirs, broken)),
+            None,
+        );
     }
     if list && json {
         let report = PendingJson {
@@ -1568,7 +1567,10 @@ fn cmd_review(list: bool, json: bool) -> Result<i32> {
         };
         let id = &pending.node.id;
         // Held for the decision, never while the person thinks.
-        let lock = decision_lock();
+        let lock = decision_lock().with_context(|| format!(
+            "review stopped before deciding {}: {accepted} accepted, {rejected} rejected, {skipped} skipped",
+            review_title(id)
+        ))?;
         let action = if accepting { "accept" } else { "reject" };
         // The very file shown: another repository may wait with its id too.
         let which = knowledge::Which::Shown(pending);
@@ -1591,7 +1593,7 @@ fn cmd_review(list: bool, json: bool) -> Result<i32> {
                 if outcome.repo.is_some() {
                     report(&outcome);
                 }
-                let in_effect = after_decision(action, id, &outcome, None, lock.as_ref(), true);
+                let in_effect = after_decision(action, id, &outcome, None, Some(&lock), true);
                 drop(lock);
                 // Counted once it is in effect: one not committed waits still.
                 if !in_effect {
@@ -1877,8 +1879,51 @@ fn scope_reaches(session: &scan::Session, dir: &Path) -> bool {
     })
 }
 
+/// Keep diagnostics off stdout: it may already hold a receipt or a partial report.
+fn json_requested() -> bool {
+    std::env::args_os()
+        .skip(1)
+        .take_while(|arg| arg != "--")
+        .any(|arg| arg == "--json")
+}
+
+fn diagnostic(code: i32, message: &str, cause: Option<&str>) {
+    if json_requested() {
+        eprintln!(
+            "{}",
+            serde_json::json!({"code":code,"message":message,"cause":cause})
+        );
+    } else if let Some(why) = cause {
+        eprintln!("{message}: {why}");
+    } else {
+        eprintln!("{message}");
+    }
+}
+
+fn usage(error: clap::Error) -> ! {
+    if error.use_stderr() && json_requested() {
+        diagnostic(2, "wrong usage", Some(error.to_string().trim()));
+        std::process::exit(2);
+    }
+    error.exit()
+}
+
+fn error_code(error: &anyhow::Error) -> i32 {
+    if error.is::<knowledge::Refused>() {
+        REFUSED
+    } else if error.is::<Usage>() {
+        USAGE
+    } else if error.is::<knowledge::NotDone>() {
+        INCOMPLETE
+    } else if error.is::<process::Busy>() {
+        75
+    } else {
+        1
+    }
+}
+
 fn main() {
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|e| usage(e));
     let result = match &cli.command {
         Cmd::Brief {
             knowledge_only,
@@ -1932,19 +1977,9 @@ fn main() {
     match result {
         Ok(code) => std::process::exit(code),
         Err(error) => {
-            eprintln!("ohjaa: {error:#}");
-            // A refusal to act (a person-only change, a set that would not
-            // hold) and wrong usage are the errors with codes of their own.
-            let is = |test: fn(&(dyn std::error::Error + 'static)) -> bool| error.chain().any(test);
-            std::process::exit(if is(|cause| cause.is::<knowledge::Refused>()) {
-                REFUSED
-            } else if is(|cause| cause.is::<Usage>()) {
-                USAGE
-            } else if is(|cause| cause.is::<knowledge::NotDone>()) {
-                INCOMPLETE
-            } else {
-                1
-            });
+            let code = error_code(&error);
+            diagnostic(code, "ohjaa", Some(&format!("{error:#}")));
+            std::process::exit(code);
         }
     }
 }

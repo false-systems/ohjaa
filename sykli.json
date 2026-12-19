@@ -124,7 +124,7 @@
     },
     {
       "name": "clippy",
-      "run": "cargo clippy --workspace --all-targets -- -D warnings",
+      "run": "cargo clippy --workspace --all-targets --locked -- -D warnings",
       "after": [
         "fmt"
       ],
@@ -248,7 +248,7 @@
     },
     {
       "name": "test",
-      "run": "cargo test --workspace",
+      "run": "cargo test --workspace --locked",
       "after": [
         "fmt"
       ],

@@ -191,12 +191,23 @@ impl FileLock {
     }
 }
 
+#[derive(Debug)]
+pub struct Busy(String);
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Busy {}
+
 /// Take the lock on `path` (made, with its folder, when missing), waiting
 /// at most `wait` while another process holds it.
-pub fn lock_file(path: &std::path::Path, wait: Duration) -> Result<FileLock, String> {
+pub fn lock_file(path: &std::path::Path, wait: Duration) -> Result<FileLock> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+            .with_context(|| format!("cannot create {}", parent.display()))?;
     }
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -204,7 +215,7 @@ pub fn lock_file(path: &std::path::Path, wait: Duration) -> Result<FileLock, Str
         .read(true)
         .write(true)
         .open(path)
-        .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
+        .with_context(|| format!("cannot open {}", path.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::io::AsRawFd as _;
@@ -216,14 +227,15 @@ pub fn lock_file(path: &std::path::Path, wait: Duration) -> Result<FileLock, Str
             }
             let error = std::io::Error::last_os_error();
             if error.raw_os_error() != Some(libc::EWOULDBLOCK) {
-                return Err(format!("cannot lock {}: {error}", path.display()));
+                return Err(error).with_context(|| format!("cannot lock {}", path.display()));
             }
             if Instant::now() >= deadline || cancelled() {
-                return Err(format!(
+                return Err(Busy(format!(
                     "{} is held by another ohjaa (waited {}s)",
                     path.display(),
                     wait.as_secs()
-                ));
+                ))
+                .into());
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -249,7 +261,11 @@ mod tests {
         // waits like another process would, and gives up when told.
         let started = Instant::now();
         let refused = lock_file(&path, Duration::from_millis(150)).unwrap_err();
-        assert!(refused.contains("held by another ohjaa"), "{refused}");
+        assert!(
+            refused.to_string().contains("held by another ohjaa"),
+            "{refused}"
+        );
+        assert_eq!(crate::error_code(&refused), 75);
         assert!(started.elapsed() >= Duration::from_millis(150));
         drop(held);
         let again = lock_file(&path, Duration::from_millis(200)).unwrap();

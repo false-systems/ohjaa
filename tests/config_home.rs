@@ -1103,6 +1103,27 @@ fn a_home_that_is_a_linked_worktree_keeps_its_allowlist_to_itself() {
     assert!(!shared.contains("ohjaa"), "{shared}");
 }
 
+#[test]
+fn an_unavailable_lock_stops_apply_before_it_writes() {
+    let sandbox = Sandbox::new("unavailable-lock");
+    let config = sandbox.config();
+    sandbox.accepted(&config.join("mine"), "rust", "decision", "Rust.");
+    sandbox.apply();
+    let before = sandbox.git(&config, &["rev-parse", "HEAD"]);
+    sandbox.agent_file(".codex/AGENTS.md");
+    let lock = config.join(".git/ohjaa.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    let out = sandbox.ohjaa(&["apply"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).1.contains("ohjaa.lock"));
+    assert_eq!(sandbox.git(&config, &["rev-parse", "HEAD"]), before);
+    assert_eq!(
+        fs::read_to_string(sandbox.home().join(".codex/AGENTS.md")).unwrap(),
+        ""
+    );
+}
+
 /// #65's re-review, L1: ohjaa is killed while the home's git commits. That
 /// git goes on (it runs in a process group of its own), and it holds the
 /// home's lock until it ends: the next change waits for it, and each commit
