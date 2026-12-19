@@ -1564,7 +1564,10 @@ fn cmd_review(list: bool, json: bool) -> Result<i32> {
         };
         let id = &pending.node.id;
         // Held for the decision, never while the person thinks.
-        let lock = decision_lock()?;
+        let lock = decision_lock().with_context(|| format!(
+            "review stopped before deciding {}: {accepted} accepted, {rejected} rejected, {skipped} skipped",
+            review_title(id)
+        ))?;
         let action = if accepting { "accept" } else { "reject" };
         // The very file shown: another repository may wait with its id too.
         let which = knowledge::Which::Shown(pending);
