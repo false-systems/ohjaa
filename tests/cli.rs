@@ -1644,6 +1644,10 @@ fn review_list_json_reports_unreadable_proposals_with_exit_4() {
     let json: serde_json::Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|e| panic!("valid JSON at exit 4: {e}: {stdout}"));
     assert_eq!(json["waiting"], serde_json::json!([]));
+    let error: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(error["code"], 4);
+    assert!(error["message"].as_str().unwrap().contains("unreadable"));
+    assert!(error.get("cause").is_some());
     assert_eq!(
         json["unreadable"].as_array().map(|a| a.len()),
         Some(1),
@@ -1657,7 +1661,9 @@ fn review_json_without_list_is_refused() {
     let fixture = Fixture::new("review-json-nolist");
     let (_, stderr, code) = output_of(fixture.ohjaa().args(["review", "--json"]));
     assert_eq!(code, Some(2), "{stderr}");
-    assert!(stderr.contains("--list"), "{stderr}");
+    let error: serde_json::Value = serde_json::from_str(&stderr).unwrap();
+    assert_eq!(error["code"], 2);
+    assert!(error["cause"].as_str().unwrap().contains("--list"));
     fixture.cleanup();
 }
 

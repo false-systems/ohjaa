@@ -1036,14 +1036,8 @@ fn report(outcome: &Outcome) {
 
 /// The home's lock, held across a decision: its write, its commit and the
 /// agents' block, so decisions made at once are a commit each, in turn.
-fn decision_lock() -> Option<process::FileLock> {
-    match home::ohjaa_home() {
-        Ok(home) => home::lock(&home::absolute(home)),
-        Err(error) => {
-            eprintln!("ohjaa: warning: no home to lock: {error:#}");
-            None
-        }
-    }
+fn decision_lock() -> Result<process::FileLock> {
+    home::lock(&home::absolute(home::ohjaa_home()?))
 }
 
 /// After a person's decision on repo knowledge (an accept, a retirement, a
@@ -1063,7 +1057,7 @@ fn say_lessons(outcome: &Outcome) {
 
 fn cmd_decide(action: &str, id: &str, why: Option<&str>) -> Result<i32> {
     knowledge::require_person(action)?;
-    let lock = decision_lock();
+    let lock = decision_lock()?;
     let dirs = dirs()?;
     let today = knowledge::today();
     let (outcome, done) = match action {
@@ -1084,7 +1078,7 @@ fn cmd_decide(action: &str, id: &str, why: Option<&str>) -> Result<i32> {
     };
     println!("{done} {id}");
     report(&outcome);
-    let in_effect = after_decision(action, id, &outcome, why, lock.as_ref(), false);
+    let in_effect = after_decision(action, id, &outcome, why, Some(&lock), false);
     if action != "reject" && in_effect {
         say_lessons(&outcome);
     }
@@ -1570,7 +1564,7 @@ fn cmd_review(list: bool, json: bool) -> Result<i32> {
         };
         let id = &pending.node.id;
         // Held for the decision, never while the person thinks.
-        let lock = decision_lock();
+        let lock = decision_lock()?;
         let action = if accepting { "accept" } else { "reject" };
         // The very file shown: another repository may wait with its id too.
         let which = knowledge::Which::Shown(pending);
@@ -1593,7 +1587,7 @@ fn cmd_review(list: bool, json: bool) -> Result<i32> {
                 if outcome.repo.is_some() {
                     report(&outcome);
                 }
-                let in_effect = after_decision(action, id, &outcome, None, lock.as_ref(), true);
+                let in_effect = after_decision(action, id, &outcome, None, Some(&lock), true);
                 drop(lock);
                 // Counted once it is in effect: one not committed waits still.
                 if !in_effect {
@@ -1908,6 +1902,20 @@ fn usage(error: clap::Error) -> ! {
     error.exit()
 }
 
+fn error_code(error: &anyhow::Error) -> i32 {
+    if error.is::<knowledge::Refused>() {
+        REFUSED
+    } else if error.is::<Usage>() {
+        USAGE
+    } else if error.is::<knowledge::NotDone>() {
+        INCOMPLETE
+    } else if error.is::<process::Busy>() {
+        75
+    } else {
+        1
+    }
+}
+
 fn main() {
     let cli = Cli::try_parse().unwrap_or_else(|e| usage(e));
     let result = match &cli.command {
@@ -1963,18 +1971,7 @@ fn main() {
     match result {
         Ok(code) => std::process::exit(code),
         Err(error) => {
-            // A refusal to act (a person-only change, a set that would not
-            // hold) and wrong usage are the errors with codes of their own.
-            let is = |test: fn(&(dyn std::error::Error + 'static)) -> bool| error.chain().any(test);
-            let code = if is(|cause| cause.is::<knowledge::Refused>()) {
-                REFUSED
-            } else if is(|cause| cause.is::<Usage>()) {
-                USAGE
-            } else if is(|cause| cause.is::<knowledge::NotDone>()) {
-                INCOMPLETE
-            } else {
-                1
-            };
+            let code = error_code(&error);
             diagnostic(code, "ohjaa", Some(&format!("{error:#}")));
             std::process::exit(code);
         }

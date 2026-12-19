@@ -397,7 +397,7 @@ pub fn apply(dry_run: bool) -> Result<i32> {
     // What apply plans, makes and commits is one change to the home, never
     // interleaved with a decision's. A dry run writes nothing, the lock's
     // file included.
-    let lock = (!dry_run).then(|| home::lock(&home)).flatten();
+    let lock = (!dry_run).then(|| home::lock(&home)).transpose()?;
     let global = gitconfig::GlobalFacts::read()?;
     let mut steps: Vec<Step> = Vec::new();
 
@@ -740,7 +740,7 @@ fn as_it_was(text: String, newline: bool) -> String {
 /// its record. The home's history stays.
 pub fn undo(dry_run: bool) -> Result<i32> {
     let home = std::path::absolute(home::ohjaa_home()?)?;
-    let lock = (!dry_run).then(|| home::lock(&home)).flatten();
+    let lock = (!dry_run).then(|| home::lock(&home)).transpose()?;
     let record = read_record(&home)?;
     let recorded = |key: &str| record.get(key).cloned();
     let yes = |key: &str| record.get(key).is_some_and(|value| value == "true");

@@ -77,38 +77,19 @@ fn repository_dirs(home: &Path) -> (PathBuf, PathBuf) {
 /// ohjaa at a time changes the home and commits it, so each decision, apply
 /// and adopt is one commit holding its own change, and the agents' block is
 /// rendered from what was just decided. A change that has to wait says so;
-/// one that cannot take it in time says that, and goes on without it:
-/// nothing waits on another ohjaa for good.
-pub fn lock(home: &Path) -> Option<process::FileLock> {
+/// if the wait expires, do not risk mixing two decisions in one commit.
+pub fn lock(home: &Path) -> Result<process::FileLock> {
     let path = repository_dirs(home).0.join("ohjaa.lock");
-    let taken = process::lock_file(&path, std::time::Duration::ZERO).or_else(|_| {
+    process::lock_file(&path, std::time::Duration::ZERO).or_else(|error| {
+        if !error.is::<process::Busy>() {
+            return Err(error);
+        }
         eprintln!(
             "ohjaa: waiting for another ohjaa's change to the home ({}) to finish",
             path.display()
         );
         process::lock_file(&path, LOCK_WAIT)
-    });
-    match taken {
-        Ok(lock) => Some(lock),
-        Err(why) => {
-            // Its holder is another ohjaa, or the git that one runs here.
-            let why = if why.contains("held by another") {
-                format!(
-                    "{} is still held after {}s, by another ohjaa's change to the home (that \
-                     ohjaa, or the git it runs there)",
-                    path.display(),
-                    LOCK_WAIT.as_secs()
-                )
-            } else {
-                why
-            };
-            eprintln!(
-                "ohjaa: warning: {why}; going on without the home's lock, so this change may \
-                 share a commit with another"
-            );
-            None
-        }
-    }
+    })
 }
 
 const EXCLUDE_BEGIN: &str = "# >>> ohjaa: the home's history holds only what ohjaa keeps here";
