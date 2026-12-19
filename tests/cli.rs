@@ -1912,6 +1912,12 @@ fn every_commands_help_lists_its_exit_codes() {
         assert_eq!(code, Some(0), "{command}");
         assert!(help.contains("Exit codes:\n  0  "), "{command}: {help}");
         assert!(help.contains("\n  2  wrong usage"), "{command}: {help}");
+        if matches!(
+            command.as_str(),
+            "review" | "apply" | "accept" | "reject" | "retire" | "confirm"
+        ) {
+            assert!(help.contains("75  busy"), "{command}: {help}");
+        }
     }
     fixture.cleanup();
 }

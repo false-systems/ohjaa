@@ -211,7 +211,8 @@ enum Cmd {
         "  3  refused: not at an interactive terminal\n  \
         4  reviewed in part: a proposal could not be read, or a decision could not be\n     \
            made; each is said. Or nothing reviewed: what the home's history holds\n     \
-           cannot be read"
+           cannot be read\n",
+        " 75  busy: the home is locked; earlier decisions still stand"
     ))]
     Review {
         /// Only list what is waiting; decide nothing.
@@ -315,7 +316,8 @@ enum Cmd {
            apply and dry run until it is fixed by hand; `ohjaa doctor` names it too;\n     \
            or a node file the home's history does not hold as it is: the block holds\n     \
            what the history holds, and the file is named, never committed; or --undo\n     \
-           did not take back all applied.toml holds, and kept the rest\n\n\
+           did not take back all applied.toml holds, and kept the rest\n \
+        75  busy: the home is locked; no change applied\n\n\
         Writes in the home (~/.config/ohjaa):\n  \
         applied.toml  what apply changes outside the home, kept before each change\n  \
         .git/         the home's history: what apply changed, one commit (made on\n                \
@@ -366,7 +368,8 @@ const DECIDE_EXIT: &str = concat!(
     "  3  refused: not at an interactive terminal, or the result would not hold together\n",
     "  4  decided, but not committed in the home, so not in effect: agents get what\n     \
        the home's history holds, and `ohjaa review` decides it again; or not decided:\n     \
-       a file at its destination waits for a decision of its own, or cannot be read"
+       a file at its destination waits for a decision of its own, or cannot be read\n",
+    " 75  busy: the home is locked; the decision was not made"
 );
 
 fn git(args: &[&str], cwd: Option<&Path>) -> Result<String> {
