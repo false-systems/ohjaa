@@ -13,6 +13,7 @@ mod doctor;
 mod duplicates;
 mod flat_toml;
 mod gitconfig;
+mod harness;
 mod history;
 mod home;
 mod instructions;
