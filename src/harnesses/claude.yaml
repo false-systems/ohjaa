@@ -1,0 +1,12 @@
+# Built-in harness.v1 profile. Shape: false-brain agent-tooling/contracts/harness.v1.md.
+# Ohjaa reads the instructions facet only; other facets are other tools' data.
+schema: harness.v1
+name: claude
+display: Claude Code
+launch:
+  prompt: positional
+instructions:
+  reads: AGENTS.md
+  # Conditional on options, settings and environment: the rule set lives in
+  # ohjaa's repo_docs, selected by this name.
+  adapter: claude

@@ -51,7 +51,7 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reads {
     /// It does, by `how`: the briefing leaves the lessons there to it.
-    Yes { agent: &'static str, how: String },
+    Yes { agent: String, how: String },
     /// It does not, or ohjaa cannot tell, because of `why`: the briefing
     /// carries them.
     No { why: String },
@@ -65,7 +65,22 @@ pub const CODEX_PROJECT_DOC_MAX_BYTES: usize = 32_768;
 /// the repository at `root`, whether it reads `root`'s AGENTS.md as far as
 /// `end` (the byte where the last lesson's line ends in it).
 pub fn reads(agent: Option<(&str, &[String])>, root: &Path, launch: &Path, end: usize) -> Reads {
-    reads_with(agent, root, launch, end, &|name| std::env::var_os(name))
+    let harnesses = match crate::harness::Harnesses::load(Some(root)) {
+        Ok(harnesses) => harnesses,
+        Err(why) => {
+            return Reads::No {
+                why: format!("harness profiles could not be read: {why}"),
+            }
+        }
+    };
+    reads_with(
+        agent,
+        root,
+        launch,
+        end,
+        &|name| std::env::var_os(name),
+        &harnesses,
+    )
 }
 
 fn reads_with(
@@ -74,6 +89,7 @@ fn reads_with(
     launch: &Path,
     end: usize,
     var: &dyn Fn(&str) -> Option<OsString>,
+    harnesses: &crate::harness::Harnesses,
 ) -> Reads {
     let no = |why: String| Reads::No { why };
     let Some((command, args)) = agent else {
@@ -83,28 +99,40 @@ fn reads_with(
                 .to_owned(),
         );
     };
-    let key = Path::new(command)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(command);
+    let key = crate::harness::basename(command);
     let options: Vec<&str> = args
         .iter()
         .map(String::as_str)
         .take_while(|arg| *arg != "--")
         .collect();
-    let (agent, result) = match key {
-        "claude" => ("Claude Code", claude(&options, root, launch, var)),
-        "codex" => ("Codex", codex(&options, root, end, var)),
-        "pi" => ("pi", pi(&options, root)),
-        "opencode" => ("opencode", opencode(&options, var)),
-        _ => {
-            return no(format!(
-                "ohjaa does not know whether {command} reads AGENTS.md"
-            ))
-        }
+    let result = match harnesses.adapter(key) {
+        Some("claude") => claude(&options, root, launch, var),
+        Some("codex") => codex(
+            &options,
+            root,
+            end,
+            var,
+            harnesses
+                .max_bytes(key)
+                .unwrap_or(CODEX_PROJECT_DOC_MAX_BYTES),
+        ),
+        Some("pi") => pi(&options, root),
+        Some("opencode") => opencode(&options, var),
+        Some(adapter) => Err(format!("ohjaa has no rule set named `{adapter}`")),
+        None => match harnesses.reads(key) {
+            Some(reads) => Ok(format!("its profile declares it reads {reads}")),
+            None => {
+                return no(format!(
+                    "ohjaa does not know whether {command} reads AGENTS.md"
+                ))
+            }
+        },
     };
     match result {
-        Ok(how) => Reads::Yes { agent, how },
+        Ok(how) => Reads::Yes {
+            agent: harnesses.display(key).unwrap_or_else(|| key.to_string()),
+            how,
+        },
         Err(why) => no(why),
     }
 }
@@ -543,6 +571,7 @@ fn codex(
     root: &Path,
     end: usize,
     var: &dyn Fn(&str) -> Option<OsString>,
+    default_cap: usize,
 ) -> Result<String, String> {
     let override_md = root.join("AGENTS.override.md");
     if override_md.is_file() {
@@ -551,7 +580,7 @@ fn codex(
             override_md.display()
         ));
     }
-    let (cap, from) = codex_cap(options, var)?;
+    let (cap, from) = codex_cap(options, var, default_cap)?;
     if cap == 0 {
         return Err(format!(
             "project_doc_max_bytes is 0 ({from}), so Codex reads no AGENTS.md"
@@ -574,6 +603,7 @@ fn codex(
 fn codex_cap(
     options: &[&str],
     var: &dyn Fn(&str) -> Option<OsString>,
+    default_cap: usize,
 ) -> Result<(usize, String), String> {
     const KEY: &str = "project_doc_max_bytes";
     let number = |text: &str| text.trim().replace('_', "").parse::<usize>().ok();
@@ -621,7 +651,7 @@ fn codex_cap(
             }
         }
     }
-    Ok((CODEX_PROJECT_DOC_MAX_BYTES, "its default".to_owned()))
+    Ok((default_cap, "its default".to_owned()))
 }
 
 fn pi(options: &[&str], root: &Path) -> Result<String, String> {
@@ -682,12 +712,26 @@ mod tests {
         let none = |_: &str| -> Option<OsString> { None };
         let args = vec!["--".to_owned(), "-nc".to_owned()];
         assert!(matches!(
-            reads_with(Some(("pi", &args)), &root, &root, 0, &none),
+            reads_with(
+                Some(("pi", &args)),
+                &root,
+                &root,
+                0,
+                &none,
+                &crate::harness::Harnesses::builtin()
+            ),
             Reads::Yes { .. }
         ));
         let args = vec!["-nc".to_owned()];
         assert!(matches!(
-            reads_with(Some(("/usr/bin/pi", &args)), &root, &root, 0, &none),
+            reads_with(
+                Some(("/usr/bin/pi", &args)),
+                &root,
+                &root,
+                0,
+                &none,
+                &crate::harness::Harnesses::builtin()
+            ),
             Reads::No { .. }
         ));
     }
@@ -696,20 +740,35 @@ mod tests {
     fn codexs_cap_comes_from_its_option_then_its_config_then_its_default() {
         let none = |_: &str| -> Option<OsString> { None };
         assert_eq!(
-            codex_cap(&["-c", "project_doc_max_bytes=10"], &none)
-                .unwrap()
-                .0,
+            codex_cap(
+                &["-c", "project_doc_max_bytes=10"],
+                &none,
+                CODEX_PROJECT_DOC_MAX_BYTES
+            )
+            .unwrap()
+            .0,
             10
         );
         assert_eq!(
-            codex_cap(&["--config=project_doc_max_bytes=2_048"], &none)
-                .unwrap()
-                .0,
+            codex_cap(
+                &["--config=project_doc_max_bytes=2_048"],
+                &none,
+                CODEX_PROJECT_DOC_MAX_BYTES
+            )
+            .unwrap()
+            .0,
             2048
         );
-        assert!(codex_cap(&["-c", "project_doc_max_bytes=lots"], &none).is_err());
+        assert!(codex_cap(
+            &["-c", "project_doc_max_bytes=lots"],
+            &none,
+            CODEX_PROJECT_DOC_MAX_BYTES
+        )
+        .is_err());
         assert_eq!(
-            codex_cap(&[], &none).unwrap().0,
+            codex_cap(&[], &none, CODEX_PROJECT_DOC_MAX_BYTES)
+                .unwrap()
+                .0,
             CODEX_PROJECT_DOC_MAX_BYTES
         );
     }

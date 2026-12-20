@@ -1,0 +1,7 @@
+# Built-in harness.v1 profile. Shape: false-brain agent-tooling/contracts/harness.v1.md.
+# Ohjaa reads the instructions facet only; other facets are other tools' data.
+schema: harness.v1
+name: gemini
+display: Gemini CLI
+launch:
+  prompt: positional
