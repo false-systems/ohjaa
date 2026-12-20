@@ -277,4 +277,29 @@ mod tests {
             .unwrap_err()
             .contains("name"));
     }
+
+    /// The golden fixture of the contract, vendored from false-brain
+    /// `agent-tooling/contracts/harness.v1.fixture.json`. Ohjaa's reader must
+    /// load it and read its `instructions` facet: `vibe` declares a simple
+    /// `reads: AGENTS.md` with no adapter, so ohjaa answers directly rather
+    /// than "unknown".
+    #[test]
+    fn the_golden_fixture_loads_and_delivers() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures")
+            .join("harness.v1.fixture.json");
+        let text = fs::read_to_string(&path).unwrap();
+        let profile: HarnessProfile = serde_json::from_str(&text).unwrap();
+        validate(&profile, &path).unwrap();
+        assert_eq!(profile.name, "vibe");
+        let instructions = profile.instructions.as_ref().unwrap();
+        assert_eq!(instructions.reads, "AGENTS.md");
+        assert_eq!(instructions.adapter, None);
+        assert_eq!(instructions.max_bytes, None);
+
+        let mut harnesses = Harnesses::builtin();
+        harnesses.insert(profile, Origin::Repository);
+        assert_eq!(harnesses.reads("vibe"), Some("AGENTS.md"));
+        assert_eq!(harnesses.adapter("vibe"), None);
+    }
 }
