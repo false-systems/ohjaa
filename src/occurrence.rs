@@ -2,6 +2,10 @@
 //! kind and opaque keys leave the decision path, never text or local paths.
 mod protocol;
 mod sdlc;
+#[cfg(test)]
+#[rustfmt::skip]
+#[path = "../vendor/sdlc.v1/vectors.rs"]
+pub(crate) mod vectors;
 mod store;
 
 fn product() -> protocol::Product {
