@@ -30,7 +30,7 @@ validation:
   privileged: []
 
 boundaries:
-  - "One `ohjaa` binary, and beside it the crate of the knowledge-node format, `crates/knowledge-node`. Dependencies: anyhow, clap, serde, serde_json and libc; the format's crate, toml; tests also serde_yaml. Every addition needs a reason."
+  - "One `ohjaa` binary, and beside it the crate of the knowledge-node format, `crates/knowledge-node`. Dependencies: anyhow, clap, serde, serde_json and libc; the format's crate, toml; serde_yaml for the harness.v1 profiles (`src/harness.rs`). Every addition needs a reason."
   - "Ohjaa holds Knowledge; toimija reports facts. Never reimplement what toimija derives: shell out to its CLI and read its --json."
   - "Ohjaa stores Knowledge, in git. Everything else is derived when asked: no cache, no knowledge index and no daemon."
   - "The workflow lives in the home (~/.config/ohjaa), outside every repository. Two commands write into a checkout, where they are pointed, and neither checks for a person: `ohjaa lessons` (the `## Lessons` section of its AGENTS.md) and `ohjaa brief --write <file>` (a marked block in that file; in a repository, only its own knowledge). Either is a working-copy change, committed like any other. No hook or config of a repository is written."
