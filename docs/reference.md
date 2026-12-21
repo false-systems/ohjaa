@@ -664,9 +664,9 @@ is each in full, with what ohjaa keeps where.
 - **One binary.** The `ohjaa` crate produces a single `ohjaa` binary. The
   knowledge-node format has a crate of its own beside it,
   `crates/knowledge-node`, which depends only on `toml`. Ohjaa's other
-  dependencies are `anyhow`, `clap`, `serde`, `serde_json` and `libc` (file
-  locks, process groups, the local time zone). Tests alone also use
-  `serde_yaml`. Every addition needs a reason.
+  dependencies are `anyhow`, `clap`, `serde`, `serde_json`, `libc` (file
+  locks, process groups, the local time zone) and `serde_yaml` (the
+  harness.v1 profiles, `src/harness.rs`). Every addition needs a reason.
 - **Ohjaa holds knowledge; toimija reports facts.** Ohjaa never
   reimplements what toimija derives. It runs toimija's CLI and reads its
   `--json`.
