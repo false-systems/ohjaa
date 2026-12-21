@@ -5,3 +5,4 @@ fixtures/** -text
 # never let Git rewrite line endings or whitespace in them.
 vendor/** -text
 scripts/vendor-sdlc-contract.sh -text
+scripts/sdlc-vendor/** -text
