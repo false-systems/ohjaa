@@ -2474,6 +2474,42 @@ mod tests {
         );
     }
 
+    /// The data of every event this tool actually emits satisfies the vendored
+    /// sdlc.v1 payload contract: id, kind and scope only, never a body, text,
+    /// repository or path.
+    #[test]
+    fn emitted_events_match_the_vendored_payload_contract() {
+        let sandbox = Sandbox::new("payload-contract");
+        let events = || {
+            std::fs::read_dir(sandbox.dirs.home.join("occurrences"))
+                .unwrap()
+                .map(|entry| {
+                    serde_json::from_slice::<serde_json::Value>(
+                        &std::fs::read(entry.unwrap().path()).unwrap(),
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "rust-only"))
+            .unwrap();
+        sandbox.accept("rust-only", date("2026-09-25")).unwrap();
+        let emitted = events();
+        let mut kinds = std::collections::BTreeSet::new();
+        for event in &emitted {
+            let kind = event["type"].as_str().unwrap();
+            kinds.insert(kind);
+            crate::occurrence::vectors::check_payload(kind, &event["data"])
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        assert_eq!(
+            kinds.into_iter().collect::<Vec<_>>(),
+            ["knowledge.accepted", "knowledge.proposed"],
+            "every producer event was emitted and checked: {emitted:?}"
+        );
+    }
+
     #[test]
     fn a_missing_proposal_event_does_not_invent_a_parent() {
         let sandbox = Sandbox::new("knowledge-missing");

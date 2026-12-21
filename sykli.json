@@ -89,6 +89,7 @@
         "install.sh",
         "installer/test.sh",
         "rust-toolchain.toml",
+        "scripts/vendor-sdlc-contract.sh",
         "src/apply.rs",
         "src/doctor.rs",
         "src/duplicates.rs",
@@ -109,7 +110,6 @@
         "src/occurrence.rs",
         "src/occurrence/protocol.rs",
         "src/occurrence/sdlc.rs",
-        "src/occurrence/sdlc.v1.json",
         "src/occurrence/store.rs",
         "src/perimeter.rs",
         "src/process.rs",
@@ -121,7 +121,12 @@
         "tests/instructions.rs",
         "tests/lessons.rs",
         "tests/repo_config.rs",
-        "tests/terminal.rs"
+        "tests/terminal.rs",
+        "vendor/sdlc.v1.contract",
+        "vendor/sdlc.v1/sdlc.v1.json",
+        "vendor/sdlc.v1/sdlc.v1.md",
+        "vendor/sdlc.v1/sdlc.v1.vectors.json",
+        "vendor/sdlc.v1/vectors.rs"
       ],
       "env": {
         "CARGO_BUILD_BUILD_DIR": "${worktree_cache}/cargo-build",
@@ -219,6 +224,7 @@
         "install.sh",
         "installer/test.sh",
         "rust-toolchain.toml",
+        "scripts/vendor-sdlc-contract.sh",
         "src/apply.rs",
         "src/doctor.rs",
         "src/duplicates.rs",
@@ -239,7 +245,6 @@
         "src/occurrence.rs",
         "src/occurrence/protocol.rs",
         "src/occurrence/sdlc.rs",
-        "src/occurrence/sdlc.v1.json",
         "src/occurrence/store.rs",
         "src/perimeter.rs",
         "src/process.rs",
@@ -251,7 +256,12 @@
         "tests/instructions.rs",
         "tests/lessons.rs",
         "tests/repo_config.rs",
-        "tests/terminal.rs"
+        "tests/terminal.rs",
+        "vendor/sdlc.v1.contract",
+        "vendor/sdlc.v1/sdlc.v1.json",
+        "vendor/sdlc.v1/sdlc.v1.md",
+        "vendor/sdlc.v1/sdlc.v1.vectors.json",
+        "vendor/sdlc.v1/vectors.rs"
       ],
       "env": {
         "CARGO_BUILD_BUILD_DIR": "${worktree_cache}/cargo-build",
@@ -349,6 +359,7 @@
         "install.sh",
         "installer/test.sh",
         "rust-toolchain.toml",
+        "scripts/vendor-sdlc-contract.sh",
         "src/apply.rs",
         "src/doctor.rs",
         "src/duplicates.rs",
@@ -369,7 +380,6 @@
         "src/occurrence.rs",
         "src/occurrence/protocol.rs",
         "src/occurrence/sdlc.rs",
-        "src/occurrence/sdlc.v1.json",
         "src/occurrence/store.rs",
         "src/perimeter.rs",
         "src/process.rs",
@@ -381,7 +391,12 @@
         "tests/instructions.rs",
         "tests/lessons.rs",
         "tests/repo_config.rs",
-        "tests/terminal.rs"
+        "tests/terminal.rs",
+        "vendor/sdlc.v1.contract",
+        "vendor/sdlc.v1/sdlc.v1.json",
+        "vendor/sdlc.v1/sdlc.v1.md",
+        "vendor/sdlc.v1/sdlc.v1.vectors.json",
+        "vendor/sdlc.v1/vectors.rs"
       ],
       "env": {
         "CARGO_BUILD_BUILD_DIR": "${worktree_cache}/cargo-build",

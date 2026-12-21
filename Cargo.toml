@@ -10,8 +10,9 @@ readme = "README.md"
 keywords = ["agents", "knowledge", "instructions", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 # The package is the source, the README and the licence: no tests, fixtures,
-# CI files or agent guides.
-include = ["src/**", "Cargo.toml", "README.md", "LICENSE"]
+# CI files or agent guides. The vendored sdlc.v1 contract is part of the
+# source: src/occurrence/sdlc.rs includes it at compile time.
+include = ["src/**", "vendor/**", "Cargo.toml", "README.md", "LICENSE"]
 
 # One `cargo test` or `cargo clippy` at the root covers both crates.
 [workspace]
