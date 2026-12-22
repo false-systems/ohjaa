@@ -1,19 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 444" fill="none" role="img" aria-labelledby="t d">
-<title id="t">ohjaa propose, then ohjaa check</title>
-<desc id="d">Two commands and their output. ohjaa propose records a lesson that waits for a person to accept it. ohjaa check then flags a fact, containers-run-in-podman, that may no longer hold because the podman command is not there, and sums up: 2 current, 1 waiting for a decision, 1 flag.</desc>
-<rect width="1200" height="444" fill="#f1ebdc"/>
-<g stroke="#171715" stroke-width="2"><path d="M40 40H56M48 32V48M1144 404H1160M1152 396V412"/></g>
-<g stroke="#b9b3a5" stroke-width="1"><path d="M64 96H1136M64 132H1136M64 168H1136M64 204H1136M64 240H1136M64 276H1136M64 312H1136M64 348H1136M64 384H1136M64 420H1136"/></g>
-<rect x="64" y="278" width="6" height="32" fill="#d4aa4e"/>
-<g font-family="'Geist Mono', ui-monospace, Menlo, Consolas, monospace" font-size="20">
-<text x="84" y="86" fill="#171715" font-weight="600"><tspan fill="#c75b36">$</tspan> ohjaa propose --scope mine --id ask-before-adding-a-dependency --kind lesson \</text>
-<text x="132" y="122" fill="#171715" font-weight="600">--origin "review comment: 'why is this crate here?'" \</text>
-<text x="132" y="158" fill="#171715" font-weight="600">"Ask before adding a dependency."</text>
-<text x="84" y="194" fill="#57594f">proposed ask-before-adding-a-dependency: waiting for a person to accept it</text>
-<text x="84" y="266" fill="#171715" font-weight="600"><tspan fill="#c75b36">$</tspan> ohjaa check</text>
-<text x="84" y="302" fill="#171715">flag<tspan x="192">containers-run-in-podman: may no longer hold: command:podman is false</tspan></text>
-<text x="84" y="338" fill="#57594f">scope<tspan x="192">mine</tspan><tspan x="300">~/.config/ohjaa/mine</tspan></text>
-<text x="84" y="374" fill="#57594f">scope<tspan x="192">machine</tspan><tspan x="300">~/.config/ohjaa/machine</tspan></text>
-<text x="84" y="410" fill="#57594f">summary<tspan x="192">2 current, 1 waiting for a decision, 0 error(s), 1 flag(s), …</tspan></text>
-</g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 220" role="img" aria-labelledby="title desc" fill="none">
+  <title id="title">How a rule reaches an agent</title>
+  <desc id="desc">A proposal waits. A person reviews and accepts it. Apply copies current rules to instruction files.</desc>
+  <rect width="800" height="220" fill="#171715"/>
+  <path d="M12 20H28M20 12V28M772 200H788M780 192V208" stroke="#66766d" stroke-width="1.5"/>
+  <g font-family="Geist, Helvetica Neue, Arial, sans-serif" fill="#f1ebdc">
+    <g fill="#b9b3a5" font-size="21" font-family="Geist Mono, Menlo, monospace" letter-spacing="1" text-anchor="middle">
+      <text x="135" y="46">PROPOSE</text>
+      <text x="400" y="46">REVIEW</text>
+      <text x="665" y="46">APPLY</text>
+    </g>
+    <g stroke="#f1ebdc" stroke-width="2.5" fill="none">
+      <path d="M92 75H178V137H92Z" stroke-dasharray="6 6"/>
+      <path d="M197 106H333" stroke-dasharray="7 5"/><path d="M322 99l11 7-11 7"/>
+      <path d="M464 106H598M587 99l11 7-11 7"/>
+      <path d="M645 80V70H715V116H705M635 90V80H705V126H695M625 90H695V136H625Z"/>
+    </g>
+    <circle cx="400" cy="106" r="37" fill="#c75b36"/>
+    <path d="M383 105l12 12 22-25" stroke="#171715" stroke-width="5" fill="none"/>
+    <path d="M108 96H162M108 112H149M638 106H682M638 120H676" stroke="#d4aa4e" stroke-width="5"/>
+    <g font-size="28" font-weight="600" text-anchor="middle">
+      <text x="135" y="184">A rule waits</text>
+      <text x="400" y="184">You accept it</text>
+      <text x="665" y="184">Files updated</text>
+    </g>
+  </g>
 </svg>

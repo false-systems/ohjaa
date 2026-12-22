@@ -1,21 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" fill="none" role="img" aria-labelledby="t d">
-<title id="t">ohjaa</title>
-<desc id="d">A dashed boundary holds accepted knowledge as solid squares. A proposal waits outside, and a circle, the person, stands at the boundary between them.</desc>
-<rect width="1200" height="360" fill="#f1ebdc"/>
-<g stroke="#171715" stroke-width="2">
-<path d="M40 40H56M48 32V48M1144 320H1160M1152 312V328"/>
-<path d="M64 286H560" stroke="#b9b3a5"/>
-<path d="M820 50H1130V310H820Z" stroke-dasharray="6 8"/>
-<path d="M860 90H930V160H860Z" fill="#171715"/>
-<path d="M950 90H1020V160H950Z" fill="#171715"/>
-<path d="M1040 90H1110V160H1040Z" fill="#d4aa4e"/>
-<path d="M860 190H930V260H860Z" fill="#171715"/>
-<path d="M690 190H760V260H690Z" stroke-dasharray="6 8"/>
-<path d="M760 225H794"/>
-<circle cx="820" cy="225" r="26" fill="#c75b36" stroke="none"/>
-<path d="M846 225H860"/>
-</g>
-<text x="64" y="188" font-family="Geist, 'Helvetica Neue', Arial, sans-serif" font-size="132" font-weight="600" letter-spacing="-7" fill="#171715">ohjaa</text>
-<text x="66" y="254" font-family="'Geist Mono', ui-monospace, Menlo, monospace" font-size="24" fill="#57594f">WHAT AGENTS KNOW. A PERSON DECIDES.</text>
-
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 260" role="img" aria-labelledby="title desc" fill="none">
+  <title id="title">ohjaa · Shared instructions for agents</title>
+  <desc id="desc">A proposed rule, shown in dashes, needs a person’s decision before it can be copied to agent instructions.</desc>
+  <rect width="960" height="260" fill="#f1ebdc"/>
+  <path d="M44 65H436M462 20V240M508 30h18m-9-9v18M911 230h18m-9-9v18" stroke="#b9b3a5" stroke-width="1.5"/>
+  <g fill="#171715" font-family="Geist, Helvetica Neue, Arial, sans-serif">
+    <text x="44" y="46" font-family="Geist Mono, Menlo, monospace" font-size="18" letter-spacing="2">FALSE SYSTEMS</text>
+    <text x="38" y="161" font-size="114" font-weight="700" letter-spacing="-6">ohjaa</text>
+    <text x="44" y="225" font-size="26" letter-spacing="-.5">Shared instructions for agents</text>
+  </g>
+  <g stroke="#171715" stroke-width="3">
+    <path d="M525 70H621V190H525Z" stroke-dasharray="7 7"/>
+    <path d="M546 96H600M546 113H600M546 130H580" stroke="#66766d" stroke-width="5"/>
+    <path d="M621 130H821M719 40V220" stroke-dasharray="5 6"/>
+    <circle cx="719" cy="130" r="64" stroke="#66766d" stroke-width="1.5"/>
+    <circle cx="719" cy="130" r="48" stroke="none" fill="#c75b36"/>
+    <path d="M697 129l16 16 28-33" stroke-width="5"/>
+    <path d="M852 42H926V162H852Z" fill="#66766d"/>
+    <path d="M833 65H907V185H833Z" fill="#f1ebdc"/>
+    <path d="M814 88H888V208H814Z" fill="#171715"/>
+  </g>
+  <path d="M830 116H872M830 132H872M830 148H861" stroke="#f1ebdc" stroke-width="4"/>
+  <path d="M830 185H872" stroke="#d4aa4e" stroke-width="8"/>
 </svg>
