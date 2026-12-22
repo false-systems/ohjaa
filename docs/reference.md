@@ -603,6 +603,7 @@ it`.
 | Codex 0.164.0 | always, within its cap | an `AGENTS.override.md` at the root; the last lesson's line ends past `project_doc_max_bytes` (32768 by default) |
 | pi 1.2.0 | always | an `AGENTS.override.md` at the root |
 | opencode 2.1.4 | always | `OPENCODE_DISABLE_PROJECT_CONFIG` or `OPENCODE_CONFIG_PROJECT_DISABLE` is set |
+| Mistral Vibe 3.2.7 | always — its built-in profile declares `reads: AGENTS.md` with no adapter and no cap | a global or repository profile overrides the declaration |
 | Profile without an adapter | `instructions.reads` is `AGENTS.md` or `both` and the last lesson fits within any `max_bytes` cap | otherwise |
 | No matching profile, or `brief` without `--agent` | never | always |
 

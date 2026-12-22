@@ -1,0 +1,17 @@
+# Built-in harness.v1 profile. Shape: false-brain agent-tooling/contracts/harness.v1.md.
+# Ohjaa reads the instructions facet only; other facets are other tools' data.
+schema: harness.v1
+name: vibe
+display: Mistral Vibe
+launch:
+  # `vibe [OPTIONS] [INITIAL_PROMPT]`: the initial prompt is the final
+  # positional argument of an interactive session (Mistral Vibe 3.2.7).
+  prompt: positional
+  # A nested launch is headless: `vibe -p` sends the prompt, prints the
+  # response and exits.
+  headless:
+    - -p
+instructions:
+  # Vibe reads the repository's AGENTS.md (repo AGENTS.md files on the path
+  # from the task files up to the root are active), with no cap of its own.
+  reads: AGENTS.md
