@@ -2478,14 +2478,14 @@ mod tests {
             .find(|e| e["type"] == "knowledge.accepted")
             .unwrap();
         assert_eq!(decided["causation_id"], second["id"]);
-        assert_eq!(
-            decided["correlation_keys"]
-                .as_array()
-                .unwrap()
-                .last()
-                .unwrap(),
-            work
-        );
+        let work_keys: Vec<_> = decided["correlation_keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|k| k.as_str())
+            .filter(|k| k.starts_with("wid."))
+            .collect();
+        assert_eq!(work_keys, [work]);
         assert_ne!(decided["id"], second["id"]);
         assert_eq!(
             decided["correlation_keys"][0],
