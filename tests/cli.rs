@@ -203,6 +203,11 @@ impl Fixture {
     /// The real binary with the stubbed PATH, and a sandboxed HOME and XDG dirs.
     fn ohjaa(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ohjaa"));
+        command
+            .env_remove("TOIMIJA_WORK_ID")
+            .env_remove("TOIMIJA_SESSION")
+            .env_remove("TOIMIJA_WORK_STARTED_ID")
+            .env_remove("TOIMIJA_REPO_ROOT");
         let path = std::env::var_os("PATH").unwrap_or_default();
         command.env(
             "PATH",
@@ -429,6 +434,7 @@ fn a_proposal_emits_a_knowledge_proposed_occurrence() {
     let (_, stderr, code) = output_of(
         fixture
             .ohjaa()
+            .env("TOIMIJA_WORK_ID", "wid.0123456789abcdef0123456789abcdef")
             .args([
                 "propose",
                 "--scope",
@@ -464,6 +470,10 @@ fn a_proposal_emits_a_knowledge_proposed_occurrence() {
         .starts_with("proposed-mine-rust-only-"));
     assert_eq!(occurrence["schema_id"], "sdlc.knowledge.proposed");
     assert_eq!(occurrence["correlation_keys"][0], "mine-rust-only");
+    assert_eq!(
+        occurrence["correlation_keys"][1],
+        "wid.0123456789abcdef0123456789abcdef"
+    );
     assert_eq!(occurrence["data"]["scope"], "mine");
     assert_eq!(occurrence["data"]["kind"], "decision");
     fixture.cleanup();
