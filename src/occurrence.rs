@@ -88,6 +88,14 @@ fn event(
     event
 }
 
+fn valid_work_id(id: &str) -> bool {
+    id.strip_prefix("wid.").is_some_and(|s| {
+        s.len() == 32
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 fn operation(repo: Option<&Path>) -> Option<String> {
     let key = std::env::var("TOIMIJA_SESSION").ok()?;
     let (time, pid) = key.split_once('-')?;
@@ -117,10 +125,14 @@ pub(crate) fn proposed(dirs: &Dirs, node: &Node, scope: Scope, repo: Option<&Pat
         eprintln!("ohjaa: proposal saved but its event identity could not be read");
         return;
     };
-    publish(
-        &dirs.home,
-        &event("knowledge.proposed", &id, node, scope, key, repo),
-    );
+    let mut proposal = event("knowledge.proposed", &id, node, scope, key, repo);
+    if let Some(work) = std::env::var("TOIMIJA_WORK_ID")
+        .ok()
+        .filter(|id| valid_work_id(id))
+    {
+        proposal.correlation_keys.push(work);
+    }
+    publish(&dirs.home, &proposal);
 }
 
 /// Delayed until the decision's home commit has actually succeeded.
@@ -141,8 +153,23 @@ impl Acceptance {
             key.clone(),
             repo,
         );
-        if pending.edit.is_none() {
-            accepted.causation_id = parent(&dirs.home, &pending.path, &key, &accepted);
+        if let Some(proposal) = pending
+            .edit
+            .is_none()
+            .then(|| parent(&dirs.home, &pending.path, &key, &accepted))
+            .flatten()
+        {
+            // A later decision belongs to the exact proposal, not the
+            // session from which somebody happened to open the queue.
+            accepted.causation_id = Some(proposal.id);
+            let mut ids = proposal
+                .correlation_keys
+                .into_iter()
+                .skip(1)
+                .filter(|k| valid_work_id(k));
+            if let (Some(work), None) = (ids.next(), ids.next()) {
+                accepted.correlation_keys.push(work);
+            }
         }
         Self(accepted)
     }
@@ -152,7 +179,7 @@ impl Acceptance {
     }
 }
 
-fn parent(home: &Path, path: &Path, key: &str, accepted: &Occurrence) -> Option<String> {
+fn parent(home: &Path, path: &Path, key: &str, accepted: &Occurrence) -> Option<Occurrence> {
     let id = proposal_id(key, path)?;
     let path = store::directory(home, false)
         .ok()?
@@ -168,7 +195,7 @@ fn parent(home: &Path, path: &Path, key: &str, accepted: &Occurrence) -> Option<
         && proposal.causation_id.is_none()
         && proposal.data == accepted.data
         && proposal.correlation_keys.first().is_some_and(|k| k == key))
-    .then_some(id)
+    .then_some(proposal)
 }
 
 #[cfg(test)]

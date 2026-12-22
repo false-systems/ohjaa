@@ -235,6 +235,11 @@ have near titles. The person decides.
 
 ### The home's history
 
+Proposals append the optional `TOIMIJA_WORK_ID` (`wid.` plus 32 lowercase
+hex digits) as a local correlation key. Acceptance inherits that ID only
+through a validated, unchanged proposal, never from the reviewer's current
+work. This does not change the knowledge node or grant permission to accept.
+
 The local `occurrences/` directory in the home retains up to 200 raw
 knowledge events outside the decision history. A saved proposal emits
 `knowledge.proposed`. An acceptance emits `knowledge.accepted` only after

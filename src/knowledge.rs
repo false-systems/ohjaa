@@ -2457,6 +2457,17 @@ mod tests {
         assert_eq!(before.len(), 2, "re-proposal is a new transition");
         let second = before.iter().find(|e| e["id"] != first["id"]).unwrap();
         assert_eq!(second["correlation_keys"][0], first["correlation_keys"][0]);
+        let mut tagged = second.clone();
+        let work = "wid.0123456789abcdef0123456789abcdef";
+        let keys = tagged["correlation_keys"].as_array_mut().unwrap();
+        keys.truncate(1);
+        keys.push(work.into());
+        let file = sandbox
+            .dirs
+            .home
+            .join("occurrences")
+            .join(format!("{}.json", second["id"].as_str().unwrap()));
+        std::fs::write(file, serde_json::to_vec(&tagged).unwrap()).unwrap();
         let outcome = accept(&sandbox.dirs, Which::Id(id), date("2026-09-25")).unwrap();
         assert_eq!(events().len(), 2, "not in effect before the commit");
         sandbox.commit(outcome);
@@ -2467,6 +2478,14 @@ mod tests {
             .find(|e| e["type"] == "knowledge.accepted")
             .unwrap();
         assert_eq!(decided["causation_id"], second["id"]);
+        assert_eq!(
+            decided["correlation_keys"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap(),
+            work
+        );
         assert_ne!(decided["id"], second["id"]);
         assert_eq!(
             decided["correlation_keys"][0],
