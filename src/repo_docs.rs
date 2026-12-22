@@ -120,7 +120,15 @@ fn reads_with(
         Some("opencode") => opencode(&options, var),
         Some(adapter) => Err(format!("ohjaa has no rule set named `{adapter}`")),
         None => match harnesses.reads(key) {
-            Some(reads) => Ok(format!("its profile declares it reads {reads}")),
+            Some(reads @ ("AGENTS.md" | "both")) => {
+                if let Some(cap) = harnesses.max_bytes(key).filter(|cap| end > *cap) {
+                    return no(format!(
+                        "its profile limits instructions to {cap} bytes, before the last lesson ends"
+                    ));
+                }
+                Ok(format!("its profile declares it reads {reads}"))
+            }
+            Some(_) => Err("its profile does not confirm that it reads AGENTS.md".to_string()),
             None => {
                 return no(format!(
                     "ohjaa does not know whether {command} reads AGENTS.md"

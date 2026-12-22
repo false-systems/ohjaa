@@ -476,6 +476,30 @@ fn written_world(tag: &str) -> World {
     world
 }
 
+#[test]
+fn profile_must_confirm_the_agent_reads_through_the_last_lesson() {
+    let world = written_world("profile-reads");
+    for (reads, cap, reads_lessons) in [
+        ("none", "null", false),
+        ("unknown", "null", false),
+        ("CLAUDE.md", "null", false),
+        ("AGENTS.md", "1", false),
+        ("both", "32768", true),
+        ("AGENTS.md", "null", true),
+    ] {
+        world.put(
+            ".toimija/harnesses/custom.yaml",
+            &format!("schema: harness.v1\nname: custom\ninstructions: {{reads: {reads}, max_bytes: {cap}}}\n"),
+        );
+        let briefing = world.brief(Some("custom"), &[]);
+        if reads_lessons {
+            assert!(left(&briefing), "{reads}/{cap}: {briefing}");
+        } else {
+            assert!(carried(&briefing, "profile"), "{reads}/{cap}: {briefing}");
+        }
+    }
+}
+
 /// Left to AGENTS.md: the briefing does not repeat the node, and says so.
 fn left(briefing: &str) -> bool {
     !briefing.contains(RUST) && briefing.contains("are not repeated here")

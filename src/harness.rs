@@ -247,6 +247,11 @@ fn validate(profile: &HarnessProfile, path: &Path) -> Result<(), String> {
     if profile.name.trim().is_empty() {
         return Err(invalid("name is blank: profiles merge by name".to_string()));
     }
+    if matches!(profile.name.as_str(), "." | "..") || profile.name.contains(['/', '\\']) {
+        return Err(invalid(
+            "name must be a program basename, not a path".to_string(),
+        ));
+    }
     Ok(())
 }
 
@@ -264,6 +269,15 @@ mod tests {
         assert_eq!(harnesses.adapter("gemini"), None);
         assert_eq!(harnesses.max_bytes("codex"), Some(32_768));
         assert_eq!(harnesses.display("claude"), Some("Claude Code".to_string()));
+    }
+
+    #[test]
+    fn profile_names_are_program_basenames() {
+        for name in ["bin/vibe", "/bin/vibe", "vibe/", ".", "..", r"bin\vibe"] {
+            let text = format!("schema: harness.v1\nname: '{name}'\n");
+            let error = parse_profile(&text, Path::new("agent.yaml")).unwrap_err();
+            assert!(error.to_string().contains("name"), "{error}");
+        }
     }
 
     #[test]
