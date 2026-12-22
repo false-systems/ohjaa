@@ -81,6 +81,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("gemini", include_str!("harnesses/gemini.yaml")),
     ("pi", include_str!("harnesses/pi.yaml")),
     ("opencode", include_str!("harnesses/opencode.yaml")),
+    ("vibe", include_str!("harnesses/vibe.yaml")),
 ];
 
 impl Harnesses {
@@ -274,6 +275,12 @@ mod tests {
         assert_eq!(harnesses.adapter("gemini"), None);
         assert_eq!(harnesses.max_bytes("codex"), Some(32_768));
         assert_eq!(harnesses.display("claude"), Some("Claude Code".to_string()));
+        // The built-in vibe profile declares a plain read with no adapter
+        // and no cap: ohjaa answers directly rather than "unknown".
+        assert_eq!(harnesses.reads("vibe"), Some("AGENTS.md"));
+        assert_eq!(harnesses.adapter("vibe"), None);
+        assert_eq!(harnesses.max_bytes("vibe"), None);
+        assert_eq!(harnesses.display("vibe"), Some("Mistral Vibe".to_string()));
     }
 
     #[test]
