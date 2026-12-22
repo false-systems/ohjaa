@@ -1,169 +1,97 @@
-<img src="docs/assets/ohjaa.svg" alt="ohjaa: What agents know. A person decides." width="100%">
+<img src="docs/assets/ohjaa.svg" alt="ohjaa · Shared instructions for agents" width="100%">
 
-# ohjaa
+# How do I stop repeating the same correction?
 
-**Ohjaa is a local command-line tool that keeps what a person and their team
-have decided and learned as small knowledge files, and writes the current
-ones into each coding agent's own instruction file.** *Ohjaa* is Finnish for
-*steer*.
-
-It is for someone who works with coding agents such as Claude Code, Codex, pi
-or opencode and is tired of giving each one the same correction again. You
-need git, Rust to install it from source, and at least one agent CLI.
-
-Coding agents start every session knowing nothing about your world: which
-languages you use, where builds run, what you already said no to. So you
-correct them, and then you correct the next one the same way. A correction
-you have to repeat is knowledge that did not reach the agent. Ohjaa holds
-that knowledge in one place, as decisions, facts, taste and lessons, and
-delivers it to Claude Code, Codex, pi and opencode alike, so every agent
-starts from the same rules. Anyone can propose knowledge, an agent included.
-A person makes it current, at a terminal.
-
-## See it
-
-<img src="docs/assets/see-it.svg" alt="Two commands and their output. ohjaa propose records a lesson, which waits for a person to accept it. ohjaa check then flags the fact containers-run-in-podman, which may no longer hold because the podman command is missing, and reports 2 current, 1 waiting for a decision and 1 flag." width="100%">
-
-An agent proposes a lesson. `ohjaa check` then validates the knowledge, and
-flags a fact whose condition is no longer true on this machine.
-
-<details><summary>The same, as text</summary>
-
-```console
-$ ohjaa propose --scope mine --id ask-before-adding-a-dependency --kind lesson \
-    --origin "review comment: 'why is this crate here?'" \
-    "Ask before adding a dependency."
-proposed ask-before-adding-a-dependency: waiting for a person to accept it
-ohjaa: ~/.local/state/ohjaa/proposals/mine/ask-before-adding-a-dependency.md
-
-$ ohjaa check
-flag     containers-run-in-podman: may no longer hold: command:podman is false
-scope    repo     (no home here)
-scope    mine     ~/.config/ohjaa/mine
-scope    machine  ~/.config/ohjaa/machine
-budget   the agents' own block (mine and machine): 356 of 8000 bytes
-summary  2 current, 1 waiting for a decision, 0 error(s), 1 flag(s)
-```
-
-</details>
-
-The proposal waits outside every repository until a person runs
-`ohjaa review`.
+**Ohjaa keeps the rules you choose and writes them into the instruction
+files your coding agents already read.** Tell Claude Code, Codex, pi and
+opencode to ask before adding a dependency, without maintaining four copies
+by hand.
 
 ## Install
 
-Ohjaa runs on macOS and Linux. Windows is not supported: under WSL it runs as
-the Linux program, beside agents that run inside WSL.
+On macOS or Linux (including WSL), use Git and [rustup](https://rustup.rs/).
+The checkout pins Rust 1.98.
 
-Today ohjaa builds from source with cargo. It needs the Rust toolchain named
-in `rust-toolchain.toml` (1.98, with rustfmt and clippy); rustup installs it
-by itself when you build.
-
-```bash
-git clone https://github.com/false-systems/ohjaa
-cd ohjaa
-cargo install --path .
+```sh
+git clone https://github.com/false-systems/ohjaa.git
+(cd ohjaa &&
+  cargo install --locked --path .)
 ```
 
-Ohjaa is not on crates.io yet. Once it is published, `cargo install ohjaa`
-installs it with Rust 1.98 or newer; until then, use the commands above.
+Build from source for this workflow. The v0.9.0 binary still uses an older
+model for team knowledge.
 
-The latest release is v0.9.0, of 2026-11-12. This line installs its prebuilt
-binary to `~/.local/bin` after checking it against the release's checksums:
+## See it
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/false-systems/ohjaa/main/install.sh | sh -s -- v0.9.0
+You or an agent can propose a rule. This example saves a **pending**
+proposal for your account, outside the repository:
+
+```sh
+ohjaa propose --scope mine \
+  --id ask-before-new-deps \
+  --kind decision \
+  --origin "Code review" \
+  "Ask before adding a dependency."
+ohjaa review --list
 ```
 
-v0.9.0 predates the removal of the `ours` scope: it still reads a team
-checkout named in a file `ours` in the home, and delivers the nodes in that
-checkout's working tree to every agent, committed or not. Build from source
-for ohjaa as this README describes it.
+Look for `ask-before-new-deps` in the waiting list. No instruction file
+has changed.
 
-Ohjaa also needs `git`. `ohjaa brief` asks `toimija`, when it is there, who
-is working where. Ohjaa makes no network call.
+<img src="docs/assets/see-it.svg" alt="A proposed rule waits for you to accept it. Existing Ohjaa blocks refresh immediately. Use apply for first setup." width="100%">
 
 ## Use
 
-A 60-second start:
+**A person decides.** At your terminal, run `ohjaa review`. Dismiss the
+example if you don't want the rule. Accepting it commits the rule to
+Ohjaa's local Git history and **immediately updates any instruction
+blocks Ohjaa already manages**. Agents should never decide for you.
 
-```bash
-# Propose your first rule. It waits; nothing is told to an agent yet.
-ohjaa propose --scope mine --id code-is-rust --kind decision \
-    --origin "we keep one language" "Code is Rust. Ask before adding another."
-ohjaa review           # accept it, at a terminal: a person's step
-ohjaa apply --dry-run  # see what would go into each agent's instruction file
-ohjaa apply            # write it; `ohjaa apply --undo` takes it all back
+**First setup:** Ohjaa needs an [existing global instruction file](docs/reference.md#apply-the-agents-own-instruction-files)
+outside a Git repository. If your agent has none, create an empty one.
+Preview the initial setup, including any other current rules:
+
+```sh
+ohjaa apply --dry-run
 ```
 
-The commands, in the order a person meets them:
+If the preview is right, run `ohjaa apply`. It updates marked blocks in
+the agents' global instruction files **and Git's global excludes file**.
+Start a new session to pick up the instructions. `ohjaa apply --undo`
+reverses those file changes without deleting your decisions.
 
-- `ohjaa apply`: write the current knowledge into each agent's own
-  instruction file. `--dry-run` shows every change first; `--undo` takes it
-  all back.
-- `ohjaa propose --scope mine --id <id> --kind lesson --origin "<why>" "<text>"`:
-  propose knowledge. It waits until a person decides.
-- `ohjaa review`: go through what waits for a decision on this machine, from
-  any folder, one at a time, and accept or dismiss each. A decision takes effect once it is committed in the home,
-  which review does. It runs only at an interactive terminal, which keeps
-  agents out by convention (see below).
-- `ohjaa list`: the knowledge that applies where you are.
-- `ohjaa check`: validate every entry, and flag what may no longer hold.
-- `ohjaa lessons`: write a repository's lessons into its `AGENTS.md`, in the
-  working copy you run it in, for you to commit and push like any change.
-- `ohjaa brief`: the briefing an agent gets in this repository.
-- `ohjaa doctor`: what differs from what `apply` would make it.
+| Where does the rule belong? | Example | How it reaches an agent |
+| --- | --- | --- |
+| `mine` | Ask before adding a dependency. | `ohjaa apply` |
+| `machine` | Builds run in a local VM. | `ohjaa apply` |
+| `repo` | Run this project's integration tests before pushing. | `ohjaa lessons` |
 
-`ohjaa <command> --help` describes each one, with its exit codes.
-[docs/reference.md](docs/reference.md) has the detail.
+For a repository rule, preview with `ohjaa lessons --dry-run` first. Review
+the resulting `AGENTS.md` edit before committing it.
 
-Every agent loads this knowledge before its first task, in every session,
-and a short list is followed more reliably than a long one. So ohjaa holds
-it to two budgets, numbers chosen rather than measured:
-
-- 8,000 bytes for the block `ohjaa apply` writes into each agent's own
-  instruction file: your mine and machine knowledge.
-- 12,000 bytes for a repository's briefing, what `ohjaa brief` prints there:
-  the same knowledge in full, plus the repository's lessons.
-
-Past its budget, each keeps every decision in full and names the rest by
-count, and says so. `ohjaa check` flags each one that is over.
-
-## How it fits
-
-Ohjaa is one of four small tools for working with coding agents. Each one does
-one job and works alone.
-
-<img src="docs/assets/loop.svg" alt="Toimija starts a session. Sykli checks and reviews the change. A person or a gated workflow lands it. Vessa traces the commit back to its sessions. Ohjaa records decisions." width="100%">
-
-- **toimija** starts the session and tells the agent where the work stands.
-- **sykli** runs the checks, verifies receipts and requests an independent review.
-- **ohjaa** holds what agents are told, and writes it into each agent's own instruction file. A person decides it.
-- **vessa** links commits to local sessions where the hook finds a match.
-
-[Your first loop](https://github.com/false-systems/toimija/blob/main/docs/first-loop.md) walks one change through all four tools.
+Run `ohjaa list` to see current knowledge, `ohjaa check` to flag entries
+that may be stale and `ohjaa doctor` to spot files that differ from what
+`apply` would write. [See the briefing](docs/reference.md#the-briefing) for
+how long lists are shortened and which decisions are kept in full.
 
 ## What it does not do
 
-- It runs no agents and no sessions. Agents start as you start them, and
-  read the knowledge from their own instruction files.
-- It runs no checks and blocks no commit or push.
-- It carries no messages between agents, and assigns no work to them.
-- It sends nothing anywhere: no pull request, no network call. What it
-  writes into a repository is in your working copy, for you to read and
-  commit.
-- It cannot stop a determined agent from accepting its own proposal. The
-  terminal check stops a careless one; a program can fake a terminal.
-  What reaches agents is what the home's git history holds, so a file
-  written into the home is not enough: a commit is, and
-  `git -C ~/.config/ohjaa log` shows it.
+Ohjaa works locally. It doesn't start agents, run project checks, block
+commits or publish rules. An instruction guides the agent; it can't enforce
+a policy. The interactive terminal requirement helps prevent accidental
+acceptance, but a program can imitate a terminal. [How decisions are recorded](docs/reference.md#agents-propose-a-person-decides).
+
+## How it fits
+
+<img src="docs/assets/loop.svg" alt="Toimija shows where work stopped. Sykli checks a change. Ohjaa supplies rules. Vessa traces a commit." width="100%">
+
+Each tool works on its own. [Try one change with all four](https://github.com/false-systems/toimija/blob/main/docs/first-loop.md) or explore
+[Toimija](https://github.com/false-systems/toimija),
+[Sykli](https://github.com/false-systems/sykli) and
+[Vessa](https://github.com/false-systems/vessa).
 
 ## More
 
-- [Reference](docs/reference.md): every command, the file formats, and where ohjaa keeps what.
-- [Knowledge file format](docs/knowledge-node-v1.md): what one piece of knowledge looks like on disk.
-- [Ontology](docs/ontology.md): what the concepts mean.
-- [Agent guide](AGENTS.md): for agents that work on ohjaa itself.
-- [Licence](LICENSE): MIT.
+[Reference](docs/reference.md) · [Knowledge files](docs/knowledge-node-v1.md) · [Concepts](docs/ontology.md) · [Agent guide](AGENTS.md) · [MIT licence](LICENSE)
 
 <p align="center"><sub>Part of <a href="https://false-systems.com">False Systems</a> · computing as craft</sub></p>
