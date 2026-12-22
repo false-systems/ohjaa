@@ -38,15 +38,18 @@ ohjaa review --list
 Look for `ask-before-new-deps` in the waiting list. No instruction file
 has changed.
 
-<img src="docs/assets/see-it.svg" alt="A proposed rule waits. If a person accepts it, apply can copy it into agent instruction files." width="100%">
+<img src="docs/assets/see-it.svg" alt="A proposed rule waits for you to accept it. Existing Ohjaa blocks refresh immediately. Use apply for first setup." width="100%">
 
 ## Use
 
-**A person decides.** At your terminal, run `ohjaa review`. You can dismiss
-the example or accept it. Acceptance commits the rule to Ohjaa's local Git
-history. Agents should never do this step for you.
+**A person decides.** At your terminal, run `ohjaa review`. Dismiss the
+example if you don't want the rule. Accepting it commits the rule to
+Ohjaa's local Git history and **immediately updates any instruction
+blocks Ohjaa already manages**. Agents should never decide for you.
 
-Preview what would be written, including any other current rules:
+**First setup:** Ohjaa needs an [existing global instruction file](docs/reference.md#apply-the-agents-own-instruction-files)
+outside a Git repository. If your agent has none, create an empty one.
+Preview the initial setup, including any other current rules:
 
 ```sh
 ohjaa apply --dry-run

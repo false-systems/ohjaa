@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 220" role="img" aria-labelledby="title desc" fill="none">
   <title id="title">How a rule reaches an agent</title>
-  <desc id="desc">A proposal waits. A person reviews and accepts it. Apply copies current rules to instruction files.</desc>
+  <desc id="desc">A proposal waits. Acceptance updates existing managed blocks immediately. Apply sets up new blocks in existing instruction files.</desc>
   <rect width="800" height="220" fill="#171715"/>
   <path d="M12 20H28M20 12V28M772 200H788M780 192V208" stroke="#66766d" stroke-width="1.5"/>
   <g font-family="Geist, Helvetica Neue, Arial, sans-serif" fill="#f1ebdc">
     <g fill="#b9b3a5" font-size="21" font-family="Geist Mono, Menlo, monospace" letter-spacing="1" text-anchor="middle">
       <text x="135" y="46">PROPOSE</text>
       <text x="400" y="46">REVIEW</text>
-      <text x="665" y="46">APPLY</text>
+      <text x="665" y="46">IF SET UP</text>
     </g>
     <g stroke="#f1ebdc" stroke-width="2.5" fill="none">
       <path d="M92 75H178V137H92Z" stroke-dasharray="6 6"/>
@@ -21,7 +21,7 @@
     <g font-size="28" font-weight="600" text-anchor="middle">
       <text x="135" y="184">A rule waits</text>
       <text x="400" y="184">You accept it</text>
-      <text x="665" y="184">Files updated</text>
+      <text x="665" y="184">Blocks refresh</text>
     </g>
   </g>
 </svg>
