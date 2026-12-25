@@ -23,8 +23,9 @@
 //! person decides it.
 
 use std::fmt::Write as _;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -95,6 +96,8 @@ pub struct Dirs {
     pub repo_root: Option<PathBuf>,
     /// The home: a git repository whose HEAD is what is delivered.
     pub home: PathBuf,
+    /// The state home: `$XDG_STATE_HOME/ohjaa`, including waiting proposals.
+    pub state: PathBuf,
     pub mine: PathBuf,
     pub machine: PathBuf,
     /// The accepted repo knowledge, `lessons/<clone>/` in the home.
@@ -112,6 +115,7 @@ impl Dirs {
             machine: home.join("machine"),
             lessons: home.join("lessons"),
             home,
+            state: state.clone(),
             proposals: state.join("proposals"),
         })
     }
@@ -426,7 +430,9 @@ fn markdown_files(dir: &Path) -> std::result::Result<Vec<PathBuf>, String> {
     let mut files: Vec<PathBuf> = entries
         .into_iter()
         .filter(|path| {
-            path.is_file()
+            // Include a link even when its target is missing or is a folder:
+            // it is a coverage gap to report, never something to follow.
+            (is_link(path) || path.is_file())
                 && path
                     .file_name()
                     .and_then(|name| name.to_str())
@@ -438,7 +444,24 @@ fn markdown_files(dir: &Path) -> std::result::Result<Vec<PathBuf>, String> {
 }
 
 fn read_node(path: &Path) -> std::result::Result<Node, String> {
-    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    use std::io::Read as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if no_follow_open_error(&error) => {
+            return Err("is a link, which is not read".to_owned());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut text = String::new();
+    file.read_to_string(&mut text)
+        .map_err(|error| error.to_string())?;
     node_from(path, &text)
 }
 
@@ -1454,6 +1477,65 @@ impl Pending {
     }
 }
 
+fn proposal_gap(dir: &Path, why: String) -> Broken {
+    Broken {
+        path: dir.to_path_buf(),
+        reason: format!("cannot be listed ({why}): what waits there for a decision cannot be told"),
+        kind: Unread::Folder,
+    }
+}
+
+/// Read one proposal folder without traversing a link in the state tree.
+/// Keeping this as a function, rather than a closure over `broken`, lets the
+/// repository-folder scan report its own links without overlapping borrows.
+fn take_proposal_dir(
+    dirs: &Dirs,
+    scope: Scope,
+    repo: Option<PathBuf>,
+    dir: &Path,
+    found: &mut Vec<Pending>,
+    broken: &mut Vec<Broken>,
+) {
+    if let Some(link) = link_on_way_including_base(&dirs.state, dir) {
+        if !broken.iter().any(|existing| existing.path == link) {
+            broken.push(Broken {
+                path: link,
+                reason: LINK_REASON.to_owned(),
+                kind: Unread::Link,
+            });
+        }
+        return;
+    }
+    let files = match markdown_files(dir) {
+        Ok(files) => files,
+        Err(why) => return broken.push(proposal_gap(dir, why)),
+    };
+    for path in files {
+        if is_link(&path) {
+            broken.push(Broken {
+                path,
+                reason: LINK_REASON.to_owned(),
+                kind: Unread::Link,
+            });
+            continue;
+        }
+        match read_node(&path) {
+            Ok(node) => found.push(Pending {
+                scope,
+                repo: repo.clone(),
+                path,
+                node,
+                edit: None,
+            }),
+            Err(reason) => broken.push(Broken {
+                path,
+                reason,
+                kind: Unread::File,
+            }),
+        }
+    }
+}
+
 /// Everything awaiting a decision: the proposals, proposed nodes already in
 /// a scope directory, and node files not as their history holds them
 /// ([`Unreviewed`]) that can be read; with a [`load_everywhere`], those of
@@ -1461,51 +1543,54 @@ impl Pending {
 /// mine and machine, then each other repository, by its path.
 pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken>)> {
     let mut found = Vec::new();
-    let mut broken = Vec::new();
-    // A folder of proposals that cannot be listed is a gap, said: never an
-    // empty queue.
-    let gap = |dir: &Path, why: String| Broken {
-        path: dir.to_path_buf(),
-        reason: format!("cannot be listed ({why}): what waits there for a decision cannot be told"),
-        kind: Unread::Folder,
-    };
-    let mut take = |scope: Scope, repo: Option<PathBuf>, dir: &Path, found: &mut Vec<Pending>| {
-        let files = match markdown_files(dir) {
-            Ok(files) => files,
-            Err(why) => return broken.push(gap(dir, why)),
-        };
-        for path in files {
-            match read_node(&path) {
-                Ok(node) => found.push(Pending {
-                    scope,
-                    repo: repo.clone(),
-                    path,
-                    node,
-                    edit: None,
-                }),
-                Err(reason) => broken.push(Broken {
-                    path,
-                    reason,
-                    kind: Unread::File,
-                }),
-            }
-        }
-    };
+    let mut broken: Vec<Broken> = Vec::new();
     for scope in [Scope::Mine, Scope::Machine] {
-        take(scope, None, &dirs.proposals.join(scope.name()), &mut found);
+        take_proposal_dir(
+            dirs,
+            scope,
+            None,
+            &dirs.proposals.join(scope.name()),
+            &mut found,
+            &mut broken,
+        );
     }
     let repo_proposals = dirs.proposals.join(Scope::Repo.name());
-    let repos = match std::fs::read_dir(&repo_proposals) {
-        Ok(entries) => entries
-            .map(|entry| entry.map(|entry| entry.path()))
-            .collect::<std::io::Result<Vec<PathBuf>>>()
-            .map_err(|error| error.to_string()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error.to_string()),
-    };
+    let repos: std::result::Result<Vec<PathBuf>, String> =
+        if let Some(link) = link_on_way_including_base(&dirs.state, &repo_proposals) {
+            if !broken.iter().any(|broken| broken.path == link) {
+                broken.push(Broken {
+                    path: link,
+                    reason: LINK_REASON.to_owned(),
+                    kind: Unread::Link,
+                });
+            }
+            Ok(Vec::new())
+        } else {
+            match std::fs::read_dir(&repo_proposals) {
+                Ok(entries) => entries
+                    .map(|entry| entry.map(|entry| entry.path()))
+                    .collect::<std::io::Result<Vec<PathBuf>>>()
+                    .map_err(|error| error.to_string()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+                Err(error) => Err(error.to_string()),
+            }
+        };
     match repos {
         Ok(mut repos) => {
-            repos.retain(|path| path.is_dir());
+            repos.retain(|path| {
+                if is_link(path) {
+                    if !broken.iter().any(|broken| broken.path == *path) {
+                        broken.push(Broken {
+                            path: path.clone(),
+                            reason: LINK_REASON.to_owned(),
+                            kind: Unread::Link,
+                        });
+                    }
+                    false
+                } else {
+                    path.is_dir()
+                }
+            });
             repos.sort();
             for dir in repos {
                 let name = dir
@@ -1523,10 +1608,17 @@ pub fn pending(dirs: &Dirs, loaded: &Loaded) -> Result<(Vec<Pending>, Vec<Broken
                 } else {
                     crate::gitconfig::common_dir_in(&filed).unwrap_or(filed)
                 };
-                take(Scope::Repo, Some(clone), &dir, &mut found);
+                take_proposal_dir(
+                    dirs,
+                    Scope::Repo,
+                    Some(clone),
+                    &dir,
+                    &mut found,
+                    &mut broken,
+                );
             }
         }
-        Err(why) => broken.push(gap(&repo_proposals, why)),
+        Err(why) => broken.push(proposal_gap(&repo_proposals, why)),
     }
     let repo_of = |scope: Scope| (scope == Scope::Repo).then(|| dirs.repo_clone()).flatten();
     let nodes = loaded
@@ -1654,6 +1746,11 @@ pub fn propose(dirs: &Dirs, loaded: &Loaded, proposal: Proposal, today: Date) ->
         )),
         _ => None,
     };
+    let dir = dirs.proposal_dir(proposal.scope, repo.as_deref())?;
+    let path = dir.join(format!("{}.md", node.id));
+    // Refuse the destination before duplicate or fit checks can hide a link,
+    // and before creating anything through a linked state folder.
+    refuse_write_links(dirs, [path.as_path()])?;
     // A proposal for another repository must hold together with *that*
     // repository's Knowledge, not with the one this command runs in.
     let elsewhere;
@@ -1689,10 +1786,13 @@ pub fn propose(dirs: &Dirs, loaded: &Loaded, proposal: Proposal, today: Date) ->
         .collect();
     check_fits(loaded, proposal.scope, &node, &[], &beside)?;
 
-    let dir = dirs.proposal_dir(proposal.scope, repo.as_deref())?;
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    let path = dir.join(format!("{}.md", node.id));
-    write_atomic(&path, &text)?;
+    // A new proposal is published without replacing any destination. Besides
+    // protecting links, the atomic hard-link makes two same-id writers have
+    // one winner rather than letting the last rename erase the first.
+    if !write_new_atomic(&path, text.as_bytes())? {
+        return refuse(format!("`{}` already exists; choose another id", node.id));
+    }
     crate::occurrence::proposed(dirs, &node, proposal.scope, repo.as_deref(), &path);
     Ok(path)
 }
@@ -1745,26 +1845,278 @@ fn write_atomic(path: &Path, text: &str) -> Result<()> {
     write_bytes_atomic(path, text.as_bytes())
 }
 
-/// Refuse to write or remove anything at `paths` through a link in the
-/// home: a folder on the way there, or the file itself. Not done (exit 4):
-/// nothing is written.
-fn refuse_links<'a>(dirs: &Dirs, paths: impl IntoIterator<Item = &'a Path>) -> Result<()> {
-    for path in paths {
-        if let Some(link) = history::link_on_way(&dirs.home, path) {
-            return Err(NotDone(format!(
-                "nothing is decided: {} is a link, and ohjaa writes nothing through it",
-                link.display()
-            ))
-            .into());
+/// The temporary name used by the old publisher. It is never opened for
+/// writing now, but a link left there is still refused visibly: silently
+/// ignoring an attacker's marker would make the safety check hard to audit.
+fn legacy_temp(path: &Path) -> PathBuf {
+    path.with_extension("md.tmp")
+}
+
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+fn link_error(path: &Path, action: &str) -> anyhow::Error {
+    NotDone(format!(
+        "{action}: {} is a link, and ohjaa writes nothing through it",
+        path.display()
+    ))
+    .into()
+}
+
+/// Refuse a destination or its old temporary name when either is a link.
+/// This is also used for files outside ohjaa's homes, where there is no
+/// `Dirs` root to inspect.
+pub fn refuse_file_links(path: &Path) -> Result<()> {
+    refuse_file_links_with_action(path, "nothing is written")
+}
+
+fn refuse_file_links_with_action(path: &Path, action: &str) -> Result<()> {
+    let temporary = legacy_temp(path);
+    for candidate in [path, temporary.as_path()] {
+        if is_link(candidate) {
+            return Err(link_error(candidate, action));
         }
     }
     Ok(())
 }
 
-fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let tmp = path.with_extension("md.tmp");
-    std::fs::write(&tmp, bytes).with_context(|| format!("cannot write {}", tmp.display()))?;
-    std::fs::rename(&tmp, path).with_context(|| format!("cannot write {}", path.display()))
+/// `history::link_on_way` deliberately starts below its root. For a write
+/// guard the root itself matters too: a linked state or config home must not
+/// be followed to reach a destination below it.
+fn link_on_way_including_root(root: &Path, path: &Path) -> Option<PathBuf> {
+    if is_link(root) {
+        return Some(root.to_path_buf());
+    }
+    history::link_on_way(root, path)
+}
+
+/// Also inspect the base directly above an ohjaa home. This catches a linked
+/// XDG base without walking into unrelated system ancestors above that base.
+fn link_on_way_including_base(root: &Path, path: &Path) -> Option<PathBuf> {
+    let base = root
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(root);
+    link_on_way_including_root(base, path).or_else(|| link_on_way_including_root(root, path))
+}
+
+fn refuse_links_with_action<'a>(
+    dirs: &Dirs,
+    paths: impl IntoIterator<Item = &'a Path>,
+    action: &str,
+) -> Result<()> {
+    for path in paths {
+        for root in [&dirs.home, &dirs.state] {
+            if let Some(link) = link_on_way_including_base(root, path) {
+                return Err(link_error(&link, action));
+            }
+        }
+        refuse_file_links_with_action(path, action)?;
+    }
+    Ok(())
+}
+
+/// Refuse a write or remove at `paths` when a link is detected in the config
+/// home or state home: a folder on the way there, or the file itself. Not done
+/// (exit 4). These are point-in-time pathname checks, not protection against
+/// a parent or destination swapped after the check.
+fn refuse_links<'a>(dirs: &Dirs, paths: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    refuse_links_with_action(dirs, paths, "nothing is decided")
+}
+
+/// The same guard for a proposal or a briefing write, whose diagnostic is
+/// about writing rather than about a person's decision.
+fn refuse_write_links<'a>(dirs: &Dirs, paths: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    refuse_links_with_action(dirs, paths, "nothing is written")
+}
+
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// Best-effort cleanup by pathname, not by the opened file's identity. A
+/// replaced temporary path is therefore not inode-verified.
+struct TempCleanup(PathBuf);
+
+impl Drop for TempCleanup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn no_follow_open_error(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::ELOOP)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+/// Create a new temporary file beside `path` with a no-follow open of its
+/// final component and without reusing another writer's name. The sequence
+/// and timestamp make names unique within and across processes; `create_new`
+/// remains the final guard if a name is nevertheless raced for. A stable
+/// parent directory is required; this is not component-wise no-follow resolution.
+fn create_temp(path: &Path) -> Result<(PathBuf, std::fs::File)> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .with_context(|| format!("{} has no directory", path.display()))?;
+    let name = path
+        .file_name()
+        .with_context(|| format!("{} has no file name", path.display()))?
+        .to_string_lossy();
+    for _ in 0..128 {
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let temp = parent.join(format!(
+            ".{name}.ohjaa-{}-{nanos}-{sequence}.tmp",
+            std::process::id()
+        ));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        match options.open(&temp) {
+            Ok(file) => return Ok((temp, file)),
+            Err(error) if no_follow_open_error(&error) || is_link(&temp) => {
+                return Err(link_error(&temp, "nothing is written"));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // A regular-file collision is safe to retry with a fresh
+                // name. A link was handled above, without opening it.
+                continue;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot write {}", temp.display()));
+            }
+        }
+    }
+    bail!(
+        "cannot create a unique temporary file for {}",
+        path.display()
+    )
+}
+
+/// Publish `bytes` beside their destination and atomically make them visible
+/// while the parent directory remains stable. New destinations use a hard
+/// link, which is an atomic no-clobber operation; an existing regular file is
+/// replaced by rename. Destination and temporary-file checks use
+/// `symlink_metadata`, and the temporary file's final component is opened
+/// with `O_NOFOLLOW` on Unix. These point-in-time checks do not prevent a
+/// parent or destination pathname swap before the final operation.
+///
+/// The boolean is false when another writer appeared at a previously absent
+/// destination. The caller must not overwrite that writer's file. Cleanup is
+/// path-based; after a successful hard link, a cleanup failure can be returned
+/// even though the destination is already visible.
+fn write_bytes_atomic_mode(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
+    refuse_file_links(path)?;
+    let existing = match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(link_error(path, "nothing is written"));
+            }
+            if !meta.is_file() {
+                return Err(NotDone(format!(
+                    "nothing is written: {} is not a regular file",
+                    path.display()
+                ))
+                .into());
+            }
+            Some(meta)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot inspect {}", path.display()));
+        }
+    };
+    if !replace && existing.is_some() {
+        return Ok(false);
+    }
+
+    let (temp, mut file) = create_temp(path)?;
+    let _cleanup = TempCleanup(temp.clone());
+    file.write_all(bytes)
+        .with_context(|| format!("cannot write {}", temp.display()))?;
+    drop(file);
+
+    // Renaming a new temporary file must not change the destination's
+    // permissions. Read the mode without following a destination link.
+    #[cfg(unix)]
+    if let Some(meta) = &existing {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = meta.permissions().mode() & 0o7777;
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(mode))
+            .with_context(|| format!("cannot set the mode of {}", temp.display()))?;
+    }
+
+    // The destination may have changed while the temporary file was written.
+    // Recheck for a detected link immediately before rename, and do not replace
+    // a new destination that another writer won while these bytes were prepared.
+    // A link installed after this check can still be replaced by rename.
+    refuse_file_links(path)?;
+    let replace_existing = replace && existing.is_some();
+    if replace_existing {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot inspect {}", path.display()));
+            }
+        }
+        std::fs::rename(&temp, path).with_context(|| format!("cannot write {}", path.display()))?;
+        return Ok(true);
+    }
+
+    match std::fs::hard_link(&temp, path) {
+        Ok(()) => {
+            std::fs::remove_file(&temp)
+                .with_context(|| format!("cannot remove {}", temp.display()))?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if is_link(path) {
+                Err(link_error(path, "nothing is written"))
+            } else {
+                Ok(false)
+            }
+        }
+        Err(error) => Err(error).with_context(|| format!("cannot write {}", path.display())),
+    }
+}
+
+/// Replace a file atomically while its parent remains stable, or refuse if
+/// another writer appeared at a previously absent destination. Detected link
+/// refusals are `NotDone` (exit 4). A cleanup error after a successful hard
+/// link can be returned after publication; an error alone does not prove that
+/// the destination was not written.
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    if write_bytes_atomic_mode(path, bytes, true)? {
+        Ok(())
+    } else {
+        Err(NotDone(format!(
+            "nothing is written: {} changed while it was being written",
+            path.display()
+        ))
+        .into())
+    }
+}
+
+/// Publish a new file without replacing any existing destination. `Ok(false)`
+/// means the destination already exists (or won a concurrent race).
+fn write_new_atomic(path: &Path, bytes: &[u8]) -> Result<bool> {
+    write_bytes_atomic_mode(path, bytes, false)
 }
 
 /// What a decision changed, for the person to see and commit.
@@ -1900,6 +2252,12 @@ fn one_pending(dirs: &Dirs, loaded: &Loaded, which: Which) -> Result<Pending> {
     let (waiting, broken) = pending(dirs, loaded)?;
     let id = match which {
         Which::Shown(shown) => {
+            if let Some(link) = broken.iter().chain(&loaded.broken).find(|broken| {
+                broken.kind == Unread::Link
+                    && (broken.path.as_path() == shown.path || shown.path.starts_with(&broken.path))
+            }) {
+                return Err(link_error(&link.path, "nothing is decided"));
+            }
             let now = waiting
                 .into_iter()
                 .find(|p| p.path == shown.path)
@@ -1934,6 +2292,21 @@ fn one_pending(dirs: &Dirs, loaded: &Loaded, which: Which) -> Result<Pending> {
     }
     if let Some(first) = here.into_iter().next() {
         return Ok(first);
+    }
+    // No readable item here does not prove that no item exists: a linked
+    // proposal or one of its parent folders may hold the requested id. Keep
+    // the decision at exit 4 rather than turning the no-follow read guard
+    // into a misleading not-found error (or choosing another repository).
+    if let Some(link) = broken.iter().chain(&loaded.broken).find(|broken| {
+        let named = broken.path.file_stem().and_then(|stem| stem.to_str()) == Some(id);
+        let folder = broken.kind != Unread::File
+            && (broken.path.starts_with(&dirs.proposals)
+                || dirs.state.starts_with(&broken.path)
+                || broken.path.starts_with(&dirs.home)
+                || dirs.home.starts_with(&broken.path));
+        (broken.kind == Unread::Link || broken.reason.contains("is a link")) && (named || folder)
+    }) {
+        return Err(link_error(&link.path, "nothing is decided"));
     }
     // A file here that cannot be read may be the one named so: another
     // repository's is not taken in its place.
@@ -2255,6 +2628,7 @@ mod tests {
                 machine: home.join("machine"),
                 lessons: home.join("lessons"),
                 home,
+                state: root.join("state"),
                 proposals: root.join("state/proposals"),
             };
             Sandbox { root, dirs }
@@ -2554,6 +2928,55 @@ mod tests {
             serde_json::from_slice(&std::fs::read(accepted).unwrap()).unwrap();
         assert_eq!(event["type"], "knowledge.accepted");
         assert!(event["causation_id"].is_null());
+    }
+
+    /// The same-id race is deterministic at the publication boundary: both
+    /// writers cross a barrier before calling the no-clobber publisher. No
+    /// sleep or favorable scheduling is needed for exactly one to win.
+    #[test]
+    fn concurrent_same_id_publication_has_one_winner() {
+        let sandbox = Sandbox::new("concurrent-same-id");
+        let dir = sandbox.dirs.proposals.join("mine");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("same-id.md");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let mut writers = Vec::new();
+        for bytes in [&b"first writer\n"[..], &b"second writer\n"[..]] {
+            let path = path.clone();
+            let barrier = barrier.clone();
+            writers.push(std::thread::spawn(move || {
+                barrier.wait();
+                write_new_atomic(&path, bytes)
+            }));
+        }
+        barrier.wait();
+        let results: Vec<_> = writers
+            .into_iter()
+            .map(|writer| writer.join().unwrap().unwrap())
+            .collect();
+        assert_eq!(
+            results.iter().filter(|published| **published).count(),
+            1,
+            "exactly one same-id writer publishes: {results:?}"
+        );
+        assert_eq!(
+            results.iter().filter(|published| !**published).count(),
+            1,
+            "the other writer reports the existing destination: {results:?}"
+        );
+        let published = std::fs::read(&path).unwrap();
+        assert!(
+            published == b"first writer\n" || published == b"second writer\n",
+            "the winner's complete bytes remain: {published:?}"
+        );
+        assert!(
+            std::fs::read_dir(&dir).unwrap().all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".same-id.md.ohjaa-")),
+            "neither writer leaves a temporary file"
+        );
     }
 
     #[test]
@@ -2938,6 +3361,26 @@ mod tests {
             std::fs::read_to_string(outside.join("mine/kept.md")).unwrap(),
             before
         );
+    }
+
+    /// A no-follow proposal enumeration must not turn a linked waiting item
+    /// into a not-found error: the decision is still not done (exit 4), and
+    /// the outside proposal remains untouched.
+    #[test]
+    fn a_linked_state_proposal_is_not_done_not_not_found() {
+        let sandbox = Sandbox::new("linked-state-decision");
+        sandbox
+            .propose(sandbox.proposal(Scope::Mine, "linked"))
+            .unwrap();
+        let proposals = sandbox.dirs.proposals.clone();
+        let outside = sandbox.root.join("outside-state");
+        std::fs::rename(&proposals, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &proposals).unwrap();
+
+        let error = accept(&sandbox.dirs, Which::Id("linked"), date("2026-10-01")).unwrap_err();
+        assert!(error.downcast_ref::<NotDone>().is_some(), "{error:#}");
+        assert!(format!("{error:#}").contains("is a link"), "{error:#}");
+        assert!(outside.join("mine/linked.md").is_file());
     }
 
     /// An id not found where a decision runs is not taken from another

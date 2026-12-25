@@ -28,7 +28,6 @@ mod word_diff;
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
@@ -124,6 +123,12 @@ enum Cmd {
            that is in no repository, a repository whose role toimija cannot say, or\n     \
            sessions toimija could list only in part; or the knowledge is over the\n     \
            briefing budget, so some nodes are named only by count; each is said\n\n\
+        For --write, 4 also means the target is outside a repository, its own\n     \
+        repository or required knowledge coverage cannot be determined, or a\n     \
+        temporary/destination link is detected before publication and refused.\n     \
+        These point-in-time checks do not cover every parent/destination race;\n     \
+        see docs/reference.md. The target's own repository supplies knowledge,\n     \
+        never the cwd's.\n\n\
         The briefing budget is 12000 bytes: every agent reads its briefing before its\n\
         first task, and a short one is followed more reliably (the number is chosen,\n\
         not measured). Past it the briefing holds every decision in full, then taste,\n\
@@ -142,8 +147,11 @@ enum Cmd {
         /// briefing says where the rest comes from.
         #[arg(long, value_name = "COMMAND", conflicts_with = "write")]
         agent: Option<String>,
-        /// Write the knowledge as a generated block into this file (repeatable),
-        /// keeping everything else in it.
+        /// Write the target repository's knowledge as a generated block into
+        /// this file (repeatable), keeping handwritten bytes outside the block
+        /// in the non-racing case. Outside targets, incomplete coverage and
+        /// detected links are exit 4 before publication; pathname-race limits
+        /// are documented in docs/reference.md.
         #[arg(long, value_name = "FILE")]
         write: Vec<PathBuf>,
     },
@@ -169,7 +177,10 @@ enum Cmd {
         "  2  wrong usage: an argument that is not what it names\n",
         "  3  refused: the id is taken, or it would not hold together with the knowledge\n",
         "  4  not proposed: what the home's history holds cannot be read, so whether the\n     \
-           id is taken cannot be told"
+           id is taken cannot be told; or a state, temporary or destination link\n     \
+           is detected before publication and refused (that detected link and its\n     \
+           target are left unchanged). Pathname swaps after a check are not\n     \
+           comprehensively prevented; see docs/reference.md"
     ))]
     Propose {
         /// repo, mine or machine.
@@ -373,34 +384,141 @@ const DECIDE_EXIT: &str = concat!(
     " 75  busy: the home is locked; the decision was not made"
 );
 
-fn git(args: &[&str], cwd: Option<&Path>) -> Result<String> {
-    let mut command = Command::new("git");
-    command.args(args);
-    if let Some(cwd) = cwd {
-        command.current_dir(cwd);
-    }
-    let output = process::run(&mut command, None, process::LOCAL).context("failed to run git")?;
-    if !output.status.success() {
-        bail!("git {} failed: {}", args.join(" "), output.failure_detail());
-    }
-    Ok(output.stdout_text().trim().to_string())
+/// A briefing write's target, resolved from the target rather than from the
+/// command's current directory.
+struct BriefTarget {
+    file: PathBuf,
+    dirs: Dirs,
 }
 
-/// Whether `path` lies inside a Git work tree, i.e. in a file other people
-/// may read once it is committed.
-fn inside_work_tree(path: &Path) -> bool {
-    let dir = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        Some(parent) => parent.to_path_buf(),
-        None => PathBuf::from("."),
-    };
-    let mut existing = dir.as_path();
-    while !existing.exists() {
-        match existing.parent() {
-            Some(parent) => existing = parent,
-            None => return false,
+fn brief_target_error(file: &Path, why: impl std::fmt::Display) -> anyhow::Error {
+    knowledge::NotDone(format!(
+        "not writing {}: {why}; the file is left unchanged",
+        file.display()
+    ))
+    .into()
+}
+
+/// Resolve a target's parent without following its final component. This
+/// gives a canonical path for the repository containment check on platforms
+/// whose temporary or home paths themselves contain links (macOS's /var, for
+/// example). A link detected in the parent is refused; a later parent swap is
+/// outside this point-in-time check.
+fn canonical_target(path: &Path) -> Result<PathBuf> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .with_context(|| format!("{} has no directory", path.display()))?;
+    let mut ancestor = parent;
+    loop {
+        match std::fs::symlink_metadata(ancestor) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(knowledge::NotDone(format!(
+                    "not writing {}: {} is a link, and ohjaa writes nothing through it",
+                    path.display(),
+                    ancestor.display()
+                ))
+                .into());
+            }
+            Ok(meta) if meta.is_dir() => break,
+            Ok(_) => bail!("{} is not a directory", ancestor.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                ancestor = ancestor.parent().with_context(|| {
+                    format!("cannot find an existing parent of {}", path.display())
+                })?;
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("cannot inspect {}", ancestor.display()));
+            }
         }
     }
-    git(&["rev-parse", "--is-inside-work-tree"], Some(existing)).is_ok_and(|out| out == "true")
+    let relative = path
+        .strip_prefix(ancestor)
+        .with_context(|| format!("cannot resolve {}", path.display()))?;
+    Ok(std::fs::canonicalize(ancestor)
+        .with_context(|| format!("cannot resolve {}", ancestor.display()))?
+        .join(relative))
+}
+
+/// Resolve the repository and knowledge dirs of one `brief --write` target.
+/// No cwd repository is consulted. An outside or unresolvable target, or a
+/// canonical parent outside that repository, is refused when detected before
+/// publication; this is not a guarantee against a subsequent pathname swap.
+fn brief_target(file: &Path) -> Result<BriefTarget> {
+    let file = home::absolute(file.to_path_buf());
+    // Do this before git or a read can follow the destination link.
+    knowledge::refuse_file_links(&file)?;
+    let root = gitconfig::repo_of(&file).ok_or_else(|| {
+        brief_target_error(
+            &file,
+            "its repository cannot be determined (the target is outside a repository or git could not resolve it)",
+        )
+    })?;
+    let canonical = canonical_target(&file).map_err(|error| {
+        if error.is::<knowledge::NotDone>() {
+            error
+        } else {
+            brief_target_error(&file, format!("its target cannot be resolved: {error:#}"))
+        }
+    })?;
+    if !canonical.starts_with(&root) {
+        return Err(brief_target_error(
+            &file,
+            "its target resolves outside the repository git named",
+        ));
+    }
+    knowledge::refuse_file_links(&canonical)?;
+    let dirs = Dirs::resolve(Some(&root))?;
+    Ok(BriefTarget {
+        file: canonical,
+        dirs,
+    })
+}
+
+fn no_follow_open_error(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::ELOOP)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+/// Read a briefing target with a no-follow open of its final component. A
+/// missing file is the empty starting point; a link detected by that open is
+/// a visible exit-4 refusal. Parent pathname swaps are not covered here.
+fn read_brief_target(path: &Path) -> Result<String> {
+    knowledge::refuse_file_links(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(error) if no_follow_open_error(&error) => {
+            return Err(knowledge::NotDone(format!(
+                "not writing {}: {} is a link, and ohjaa writes nothing through it",
+                path.display(),
+                path.display()
+            ))
+            .into());
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot read {}", path.display()));
+        }
+    };
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut file, &mut text)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    Ok(text)
 }
 
 /// The root of the working copy the command runs in, from its layout: git
@@ -794,24 +912,27 @@ fn cmd_brief(
     scope: &[String],
     agent: Option<&str>,
 ) -> Result<i32> {
-    let dirs = dirs()?;
     if !write.is_empty() {
         let mut partial = false;
         for file in write {
-            // A file inside a repository is read by everyone the repository
-            // is shared with: only the repository's knowledge goes there. One
-            // person's `mine` and `machine` go only into files outside every repo.
-            let (scopes, which): (&[Scope], &str) = if inside_work_tree(file) {
-                (&[Scope::Repo], "the repository's")
-            } else {
-                (&knowledge::SCOPES, "all")
-            };
-            let briefed = knowledge_briefing_for(&dirs, scopes, None, false)?;
-            partial |= briefed.partial || briefed.cut;
-            // Nothing read is not nothing known: no block is written.
-            if briefed.unread {
+            // D-19: the target names its own repository. In particular, a
+            // command launched in A and pointed into B delivers B's knowledge,
+            // never A's, and a target outside every repository is refused.
+            let BriefTarget { file, dirs } = brief_target(file)?;
+            let briefed =
+                knowledge_briefing_for(&dirs, &[Scope::Repo], None, false).map_err(|error| {
+                    brief_target_error(
+                        &file,
+                        format!(
+                            "target repository knowledge coverage cannot be determined: {error:#}"
+                        ),
+                    )
+                })?;
+            // A partial or unreadable target briefing is not safe to publish:
+            // the old file, including every handwritten byte, stays untouched.
+            if briefed.unread || briefed.partial || briefed.cut {
                 eprintln!(
-                    "ohjaa: not writing {}: no knowledge could be read",
+                    "ohjaa: not writing {}: target repository knowledge coverage is incomplete; the file is left unchanged",
                     file.display()
                 );
                 partial = true;
@@ -823,24 +944,23 @@ fn cmd_brief(
             } else {
                 knowledge
             };
-            let existing = match std::fs::read_to_string(file) {
-                Ok(existing) => existing,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-                Err(error) => {
-                    return Err(error).with_context(|| format!("cannot read {}", file.display()))
-                }
-            };
+            let existing = read_brief_target(&file)?;
             let updated = knowledge::write_block(&existing, &text)
                 .with_context(|| format!("not writing {}", file.display()))?;
             if let Some(parent) = file.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)?;
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("cannot create {}", parent.display()))?;
             }
-            std::fs::write(file, updated)
+            knowledge::write_bytes_atomic(&file, updated.as_bytes())
                 .with_context(|| format!("cannot write {}", file.display()))?;
-            eprintln!("ohjaa: wrote {which} knowledge into {}", file.display());
+            eprintln!(
+                "ohjaa: wrote the repository's knowledge into {}",
+                file.display()
+            );
         }
         return Ok(if partial { INCOMPLETE } else { 0 });
     }
+    let dirs = dirs()?;
     let (scoped, unscoped) = scoped_repos(scope, dirs.repo_root.as_deref());
     let (knowledge, partial, unread) =
         knowledge_for_work(&dirs, &scoped, agent.map(|agent| (agent, &[][..])))?;

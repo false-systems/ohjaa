@@ -105,10 +105,14 @@ concepts mean.
 
 Exit codes mean the same everywhere: `0` done; `1` it could not run, or
 `check` found errors; `2` wrong usage; `3` refused; `4` done in part, or
-something could not be read. Ohjaa never shows a failed read as an empty
-result, or as done: a node that cannot be read is named by every command
-that reads it, and `list`, `brief`, `apply` and `doctor` exit 4 (`check`
-counts it an error).
+something could not be read or written safely. Ohjaa never shows a failed read
+as an empty result, or as done: a node that cannot be read is named by every
+command that reads it, and `list`, `brief`, `apply` and `doctor` exit 4
+(`check` counts it an error). When a proposal or `brief --write` detects a
+link, an outside or unresolvable target, or incomplete target knowledge
+coverage before publication, it exits 4 and does not publish that target.
+These are detected-condition guarantees, not protection against every
+pathname race; see [Pathname and cleanup limits](#pathname-and-cleanup-limits).
 
 ## Agents propose, a person decides
 
@@ -125,6 +129,14 @@ ohjaa review
   names the repository of a repo proposal when it is not the current one: a
   folder in it. A path in no repository, and `--repo` with `mine` or
   `machine`, are wrong usage.
+- Proposal publication uses a unique temporary file beside the destination,
+  with a no-follow open of its final component, followed by atomic no-clobber
+  publication while the parent directory remains stable. A link detected in
+  the state tree, at the old temporary name, or at the destination is named
+  and refused with exit 4; the detected link and its target are left alone.
+  Two cooperative writers for the same destination and id have one winner,
+  not a last-writer overwrite. Parent or destination pathname swaps after a
+  check are outside this guarantee; see [Pathname and cleanup limits](#pathname-and-cleanup-limits).
 - `ohjaa review` lists, beside the proposals, each node file the home's
   history does not hold as it is: accepting it makes it what agents get
   (current as of today, unless the file retires the node), and rejecting it
@@ -295,11 +307,21 @@ and so does apply. Decisions made at once become one commit each, in turn.
   swap file or a file of your own beside them is never committed. A file
   whose name begins with a dot is never read as a node.
 
-No link in the home is followed: `mine/`, `machine/`, `lessons/`, a clone's
-folder of lessons, or a node file. Each is named as a link, and every command
-that reads the knowledge exits 4; what the home's history holds of what lies
-past it is read, nothing through it, nothing past it is offered for a
-decision, and no decision writes or removes through one (not done, exit 4).
+The readers and writers detect planted links in the home and state proposal
+tree: `mine/`, `machine/`, `lessons/`, a clone's folder of lessons,
+`proposals/` and its scope folders, node or proposal files, and publication
+temporary files. A link detected before the relevant read, write, or remove
+is named and refused as incomplete coverage (exit 4 where partial coverage is
+reported); what the home's history holds is read instead, and nothing past a
+detected link is offered for a decision. A detected `brief --write`
+destination or temporary link is refused before publication, without
+replacing that detected link or changing its target.
+
+These are point-in-time, path-based checks for planted links and cooperative
+operations, **not comprehensive no-follow protection**. A same-UID racer can
+swap a parent or destination after a check and before a later pathname
+operation. See [Pathname and cleanup limits](#pathname-and-cleanup-limits)
+for the reproduced case and the remaining destination and cleanup races.
 
 A home whose `.git` is a file (a worktree) keeps the lock in the folder that
 file names. A linked worktree keeps the allowlist there too, as
@@ -423,10 +445,59 @@ ohjaa brief --write notes/AGENTS.md  # write the knowledge as a block into a fil
 - Every repository named by `--scope` adds its repo knowledge, labelled with
   its path, within a briefing budget of its own. A scope repository that is
   missing makes `brief` exit 4, never an empty success.
-- `--write <file>` writes the knowledge as a generated block into an
-  instruction file such as `CLAUDE.md` or `AGENTS.md`, and leaves everything
-  else in the file alone.
+- `--write <file>` resolves the target file's own Git worktree and writes only
+  that repository's knowledge as a generated block into an instruction file
+  such as `CLAUDE.md` or `AGENTS.md`. The command's current repository never
+  selects the knowledge: from repository A, a target in repository B receives
+  B's knowledge. When checked before publication, a target outside a
+  repository, or one whose repository or required knowledge coverage cannot
+  be determined (including unreadable or unreviewed target knowledge), is
+  refused visibly with exit 4 and is not published.
+- The write replaces only ohjaa's owned block and preserves every handwritten
+  byte outside it in the non-racing case. The target read uses a no-follow
+  open of its final component. With a stable parent directory, publication
+  uses a unique same-directory temporary file opened no-follow, then atomic
+  no-clobber publication for a new file or atomic rename for an existing
+  regular file. A temporary or destination link detected before publication
+  is refused with exit 4. These checks do not prevent a parent swap or a
+  destination symlink installed after the final check; see
+  [Pathname and cleanup limits](#pathname-and-cleanup-limits).
 - No keyword matcher drops a decision.
+
+### Pathname and cleanup limits
+
+The guards above cover detected, planted links and cooperative concurrency;
+they are not a guarantee against every same-UID pathname racer. Independent
+review reproduced a parent swap in 9 runs: changing a brief target's parent
+between a real directory and a symlink to an outside directory won the
+guard/publication window, the outside directory received the full 528-byte
+knowledge block, and `brief --write` exited 0. The reported mechanism is the
+point-in-time canonical/containment checks, the briefing interval,
+`create_dir_all`, final-component-only checks, and `rename`/`hard_link`
+through the swapped parent. The racer needs same-UID parent write access and
+could write the victim directly, so this is not a privilege-boundary crossing;
+it nevertheless makes absolute no-write-through-link wording false.
+
+A destination symlink installed after the final check can be replaced by
+`rename` (its target is not written). `TempCleanup` and explicit cleanup use
+path-based `remove_file`, without inode verification. After `hard_link`
+succeeds, a cleanup `remove_file` failure currently returns `Err` even though
+the destination is already visible; there is no distinct
+published-with-cleanup-warning result yet.
+
+Component-wise `openat`/`renameat`, or Linux `openat2` with `RESOLVE_BENEATH`,
+is a separate **D-15 owner choice**; WP-01 does not commission that rewrite.
+Changing post-publication error semantics also needs an owner gate. The
+compatible proposal is to report the destination as published and emit an
+explicit cleanup warning or distinct partial result, never a generic error
+implying that no write occurred.
+
+Two smaller disposition items remain visible. An outside-parent link can be
+reported as “repository cannot be determined” instead of naming the link,
+because repository resolution precedes parent canonicalization. By-id
+decisions fail closed with exit 4 when proposal links make coverage
+ambiguous, including when a link is not proven to hold the requested id.
+These are diagnostic and availability limits, not expanded WP-01 behavior.
 
 ### The budget
 
@@ -693,9 +764,13 @@ is each in full, with what ohjaa keeps where.
   they are pointed, and neither checks for a person, so an agent can run
   either: `ohjaa lessons` writes the `## Lessons` section of the working
   copy's `AGENTS.md`, and `ohjaa brief --write <file>` a marked block in that
-  file, which in a repository holds only that repository's knowledge. Either
-  is a working-copy change, read and committed like any other. No hook or
-  config of a repository is written.
+  file. Brief resolves the target file's own repository and holds only that
+  repository's knowledge; an outside target or incomplete target coverage
+  detected before publication is refused with exit 4 and is not published.
+  Either successful write is a working-copy change, read and committed like
+  any other. No hook or config of a repository is written. The
+  [pathname-race limitation](#pathname-and-cleanup-limits) applies to these
+  checks.
 - **Ohjaa checks nothing and refuses nothing for the workflow.** The checks
   a commit must pass, and refusing a push without them, are sykli's: `sykli
   run` proves a commit from the repository's own `sykli.json`, and `sykli
@@ -724,6 +799,13 @@ Everything is under `$XDG_STATE_HOME/ohjaa`:
 | Path | Holds | If deleted |
 |---|---|---|
 | `proposals/` | proposals waiting for a person: `mine/`, `machine/`, and `repo/<clone>/`, by the clone's common git directory, so a worktree removed before its proposal is decided takes nothing with it | the proposals are lost |
+
+The state root and everything below `proposals/` have the same detected-link
+guards as the config home. A proposal folder or file detected as a link is
+reported as incomplete coverage (exit 4) and is not offered for a decision;
+proposal publication also refuses detected temporary and destination links
+before publication. These guarantees are limited to detected links and
+cooperative operations, subject to [Pathname and cleanup limits](#pathname-and-cleanup-limits).
 
 Accepted knowledge is in the home, never in the state folder. An ohjaa
 before this one kept accepted repo knowledge in the state folder's
@@ -759,8 +841,10 @@ Git is slow to start, so ohjaa counts the git processes it starts.
   repository's folder there was removed whole, which the history still
   holds.
 - The agents' instruction files are read and written without git.
-- `brief` and `lessons` find the repository from its layout, and ask git
-  only when the layout does not say.
+- `brief` and `lessons` find the repository from its layout, and ask git only
+  when the layout does not say. Each `brief --write` target also resolves its
+  own repository with git (one lookup for an existing parent), never from the
+  command's cwd; the target repository's knowledge is then read separately.
 
 `tests/config_home.rs` holds these budgets.
 
