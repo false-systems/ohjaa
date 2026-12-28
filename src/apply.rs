@@ -850,8 +850,9 @@ pub fn undo(dry_run: bool) -> Result<i32> {
         // can — the markers and flags alone — and says so. The next apply
         // writes v2 with hashes.
         eprintln!(
-            "ohjaa apply --undo: the record is {LEGACY_RECORD_SCHEMA} (legacy): it holds no block \
-             hashes, so undo proceeds on the markers and flags alone"
+            "ohjaa apply --undo: the record is {LEGACY_RECORD_SCHEMA} (legacy): blocks without \
+             a recorded hash are verified by their markers and flags alone, and each is said \
+             below (hashes written since then are verified)"
         );
     }
     // Blocks refused because they changed since apply wrote them: their

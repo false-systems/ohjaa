@@ -1382,6 +1382,8 @@ fn after_decision(
         outcome.committed_in(&home);
         Ok(home)
     });
+    // Captured before the match below moves `committed` (WP-09 review round 2).
+    let record_home = committed.as_ref().ok().cloned();
     let in_effect = match committed {
         Ok(_) if concise => {
             println!("  Saved in your local history.");
@@ -1408,11 +1410,31 @@ fn after_decision(
             false
         }
     };
+    // WP-09 review: sync may have refreshed recorded block hashes in
+    // applied.toml, which lives inside the home. Read it before, and commit
+    // the refresh with the decision afterwards, so the home never sits dirty
+    // and the committed recovery record is never stale. A byte-compare
+    // avoids an empty commit when nothing changed.
+    let record_before = record_home
+        .as_ref()
+        .and_then(|home| std::fs::read(crate::apply::record_path(home)).ok());
     for said in instructions::sync(concise) {
         if concise {
             review_text("  ", &said);
         } else {
             println!("  {said}");
+        }
+    }
+    if let Some(home) = &record_home {
+        let path = crate::apply::record_path(home);
+        if std::fs::read(&path).ok() != record_before {
+            let message = format!("applied record: block hashes after {subject}");
+            if let Err(error) = home::commit(home, &message, lock, &[path]) {
+                eprintln!(
+                    "ohjaa: warning: the applied record was not committed ({error:#}); \
+                     the home may be dirty"
+                );
+            }
         }
     }
     in_effect
@@ -2305,5 +2327,122 @@ mod tests {
             repo
         ));
         assert!(!scope_reaches(&session("/nowhere", &["widget"]), repo));
+    }
+
+    /// Git in the fixture's ohjaa home, read-only, with the environment's
+    /// git config kept out (`gitconfig::isolate`), as `home_git` does.
+    #[cfg(test)]
+    fn git_in(home: &Path, args: &[&str]) -> String {
+        let mut command = std::process::Command::new("git");
+        command.arg("-C").arg(home).args(args);
+        crate::gitconfig::isolate(&mut command);
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// WP-09 review round 2: a decision commits what it changed, and then
+    /// `instructions::sync` rewrites the agents' knowledge blocks — which
+    /// refreshes the recorded block hashes in `applied.toml`, inside the
+    /// home. Before the fix that refresh was left uncommitted: the home sat
+    /// dirty and the committed recovery record was stale (RED). The scenario
+    /// runs in a child process with the environment pointed at a fixture,
+    /// because every piece of it reads the environment; the parent spawns
+    /// this same test with the fixture's variables, as `knowledge::tests`
+    /// does for the umask.
+    #[test]
+    fn a_decision_commits_the_record_refresh_its_sync_made() {
+        if std::env::var("OHJAA_AFTER_DECISION_CHILD").is_ok() {
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+            let config = PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap());
+            // The person's git identity, where git reads its global config.
+            let git_config = config.join("git");
+            std::fs::create_dir_all(&git_config).unwrap();
+            std::fs::write(
+                git_config.join("config"),
+                "[user]\n\tname = T\n\temail = t@example.invalid\n",
+            )
+            .unwrap();
+            let dirs = Dirs::resolve(None).unwrap();
+            std::fs::create_dir_all(&dirs.mine).unwrap();
+            let node = |id: &str, body: &str| {
+                format!(
+                    "+++\nid = \"{id}\"\nkind = \"decision\"\nstatus = \"current\"\n\
+                     as_of = 2026-10-27\norigin = [\"the origin, never in the block\"]\n+++\n{body}\n"
+                )
+            };
+            // A current node, committed as a person's accept leaves it.
+            let a = dirs.mine.join("a.md");
+            std::fs::write(&a, node("a", "Code is Rust.")).unwrap();
+            crate::home::commit(&dirs.home, "accept a", None, std::slice::from_ref(&a)).unwrap();
+            // The agent's own instruction file, hand-written.
+            let claude = home.join(".claude/CLAUDE.md");
+            std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+            std::fs::write(&claude, "# Global instructions\n\nKeep me.\n").unwrap();
+            // Apply writes the knowledge block and the record, and commits
+            // what it changed in the home.
+            assert_eq!(crate::apply::apply(false).unwrap(), 0);
+            let record = crate::apply::record_path(&dirs.home);
+            assert!(record.is_file(), "apply wrote the record");
+            // A second node arrives. The decision commits it, and sync then
+            // rewrites the block, refreshing the record's hash for it.
+            let b = dirs.mine.join("b.md");
+            std::fs::write(&b, node("b", "Tests first.")).unwrap();
+            let outcome = Outcome {
+                acceptance: None,
+                written: vec![b.clone()],
+                removed: Vec::new(),
+                committed: vec![b.clone()],
+                decided: None,
+                repo: None,
+            };
+            assert!(after_decision("accept", "b", &outcome, None, None, false));
+            // The block was rewritten, so the refresh really happened.
+            let now = std::fs::read_to_string(&claude).unwrap();
+            assert!(
+                now.contains("Tests first."),
+                "sync rewrote the block: {now}"
+            );
+            // And the refresh is committed: the history names it, the home
+            // is clean, and the committed record is the current one.
+            let log = git_in(&dirs.home, &["log", "--format=%s"]);
+            assert!(
+                log.contains("applied record: block hashes after accept b"),
+                "the refresh is committed: {log}"
+            );
+            let status = git_in(&dirs.home, &["status", "--porcelain"]);
+            assert!(status.is_empty(), "the home is clean: {status}");
+            let at_head = git_in(&dirs.home, &["show", "HEAD:applied.toml"]);
+            let on_disk = std::fs::read_to_string(&record).unwrap();
+            assert_eq!(at_head, on_disk, "the committed record is the current one");
+            return;
+        }
+        if std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return; // no git here, as the integration tests assume
+        }
+        let root =
+            std::env::temp_dir().join(format!("ohjaa-after-decision-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("tests::a_decision_commits_the_record_refresh_its_sync_made")
+            .arg("--exact")
+            .current_dir(&root)
+            .env("OHJAA_AFTER_DECISION_CHILD", "1")
+            .env("HOME", root.join("home"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            .status()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(status.success(), "the child scenario failed: {status}");
     }
 }
