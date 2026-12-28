@@ -98,12 +98,22 @@ block (a decision, a brief), `refresh_block_hash` updates the recorded hash
 - **v1 legacy:** no hashes exist; undo verifies the markers and flags alone,
   says so on stderr ("the record is ohjaa-applied.v1 (legacy)…"), and any
   hashes written since (by a later apply's refresh) are verified.
-- A key absent from the record says nothing was changed there: it is kept as
-  it is, never guessed.
+- A key absent from the record says nothing was changed there: for the
+  ignore file and `~/.zshrc` it is kept as it is, never guessed.
+- **The instruction files are the exception.** Undo also examines the file
+  each agent reads *now*, even when no slot records it (the agent's folder
+  may have moved since apply). A block there carrying apply's own begin
+  marker (`<!-- ohjaa:knowledge begin: mine and machine`) is taken back in
+  place — verified by that marker alone, with no recorded hash — while any
+  other block (`brief --write`'s, a person's) is left untouched and said.
+  A recorded file that cannot be read as a whole refuses undo; any other
+  unreadable file is said and skipped, and the rest is undone.
 
 ## Rules a reader relies on
 
 1. The record is recovery metadata, never knowledge authority; what it
    cannot verify, it says, and refuses rather than destroys.
-2. A missing key means "no change recorded", never "no change happened".
+2. A missing key means "no change recorded" for the ignore file and
+   `~/.zshrc` — never "no change happened"; the instruction files are read
+   as they are now, marked blocks and all (see above).
 3. An unknown schema is an error naming the file, never a guess.

@@ -33,8 +33,14 @@ as `toimija sessions --json` reports them. The agent is the argv's first
 element — normally the program's name, and a path when the session was
 launched by one, as toimija recorded it. No worktree, no repository path, no
 intent, no scope, no transcript words. This is the registered read scope of
-the export (contract register E-17's open gap, registered here per the
-owner's OQ-7 answer).
+the export's **records** (contract register E-17's open gap, registered here
+per the owner's OQ-7 answer).
+
+The `unreadable` gap statements are a different channel: diagnostics in
+ohjaa's own words, and they may name the path that was asked (`--scope`) or
+the file that failed — as every ohjaa diagnostic does, and as
+`ohjaa-pending.v1`'s `unreadable` names proposal paths. They carry no
+session data.
 
 A session two scans list — the clone's own scan and the outside-repositories
 scan, say — is one record, not two; records are deduplicated by their
@@ -69,8 +75,12 @@ three times: in the document's `unreadable`, on stderr, and in the exit code.
 
 A scan that could not look at all still leaves the document written with
 what the other scans read, and names itself in `unreadable` — what could not
-be read is said, never rendered as absent. The file is written whole, in one
-publish, only after the document is built.
+be read is said, never rendered as absent. The gap names the scan and why it
+is not whole: toimija's own coverage reason, else the first warning it gave,
+else the bare verdict — a degraded scan that explains itself only through
+warnings keeps its diagnostic. The file is written whole, in one publish,
+only after the document is built; a bare relative file name is made absolute
+against the current directory first.
 
 ## How the consumer reads it (pinned by vessa)
 

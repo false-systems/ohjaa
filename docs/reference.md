@@ -833,8 +833,9 @@ is each in full, with what ohjaa keeps where.
   any other. A third command writes a file where it is pointed, anywhere,
   and checks for no person either: `ohjaa export-sessions <file>` writes an
   `ohjaa-sessions.v1` document of the sessions ohjaa can see, derived when
-  asked, naming only session ids and agents — no paths, no intent, no
-  transcript words. No hook or config of a repository is written. The
+  asked, whose records name only session ids and agents — no worktree, no
+  intent, no transcript words (its `unreadable` gaps are diagnostics and may
+  name the path asked or the file that failed). No hook or config of a repository is written. The
   [pathname-race limitation](#pathname-and-cleanup-limits) applies to these
   checks.
 - **Ohjaa checks nothing and refuses nothing for the workflow.** The checks

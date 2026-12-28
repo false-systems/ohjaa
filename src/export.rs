@@ -8,13 +8,16 @@
 //! record's `usage` references, and says what matches nothing; a linked id
 //! is correlation, never proof of intent, progress, or causation.
 //!
-//! The document names only what ohjaa read: each session's id and agent,
+//! The records name only what ohjaa read: each session's id and agent,
 //! exactly as `toimija sessions --json` reports them (the agent is the
 //! argv's first element — normally the program's name, and a path when the
 //! session was launched by one, as toimija recorded it). No worktree, no
-//! intent, no scope, no transcript words. Failed coverage is never rendered
-//! as an empty result: a scan that could not look, or looked only in part,
-//! is named in `unreadable`, on stderr, and in the exit code.
+//! intent, no scope, no transcript words. The `unreadable` gap statements
+//! are diagnostics in ohjaa's own words and may name the path that was asked
+//! or the file that failed, as every ohjaa diagnostic does (ohjaa-pending.v1's
+//! `unreadable` names proposal paths the same way). Failed coverage is never
+//! rendered as an empty result: a scan that could not look, or looked only in
+//! part, is named in `unreadable`, on stderr, and in the exit code.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -82,6 +85,10 @@ fn document(scans: &[Scan], gaps: Vec<String>) -> Document {
 /// scans: the clone the command runs in, each `--scope` clone, each once,
 /// and the sessions outside any repository.
 pub fn export_sessions(dirs: &Dirs, scope: &[String], file: &std::path::Path) -> Result<i32> {
+    // A bare relative name is made absolute against the current directory
+    // first: the write anchors at the target's parent, and a bare name has
+    // none until it is made absolute.
+    let file = home::absolute(file.to_path_buf());
     let (scoped, unscoped) = crate::scoped_repos(scope, dirs.repo_root.as_deref());
     let mut clones: Vec<PathBuf> = Vec::new();
     let mut repos: Vec<PathBuf> = Vec::new();
@@ -106,10 +113,11 @@ pub fn export_sessions(dirs: &Dirs, scope: &[String], file: &std::path::Path) ->
     }
     for scan in &scans {
         if scan.coverage != Coverage::Available {
-            let why = scan.error.clone().unwrap_or_else(|| {
-                "toimija reported partial coverage without saying why".to_owned()
-            });
-            let line = format!("{}: {why}", scan.name());
+            // Why the scan is not whole: toimija's own reason, else the
+            // first warning it gave, else the bare verdict — a degraded scan
+            // that explains itself only through warnings keeps its
+            // diagnostic, never a claim that toimija said no reason.
+            let line = format!("{}: {}", scan.name(), crate::coverage_detail(scan));
             crate::diagnostic(
                 crate::INCOMPLETE,
                 &format!("ohjaa: the export is partial: {line}"),
@@ -123,7 +131,7 @@ pub fn export_sessions(dirs: &Dirs, scope: &[String], file: &std::path::Path) ->
     let complete = document.unreadable.is_empty();
     let mut text = serde_json::to_string_pretty(&document)?;
     text.push('\n');
-    home::write_file(file, &text, None)
+    home::write_file(&file, &text, None)
         .with_context(|| format!("cannot write {}", file.display()))?;
     eprintln!(
         "ohjaa: wrote {} session record(s) to {}{}",

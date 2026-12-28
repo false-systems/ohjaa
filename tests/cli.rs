@@ -3896,3 +3896,78 @@ fn export_sessions_wrong_usage_exits_2() {
     assert_eq!(code, Some(2));
     fixture.cleanup();
 }
+
+/// A bare relative file name is made absolute against the current directory:
+/// the write anchors at the target's parent, and a bare name has none until
+/// it is made absolute.
+#[test]
+fn export_sessions_accepts_a_bare_relative_file_name() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("export-bare-name");
+    let repo = fixture.make_git_repo("widget");
+    fixture.set_sessions(&sessions_json(
+        r#"{"id":"1-1","agent":["codex"],"worktree":"/tmp/widget"}"#,
+        "available",
+    ));
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["export-sessions", "sessions.json"])
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let written = repo.join("sessions.json");
+    assert!(written.exists(), "{stderr}");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&written).unwrap()).unwrap();
+    assert_eq!(value["schema"], "ohjaa-sessions.v1", "{value}");
+    assert_eq!(value["sessions"].as_array().unwrap().len(), 1, "{value}");
+    fixture.cleanup();
+}
+
+/// A degraded scan that explains itself only through warnings keeps its
+/// diagnostic: the gap names the warning, never a claim that toimija gave
+/// no reason.
+#[test]
+fn export_sessions_keeps_a_degraded_scans_warning_as_its_reason() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("export-warning-reason");
+    let repo = fixture.make_git_repo("widget");
+    fixture.set_sessions(
+        r#"{"sessions":[],
+            "warnings":["session marker unreadable: /x/session.json (read error: permission denied)"],
+            "coverage":{"status":"degraded"}}"#,
+    );
+    let out = fixture.dir.join("sessions-out.json");
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .arg("export-sessions")
+            .arg(&out)
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    let unreadable = value["unreadable"].as_array().unwrap();
+    assert_eq!(unreadable.len(), 1, "{value}");
+    assert!(
+        unreadable[0]
+            .as_str()
+            .unwrap()
+            .contains("session marker unreadable: /x/session.json"),
+        "{value}"
+    );
+    assert!(
+        !unreadable[0]
+            .as_str()
+            .unwrap()
+            .contains("without saying why"),
+        "{value}"
+    );
+    fixture.cleanup();
+}

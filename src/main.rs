@@ -386,10 +386,11 @@ enum Cmd {
         \n\
         The scans are the ones `ohjaa brief` makes: the clone this folder belongs\n\
         to, each `--scope` clone, each once, and the sessions outside any\n\
-        repository, all through `toimija sessions --json`. The document names\n\
+        repository, all through `toimija sessions --json`. The records name\n\
         only what ohjaa read there: each session's id and agent, exactly as\n\
-        toimija reports them, and nothing else — no worktree, no intent, no\n\
-        transcript words. A consumer links a\n\
+        toimija reports them — no worktree, no intent, no transcript words.\n\
+        The `unreadable` gaps are diagnostics in ohjaa's own words and may\n\
+        name the path asked or the file that failed. A consumer links a\n\
         record by an exact agent and session id match and says what matches\n\
         nothing; a linked id is correlation, never proof of intent, progress,\n\
         or causation. The format is specified in docs/ohjaa-sessions.v1.md."
