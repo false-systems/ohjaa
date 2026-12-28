@@ -242,10 +242,44 @@ pub fn with_lessons(
         let new = |text: &str| (text.to_owned(), eol);
         match section(&out) {
             Some((start, end)) => {
+                // Fenced blocks and HTML comments are not insertion points
+                // either (WP-09 review): a lesson written inside one is
+                // invisible to readers and duplicated on every run. What
+                // matters is the position AFTER a line: inserting after the
+                // closing fence is outside it, after the opening one is
+                // inside. Track the states the write loop and lines_in use,
+                // and mark each line by the state it leaves behind.
+                let (mut fence, mut comment) = (false, false);
+                let mut after_ok = vec![true; end];
+                for at in 0..end {
+                    let text = &out[at].0;
+                    if comment {
+                        comment = !text.contains("-->")
+                            || opens_comment(&text[text.rfind("-->").unwrap_or(0)..]);
+                        after_ok[at] = !comment;
+                        continue;
+                    }
+                    let bare = text.trim_start();
+                    if bare.starts_with("```") || bare.starts_with("~~~") {
+                        fence = !fence;
+                        after_ok[at] = !fence;
+                        continue;
+                    }
+                    if fence {
+                        after_ok[at] = false;
+                        continue;
+                    }
+                    comment = opens_comment(text);
+                    after_ok[at] = !comment;
+                }
                 let after = (start + 1..end)
                     .rev()
-                    .find(|&at| marked(&out[at].0).is_some())
-                    .or_else(|| (start..end).rev().find(|&at| !out[at].0.trim().is_empty()))
+                    .find(|&at| after_ok[at] && marked(&out[at].0).is_some())
+                    .or_else(|| {
+                        (start..end)
+                            .rev()
+                            .find(|&at| after_ok[at] && !out[at].0.trim().is_empty())
+                    })
                     .unwrap_or(start);
                 let at = after + 1;
                 let mut insert = Vec::new();
@@ -735,6 +769,26 @@ mod tests {
                 "{HEADING}\n\n- mine\n```\n## not a heading\n```\n{}\n\n## Next\n",
                 line(&rust)
             )
+        );
+    }
+
+    #[test]
+    fn a_marked_line_inside_a_fence_is_no_insertion_point() {
+        // WP-09 review: a missing lesson must never be written inside an
+        // example — invisible to readers, duplicated on every run. The old
+        // search took the fenced marked line as the insertion point (RED).
+        let rust = node("rust", Kind::Decision, "Rust only.");
+        let fenced = format!(
+            "{HEADING}\n\n- mine\n```\n- {MARK}example{MARK_END} not ohjaa's\n```\n\n## Next\n"
+        );
+        let (text, _) = with_lessons(&fenced, &lines(&[&rust]), &[]);
+        assert_eq!(
+            text,
+            format!(
+                "{HEADING}\n\n- mine\n```\n- {MARK}example{MARK_END} not ohjaa's\n```\n{}\n\n## Next\n",
+                line(&rust)
+            ),
+            "the new line goes after the closing fence, outside the example"
         );
     }
 

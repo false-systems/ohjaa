@@ -1173,10 +1173,12 @@ fn cmd_list(all: bool) -> Result<i32> {
     });
     // Where each of this repository's own current nodes stands: in its
     // AGENTS.md, or not yet.
+    let mut standing_unread = false;
     let standing = match lessons::Standing::read(&dirs) {
         Ok(standing) => standing,
         Err(error) => {
             eprintln!("ohjaa: {error:#}; what this repository's AGENTS.md holds is unknown");
+            standing_unread = true;
             None
         }
     };
@@ -1216,11 +1218,13 @@ fn cmd_list(all: bool) -> Result<i32> {
         eprintln!("ohjaa: not listed as it is: {line}");
     }
     // Something could not be read, or not as it is: listed in part.
-    Ok(if loaded.broken.is_empty() && unreviewed.is_empty() {
-        0
-    } else {
-        INCOMPLETE
-    })
+    Ok(
+        if loaded.broken.is_empty() && unreviewed.is_empty() && !standing_unread {
+            0
+        } else {
+            INCOMPLETE
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

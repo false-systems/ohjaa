@@ -90,6 +90,33 @@ fn read_record_version(home: &Path) -> Result<(Record, bool)> {
     }
 }
 
+/// Refresh the recorded block hash for `file` after ohjaa itself rewrote
+/// the block (a decision, a brief): the tripwire catches person edits, not
+/// ohjaa's own writes, so an automatic rewrite must not leave the recorded
+/// hash stale and make undo refuse a legitimate block (WP-09 review). No
+/// recorded slot names the file: nothing to refresh.
+pub(crate) fn refresh_block_hash(file: &Path) -> Result<()> {
+    let home = std::path::absolute(home::ohjaa_home()?)?;
+    let (mut record, legacy) = read_record_version(&home)?;
+    let slot = record.iter().find_map(|(key, value)| {
+        (key.starts_with("instructions_")
+            && !key.ends_with("_blank")
+            && !key.ends_with("_newline")
+            && !key.ends_with("_hash")
+            && home::same_path(Path::new(value), file))
+        .then(|| key.clone())
+    });
+    let Some(slot) = slot else {
+        return Ok(());
+    };
+    let now = read_or_empty(file)?;
+    let Some(range) = crate::knowledge::block_range(&now)? else {
+        return Ok(());
+    };
+    record.insert(format!("{slot}_hash"), block_hash(now[range].as_bytes()));
+    write_record(&home, &record, legacy)
+}
+
 /// A stable 64-bit FNV-1a hash, spelled out in full so it is stable across
 /// versions and platforms. It is an edit tripwire kept in the person's own
 /// home, not a security boundary (WP-09): the managed block as apply wrote
@@ -119,12 +146,21 @@ fn ignore_block_bytes(text: &str) -> Result<Option<String>, String> {
     }))
 }
 
-fn write_record(home: &Path, record: &Record) -> Result<()> {
+fn write_record(home: &Path, record: &Record, legacy: bool) -> Result<()> {
+    // The schema passes through: a legacy record stays labeled legacy until
+    // every recorded block carries a hash, so no block is ever stripped
+    // under a v2 label that implies a verification it did not get (WP-09
+    // review). A new record is v2.
+    let schema = if legacy {
+        LEGACY_RECORD_SCHEMA
+    } else {
+        RECORD_SCHEMA
+    };
     let mut text = format!(
         "# What `ohjaa apply` changed outside the home, so that `ohjaa apply --undo`\n\
          # puts back exactly what was there. Written by apply; removed by --undo.\n\
          schema = {}\n",
-        flat_toml::quote(RECORD_SCHEMA)
+        flat_toml::quote(schema)
     );
     for (key, value) in record {
         text.push_str(&format!("{key} = {}\n", flat_toml::quote(value)));
@@ -337,9 +373,9 @@ fn zshrc_step(home: &Path, record: &Record, put_back: bool) -> Result<Option<Ste
             Vec::new(),
             move || {
                 write_or_remove(&target, &contents, remove_empty)?;
-                let mut record = read_record(&home)?;
+                let (mut record, legacy) = read_record_version(&home)?;
                 record.retain(|key, _| !zshrc_key(key));
-                write_record(&home, &record)
+                write_record(&home, &record, legacy)
             },
         )
     }))
@@ -421,7 +457,7 @@ fn keep_record(home: &Path, entries: &[(String, String)]) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
-    let mut record = read_record(home)?;
+    let (mut record, legacy) = read_record_version(home)?;
     for (key, value) in entries {
         if key.ends_with("_hash") {
             record.insert(key.clone(), value.clone());
@@ -429,7 +465,7 @@ fn keep_record(home: &Path, entries: &[(String, String)]) -> Result<()> {
             record.entry(key.clone()).or_insert_with(|| value.clone());
         }
     }
-    write_record(home, &record)
+    write_record(home, &record, legacy)
 }
 
 /// Whether text that is not empty ends without a newline (undo keeps it so).
@@ -819,8 +855,10 @@ pub fn undo(dry_run: bool) -> Result<i32> {
         );
     }
     // Blocks refused because they changed since apply wrote them: their
-    // record keys stay, so a later undo can take them back (WP-09).
-    let mut refused: Vec<String> = Vec::new();
+    // exact record keys stay, so a later undo can take them back (WP-09).
+    // Key sets, not prefixes: the slot `instructions_claude` must not keep
+    // the unrelated numbered slot `instructions_claude_2` (review look).
+    let mut refused: Vec<Vec<String>> = Vec::new();
     let recorded = |key: &str| record.get(key).cloned();
     let yes = |key: &str| record.get(key).is_some_and(|value| value == "true");
     // A key absent from the record says nothing was changed: keep as it is.
@@ -843,7 +881,15 @@ pub fn undo(dry_run: bool) -> Result<i32> {
                 Ok(None) => false,
                 Err(why) => return Err(anyhow::anyhow!("{}: {why}", ignore.display())),
             },
-            None => true,
+            None => {
+                // WP-09 review: a hashless block is never stripped silently.
+                eprintln!(
+                    "ohjaa apply --undo: {}: no block hash is recorded (legacy record); \
+                     the block is verified by its markers and flags alone",
+                    ignore.display()
+                );
+                true
+            }
         };
         if !verified {
             eprintln!(
@@ -852,7 +898,13 @@ pub fn undo(dry_run: bool) -> Result<i32> {
                  out, then undo again",
                 ignore.display()
             );
-            refused.push("ignore".to_owned());
+            refused.push(
+                record
+                    .keys()
+                    .filter(|key| key.starts_with("ignore_"))
+                    .cloned()
+                    .collect(),
+            );
         } else {
             let without = as_it_was(without, newline("ignore_newline"));
             let remove_empty = yes("ignore_created");
@@ -915,7 +967,18 @@ pub fn undo(dry_run: bool) -> Result<i32> {
                             Some(range) => block_hash(now[range].as_bytes()) == *recorded_hash,
                             None => false,
                         },
-                        None => true,
+                        None => {
+                            if recorded {
+                                // WP-09 review: never strip a recorded block
+                                // silently without its hash.
+                                eprintln!(
+                                    "ohjaa apply --undo: {}: no block hash is recorded (legacy \
+                                     record); the block is verified by its markers and flags alone",
+                                    file.display()
+                                );
+                            }
+                            true
+                        }
                     };
                     if !verified {
                         eprintln!(
@@ -925,7 +988,12 @@ pub fn undo(dry_run: bool) -> Result<i32> {
                             file.display()
                         );
                         if let Some(slot) = &slot {
-                            refused.push(slot.clone());
+                            refused.push(vec![
+                                slot.clone(),
+                                format!("{slot}_blank"),
+                                format!("{slot}_newline"),
+                                format!("{slot}_hash"),
+                            ]);
                         }
                         None
                     } else {
@@ -970,7 +1038,7 @@ pub fn undo(dry_run: bool) -> Result<i32> {
     // dropped unread, and undo says it is not done.
     let kept: Record = record
         .iter()
-        .filter(|(key, _)| !taken_back(key) || refused.iter().any(|prefix| key.starts_with(prefix)))
+        .filter(|(key, _)| !taken_back(key) || refused.iter().any(|keys| keys.contains(key)))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     let record_file = record_path(&home);
@@ -1011,7 +1079,7 @@ pub fn undo(dry_run: bool) -> Result<i32> {
                 record_file.display()
             ),
             Vec::new(),
-            move || write_record(&target, &kept),
+            move || write_record(&target, &kept, legacy),
         ));
     }
     let code = if note.is_some() || !refused.is_empty() {

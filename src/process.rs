@@ -323,6 +323,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_child_output_past_the_cap_is_truncated_and_never_deadlocks() {
+        // WP-09 review: 3 MiB on each pipe, past the 1 MiB cap (OHJ-007).
+        // The output is cut at the cap, the child still finishes (the pipe
+        // keeps draining past the cap), and the run does not hang.
+        let out = run(
+            Command::new("sh").args([
+                "-c",
+                "head -c 3000000 /dev/zero; head -c 3000000 /dev/zero >&2",
+            ]),
+            None,
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout.len(), 1 << 20, "stdout capped at 1 MiB");
+        assert_eq!(out.stderr.len(), 1 << 20, "stderr capped at 1 MiB");
+    }
+
     #[test]
     fn output_and_input_pass_through() {
         let out = run(

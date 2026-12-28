@@ -538,6 +538,16 @@ fn rewrite(file: &Path, compact: &Compact) -> Result<Rewrite> {
         return Ok(Rewrite::Unchanged);
     }
     home::write_file(file, &new, None)?;
+    // WP-09 review: ohjaa's own rewrite must not leave the recorded block
+    // hash stale — the tripwire catches person edits, not ohjaa. A refresh
+    // failure is said; undo refusing is the safe direction.
+    if let Err(error) = crate::apply::refresh_block_hash(file) {
+        eprintln!(
+            "ohjaa: warning: the applied record's block hash for {} was not refreshed \
+             ({error:#}); undo may refuse the block",
+            file.display()
+        );
+    }
     Ok(Rewrite::Rewritten)
 }
 
