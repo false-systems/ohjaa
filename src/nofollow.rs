@@ -732,6 +732,14 @@ pub fn publish_in_checked(
     };
 
     let (temp_name, mut file) = parent.create_temp(name, create_mode)?;
+    // The cleanup is armed from the moment the file exists, so every early
+    // return below — a failed mode set, a failed identity read, a failed
+    // check — removes the temporary file instead of leaving it behind.
+    let mut cleanup = TempCleanup {
+        parent,
+        name: temp_name.clone(),
+        armed: true,
+    };
     // The temporary file's identity, read from the held descriptor before it
     // is closed: the publish re-verifies the name still names this file, so
     // an entry swapped for a link (or another file) while the bytes were
@@ -748,11 +756,6 @@ pub fn publish_in_checked(
     };
     #[cfg(not(unix))]
     let temp_identity: Option<(u64, u64)> = None;
-    let mut cleanup = TempCleanup {
-        parent,
-        name: temp_name.clone(),
-        armed: true,
-    };
     #[cfg(unix)]
     if let Some(exact) = exact_mode {
         use std::os::unix::fs::PermissionsExt as _;
