@@ -729,10 +729,21 @@ fn knowledge_briefing_for(
     };
     // Where each of this repository's own nodes stands: in its AGENTS.md as
     // checked out, which the agent reads, or not yet.
-    let standing = scopes
-        .contains(&Scope::Repo)
-        .then(|| lessons::Standing::read(dirs))
-        .flatten();
+    // OHJ-005: an AGENTS.md that cannot be read is said, and the briefing
+    // is partial — never an empty map that reads as "no lessons there".
+    let mut standing_unread = false;
+    let standing = if scopes.contains(&Scope::Repo) {
+        match lessons::Standing::read(dirs) {
+            Ok(standing) => standing,
+            Err(error) => {
+                eprintln!("ohjaa: {error:#}; what this repository's AGENTS.md holds is unknown");
+                standing_unread = true;
+                None
+            }
+        }
+    } else {
+        None
+    };
     let in_file: Vec<&fk::Located> = current
         .iter()
         .copied()
@@ -844,7 +855,7 @@ fn knowledge_briefing_for(
         cut: within.more > 0,
         text: within.text,
         source,
-        partial: !unreviewed.is_empty() || broken,
+        partial: !unreviewed.is_empty() || broken || standing_unread,
         unread: loaded.unread.is_some(),
     })
 }
@@ -994,6 +1005,76 @@ fn scoped_perimeter_text(view: &perimeter::Perimeter, here: &Path) -> String {
     format!("{}\n\nOnly the launch repository, declared scope and sessions reaching them are included.\nOther repositories were not scanned. Use `toimija sessions` in one for who is live there;\nafter expanding scope, use `ohjaa brief --scope <path>`.\nUse the delivered facts instead of repeating discovery. Refresh session observations\nbefore editing if work has moved on since this briefing.\n", perimeter::briefing(view, here))
 }
 
+/// One `brief --write` target: the repository's knowledge written into its
+/// file. `Ok(false)` when coverage was incomplete (said inside, file left
+/// unchanged); `Err` when the target itself could not be resolved, read or
+/// written — the caller skips it, says so, and continues (OHJ-001).
+fn brief_write_target(file: &Path) -> Result<bool> {
+    // D-19: the target names its own repository. In particular, a command
+    // launched in A and pointed into B delivers B's knowledge, never A's,
+    // and a target outside every repository is refused.
+    let BriefTarget {
+        file,
+        dirs,
+        root,
+        suffix,
+        identity,
+    } = brief_target(file)?;
+    let briefed = knowledge_briefing_for(&dirs, &[Scope::Repo], None, false).map_err(|error| {
+        brief_target_error(
+            &file,
+            format!("target repository knowledge coverage cannot be determined: {error:#}"),
+        )
+    })?;
+    // A partial or unreadable target briefing is not safe to publish: the
+    // old file, including every handwritten byte, stays untouched.
+    if briefed.unread || briefed.partial || briefed.cut {
+        eprintln!(
+            "ohjaa: not writing {}: target repository knowledge coverage is incomplete; the file is left unchanged",
+            file.display()
+        );
+        return Ok(false);
+    }
+    let knowledge = briefed.text;
+    let text = if knowledge.is_empty() {
+        "No knowledge recorded yet.".to_owned()
+    } else {
+        knowledge
+    };
+    // The write is anchored at the root brief_target resolved and git
+    // agreed with, pinned to the identity discovered then: a root swapped
+    // since is refused. Below the root no link is followed at any
+    // component, at open time; missing directories are created in the walk
+    // itself; and once the parent is held by descriptor, no pathname swap
+    // can redirect the read or the publish.
+    let anchor = nofollow::Anchor {
+        path: root,
+        identity,
+    }
+    .open()
+    .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
+    let (parent, name) = anchor
+        .walk_to_parent(&suffix, true)
+        .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
+    let existing = match parent
+        .read_at(&name)
+        .map_err(|error| brief_target_error(&file, format!("{error:#}")))?
+    {
+        Some(mut handle) => {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut handle, &mut text)
+                .with_context(|| format!("cannot read {}", file.display()))?;
+            text
+        }
+        None => String::new(),
+    };
+    let updated = knowledge::write_block(&existing, &text)
+        .with_context(|| format!("not writing {}", file.display()))?;
+    knowledge::write_bytes_atomic_in(&parent, &name, &file, updated.as_bytes())
+        .with_context(|| format!("cannot write {}", file.display()))?;
+    Ok(true)
+}
+
 fn cmd_brief(
     knowledge_only: bool,
     write: &[PathBuf],
@@ -1003,77 +1084,20 @@ fn cmd_brief(
     if !write.is_empty() {
         let mut partial = false;
         for file in write {
-            // D-19: the target names its own repository. In particular, a
-            // command launched in A and pointed into B delivers B's knowledge,
-            // never A's, and a target outside every repository is refused.
-            let BriefTarget {
-                file,
-                dirs,
-                root,
-                suffix,
-                identity,
-            } = brief_target(file)?;
-            let briefed =
-                knowledge_briefing_for(&dirs, &[Scope::Repo], None, false).map_err(|error| {
-                    brief_target_error(
-                        &file,
-                        format!(
-                            "target repository knowledge coverage cannot be determined: {error:#}"
-                        ),
-                    )
-                })?;
-            // A partial or unreadable target briefing is not safe to publish:
-            // the old file, including every handwritten byte, stays untouched.
-            if briefed.unread || briefed.partial || briefed.cut {
-                eprintln!(
-                    "ohjaa: not writing {}: target repository knowledge coverage is incomplete; the file is left unchanged",
+            // OHJ-001: a hard target error skips this target and says so;
+            // the remaining targets are still written, and the result is
+            // partial — one bad target never aborts the rest.
+            match brief_write_target(file) {
+                Ok(true) => eprintln!(
+                    "ohjaa: wrote the repository's knowledge into {}",
                     file.display()
-                );
-                partial = true;
-                continue;
-            }
-            let knowledge = briefed.text;
-            let text = if knowledge.is_empty() {
-                "No knowledge recorded yet.".to_owned()
-            } else {
-                knowledge
-            };
-            // The write is anchored at the root brief_target resolved and
-            // git agreed with, pinned to the identity discovered then: a
-            // root swapped since is refused. Below the root no link is
-            // followed at any component, at open time; missing directories
-            // are created in the walk itself; and once the parent is held by
-            // descriptor, no pathname swap can redirect the read or the
-            // publish.
-            let anchor = nofollow::Anchor {
-                path: root,
-                identity,
-            }
-            .open()
-            .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
-            let (parent, name) = anchor
-                .walk_to_parent(&suffix, true)
-                .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
-            let existing = match parent
-                .read_at(&name)
-                .map_err(|error| brief_target_error(&file, format!("{error:#}")))?
-            {
-                Some(mut handle) => {
-                    let mut text = String::new();
-                    std::io::Read::read_to_string(&mut handle, &mut text)
-                        .with_context(|| format!("cannot read {}", file.display()))?;
-                    text
+                ),
+                Ok(false) => partial = true,
+                Err(error) => {
+                    eprintln!("ohjaa: {error:#}; the remaining targets are still written");
+                    partial = true;
                 }
-                None => String::new(),
-            };
-            let updated = knowledge::write_block(&existing, &text)
-                .with_context(|| format!("not writing {}", file.display()))?;
-            knowledge::write_bytes_atomic_in(&parent, &name, &file, updated.as_bytes())
-                .with_context(|| format!("cannot write {}", file.display()))?;
-            eprintln!(
-                "ohjaa: wrote the repository's knowledge into {}",
-                file.display()
-            );
+            }
         }
         return Ok(if partial { INCOMPLETE } else { 0 });
     }
@@ -1149,7 +1173,13 @@ fn cmd_list(all: bool) -> Result<i32> {
     });
     // Where each of this repository's own current nodes stands: in its
     // AGENTS.md, or not yet.
-    let standing = lessons::Standing::read(&dirs);
+    let standing = match lessons::Standing::read(&dirs) {
+        Ok(standing) => standing,
+        Err(error) => {
+            eprintln!("ohjaa: {error:#}; what this repository's AGENTS.md holds is unknown");
+            None
+        }
+    };
     for located in &nodes {
         let node = &located.node;
         println!(

@@ -106,7 +106,7 @@ pub fn lines_in(text: &str) -> BTreeMap<String, Vec<Held>> {
 }
 
 /// Whether `line` opens an HTML comment it does not close.
-fn opens_comment(line: &str) -> bool {
+pub(crate) fn opens_comment(line: &str) -> bool {
     line.rfind("<!--")
         .is_some_and(|at| !line[at + 4..].contains("-->"))
 }
@@ -178,6 +178,10 @@ pub fn with_lessons(
     let mut changes = Changes::default();
     let mut found: BTreeSet<&str> = BTreeSet::new();
     let mut out: Vec<(String, &str)> = Vec::new();
+    // Fenced blocks and HTML comments are read as code or not at all
+    // (lines_in): the write leaves their lines untouched too, so a marked
+    // line inside one is never rewritten or dropped (OHJ-004).
+    let (mut fence, mut comment) = (false, false);
     for raw in existing.split_inclusive('\n') {
         let (text, end) = match raw.strip_suffix("\r\n") {
             Some(text) => (text, "\r\n"),
@@ -186,7 +190,25 @@ pub fn with_lessons(
                 None => (raw, ""),
             },
         };
-        match marked(text) {
+        if comment {
+            comment =
+                !text.contains("-->") || opens_comment(&text[text.rfind("-->").unwrap_or(0)..]);
+            out.push((text.to_owned(), end));
+            continue;
+        }
+        let bare = text.trim_start();
+        if bare.starts_with("```") || bare.starts_with("~~~") {
+            fence = !fence;
+            out.push((text.to_owned(), end));
+            continue;
+        }
+        if fence {
+            out.push((text.to_owned(), end));
+            continue;
+        }
+        let r#match = marked(text);
+        comment = opens_comment(text);
+        match r#match {
             Some(id) => match wanted.get_key_value(id) {
                 Some((&id, &line)) if found.insert(id) => {
                     if line != text {
@@ -269,14 +291,22 @@ pub struct Standing {
 }
 
 impl Standing {
-    /// `None` outside a repository.
-    pub fn read(dirs: &Dirs) -> Option<Standing> {
-        let root = dirs.repo_root.as_deref()?;
+    /// `Ok(None)` outside a repository. An AGENTS.md that exists but cannot
+    /// be read is an error, never an empty map: what it holds is unknown,
+    /// and the caller says so and stays partial (OHJ-005).
+    pub fn read(dirs: &Dirs) -> Result<Option<Standing>> {
+        let Some(root) = dirs.repo_root.as_deref() else {
+            return Ok(None);
+        };
         let agents_md = root.join("AGENTS.md");
-        let in_file = std::fs::read_to_string(&agents_md)
-            .map(|text| lines_in(&text))
-            .unwrap_or_default();
-        Some(Standing { agents_md, in_file })
+        let in_file = match std::fs::read_to_string(&agents_md) {
+            Ok(text) => lines_in(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot read {}", agents_md.display()))
+            }
+        };
+        Ok(Some(Standing { agents_md, in_file }))
     }
 
     /// Whether AGENTS.md holds `node`'s line as it is now: a line of its id

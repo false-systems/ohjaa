@@ -108,17 +108,48 @@ fn run_as_given(command: &mut Command, input: Option<&[u8]>, timeout: Duration) 
             let _ = stdin.write_all(&bytes);
         });
     }
-    let drain = |mut pipe: Box<dyn Read + Send>| {
+    // OHJ-007: each pipe is capped at 1 MiB. A child that writes without
+    /// bound cannot fill memory; past the cap the tail is dropped and said
+    /// on stderr, and the pipe keeps draining so the child never blocks on
+    /// a full one. `failure_detail` and the time bound are unchanged.
+    const CHILD_OUTPUT_CAP: usize = 1 << 20;
+    let drain = |mut pipe: Box<dyn Read + Send>, name: &str| {
         let (sender, receiver) = mpsc::channel();
+        let name = name.to_owned();
+        let program = program.clone();
         std::thread::spawn(move || {
             let mut buffer = Vec::new();
-            let _ = pipe.read_to_end(&mut buffer);
+            let mut chunk = [0u8; 8192];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if buffer.len() + n > CHILD_OUTPUT_CAP {
+                            let keep = CHILD_OUTPUT_CAP.saturating_sub(buffer.len());
+                            buffer.extend_from_slice(&chunk[..keep]);
+                            eprintln!(
+                                "ohjaa: {program}: {name} past {CHILD_OUTPUT_CAP} bytes truncated; the tail is not read"
+                            );
+                            let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+                            break;
+                        }
+                        buffer.extend_from_slice(&chunk[..n]);
+                    }
+                    Err(_) => break,
+                }
+            }
             let _ = sender.send(buffer);
         });
         receiver
     };
-    let stdout = drain(Box::new(child.stdout.take().expect("piped stdout")));
-    let stderr = drain(Box::new(child.stderr.take().expect("piped stderr")));
+    let stdout = drain(
+        Box::new(child.stdout.take().expect("piped stdout")),
+        "stdout",
+    );
+    let stderr = drain(
+        Box::new(child.stderr.take().expect("piped stderr")),
+        "stderr",
+    );
 
     let deadline = Instant::now() + timeout;
     // Polled from 1 ms, doubling to 20 ms: most children (a `git rev-parse`

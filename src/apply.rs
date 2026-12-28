@@ -50,7 +50,8 @@ const IGNORE_END: &str = "# <<< ohjaa apply";
 /// tree digest, and no receipt would match a commit.
 pub const IGNORED: &[&str] = &[".sykli/", ".ohjaa/"];
 
-const RECORD_SCHEMA: &str = "ohjaa-applied.v1";
+const RECORD_SCHEMA: &str = "ohjaa-applied.v2";
+const LEGACY_RECORD_SCHEMA: &str = "ohjaa-applied.v1";
 
 pub fn record_path(home: &Path) -> PathBuf {
     home.join("applied.toml")
@@ -60,17 +61,62 @@ pub fn record_path(home: &Path) -> PathBuf {
 type Record = BTreeMap<String, String>;
 
 fn read_record(home: &Path) -> Result<Record> {
+    read_record_version(home).map(|(record, _)| record)
+}
+
+/// The record and whether it is a legacy v1 one, which holds no block
+/// hashes: undo then verifies what it can — the markers and flags alone —
+/// and says so (WP-09).
+fn read_record_version(home: &Path) -> Result<(Record, bool)> {
     let path = record_path(home);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Record::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Record::new(), false))
+        }
         Err(error) => return Err(error).with_context(|| format!("cannot read {}", path.display())),
     };
     let mut tables =
         flat_toml::parse(&text).map_err(|why| anyhow::anyhow!("{}: {why}", path.display()))?;
     let mut record = tables.remove("").unwrap_or_default();
-    record.remove("schema");
-    Ok(record)
+    let schema = record.remove("schema");
+    match schema.as_deref() {
+        None | Some(RECORD_SCHEMA) => Ok((record, false)),
+        Some(LEGACY_RECORD_SCHEMA) => Ok((record, true)),
+        Some(other) => Err(anyhow::anyhow!(
+            "{}: unknown record schema {other:?}; fix it by hand or remove it",
+            path.display()
+        )),
+    }
+}
+
+/// A stable 64-bit FNV-1a hash, spelled out in full so it is stable across
+/// versions and platforms. It is an edit tripwire kept in the person's own
+/// home, not a security boundary (WP-09): the managed block as apply wrote
+/// it is hashed at apply and verified at undo, so an edit inside the block
+/// is refused rather than destroyed.
+fn block_hash(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("fnv1a64:{hash:016x}")
+}
+
+/// The ignore block's bytes as `text` holds them, for hashing: from the
+/// begin line to the end line. Read the same way at apply and at undo, so
+/// the hash compares like with like.
+fn ignore_block_bytes(text: &str) -> Result<Option<String>, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    Ok(find_block(&lines)?.map(|(begin, end)| {
+        let mut bytes = String::new();
+        for line in &lines[begin..=end] {
+            bytes.push_str(line);
+            bytes.push('\n');
+        }
+        bytes
+    }))
 }
 
 fn write_record(home: &Path, record: &Record) -> Result<()> {
@@ -365,14 +411,23 @@ fn step(
 
 /// The record entries a step makes, kept before the step runs, so an apply
 /// that fails midway can still be undone. The first value of an undo key is
-/// the one undo needs.
+/// the one undo needs: placement flags stay first-wins, because undo
+/// restores what the FIRST apply added around the block — updating them on
+/// an in-place re-apply would leave that addition behind (pinned by the
+/// apply-re-apply-undo tests). A block hash, though, must track the latest
+/// write: knowledge re-applied changed the block, and a first-wins hash
+/// would refuse every later undo (WP-09).
 fn keep_record(home: &Path, entries: &[(String, String)]) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
     let mut record = read_record(home)?;
     for (key, value) in entries {
-        record.entry(key.clone()).or_insert_with(|| value.clone());
+        if key.ends_with("_hash") {
+            record.insert(key.clone(), value.clone());
+        } else {
+            record.entry(key.clone()).or_insert_with(|| value.clone());
+        }
     }
     write_record(home, &record)
 }
@@ -415,6 +470,11 @@ pub fn apply(dry_run: bool) -> Result<i32> {
                 "ignore_folder".to_owned(),
                 made.to_string_lossy().into_owned(),
             ));
+        }
+        // The block as written, hashed: undo verifies it before stripping
+        // (WP-09).
+        if let Some(bytes) = ignore_block_bytes(&ignore_new).ok().flatten() {
+            record.push(("ignore_hash".to_owned(), block_hash(bytes.as_bytes())));
         }
         let target = ignore.clone();
         steps.push(step(
@@ -699,11 +759,17 @@ fn instruction_steps(record: &Record) -> Result<(Vec<Step>, Vec<String>, Vec<Str
             crate::knowledge::Held::None => (("write", "wrote"), "into"),
         };
         let slot = instruction_slot(record, target.key, &file);
-        let record = vec![
+        let mut record = vec![
             (slot.clone(), file.to_string_lossy().into_owned()),
             (format!("{slot}_blank"), flag(placed.blank)),
             (format!("{slot}_newline"), flag(placed.newline)),
         ];
+        // The block as written, hashed: undo verifies it before stripping
+        // (WP-09). A block that cannot be re-found is recorded without a
+        // hash, and undo says so rather than guessing.
+        if let Some(range) = crate::knowledge::block_range(&new).ok().flatten() {
+            record.push((format!("{slot}_hash"), block_hash(new[range].as_bytes())));
+        }
         let said = format!(
             "the knowledge block ({}) {what} {}, {}'s own instructions",
             compact.summary(),
@@ -728,10 +794,33 @@ fn as_it_was(text: String, newline: bool) -> String {
 
 /// `ohjaa apply --undo`: take back exactly what apply changed, and remove
 /// its record. The home's history stays.
+/// A file undo considers: its path, its placement, whether it was
+/// recorded, its record slot (for keeping a refused block's record keys),
+/// and the block hash apply recorded (WP-09).
+type UndoFile = (
+    PathBuf,
+    crate::knowledge::Placed,
+    bool,
+    Option<String>,
+    Option<String>,
+);
+
 pub fn undo(dry_run: bool) -> Result<i32> {
     let home = std::path::absolute(home::ohjaa_home()?)?;
     let lock = (!dry_run).then(|| home::lock(&home)).transpose()?;
-    let record = read_record(&home)?;
+    let (record, legacy) = read_record_version(&home)?;
+    if legacy {
+        // WP-09: a v1 record holds no block hashes; undo verifies what it
+        // can — the markers and flags alone — and says so. The next apply
+        // writes v2 with hashes.
+        eprintln!(
+            "ohjaa apply --undo: the record is {LEGACY_RECORD_SCHEMA} (legacy): it holds no block \
+             hashes, so undo proceeds on the markers and flags alone"
+        );
+    }
+    // Blocks refused because they changed since apply wrote them: their
+    // record keys stay, so a later undo can take them back (WP-09).
+    let mut refused: Vec<String> = Vec::new();
     let recorded = |key: &str| record.get(key).cloned();
     let yes = |key: &str| record.get(key).is_some_and(|value| value == "true");
     // A key absent from the record says nothing was changed: keep as it is.
@@ -746,22 +835,42 @@ pub fn undo(dry_run: bool) -> Result<i32> {
     if let Some(without) = ignore_without_block(&ignore_now, yes("ignore_blank"))
         .map_err(|why| anyhow::anyhow!("{}: {why}", ignore.display()))?
     {
-        let without = as_it_was(without, newline("ignore_newline"));
-        let remove_empty = yes("ignore_created");
-        let made = recorded("ignore_folder").map(PathBuf::from);
-        let target = ignore.clone();
-        steps.push(step(
-            ("remove", "removed"),
-            format!("the \"ohjaa apply\" block from {}", ignore.display()),
-            Vec::new(),
-            move || {
-                write_or_remove(&target, &without, remove_empty)?;
-                if let Some(made) = made.filter(|_| remove_empty && !target.exists()) {
-                    remove_made_folders(&target, &made);
-                }
-                Ok(())
+        // WP-09: verify the block is as apply wrote it before stripping it;
+        // an edit inside it is refused, not destroyed.
+        let verified = match recorded("ignore_hash") {
+            Some(recorded_hash) => match ignore_block_bytes(&ignore_now) {
+                Ok(Some(bytes)) => block_hash(bytes.as_bytes()) == recorded_hash,
+                Ok(None) => false,
+                Err(why) => return Err(anyhow::anyhow!("{}: {why}", ignore.display())),
             },
-        ));
+            None => true,
+        };
+        if !verified {
+            eprintln!(
+                "ohjaa apply --undo: {}: the ohjaa apply block has changed since apply wrote it; \
+                 it is left in place, and the record keeps it — fix it by hand, or take the block \
+                 out, then undo again",
+                ignore.display()
+            );
+            refused.push("ignore".to_owned());
+        } else {
+            let without = as_it_was(without, newline("ignore_newline"));
+            let remove_empty = yes("ignore_created");
+            let made = recorded("ignore_folder").map(PathBuf::from);
+            let target = ignore.clone();
+            steps.push(step(
+                ("remove", "removed"),
+                format!("the \"ohjaa apply\" block from {}", ignore.display()),
+                Vec::new(),
+                move || {
+                    write_or_remove(&target, &without, remove_empty)?;
+                    if let Some(made) = made.filter(|_| remove_empty && !target.exists()) {
+                        remove_made_folders(&target, &made);
+                    }
+                    Ok(())
+                },
+            ));
+        }
     }
 
     steps.extend(zshrc_step(&home, &record, true)?);
@@ -771,12 +880,12 @@ pub fn undo(dry_run: bool) -> Result<i32> {
     // one the agent reads now. A block apply did not write is the person's,
     // and stays. A recorded file, unreadable as a whole, refuses undo, as any
     // change it cannot take back exactly; any other is said and skipped.
-    let mut files: Vec<(PathBuf, crate::knowledge::Placed, bool)> = Vec::new();
+    let mut files: Vec<UndoFile> = Vec::new();
     for target in crate::instructions::targets() {
         // One file is taken back once, by the first name it was recorded
         // under (a record from before slots were matched by the file itself
         // may name it twice).
-        let known = |files: &[(PathBuf, crate::knowledge::Placed, bool)], file: &Path| {
+        let known = |files: &[UndoFile], file: &Path| {
             files.iter().any(|(known, ..)| home::same_path(known, file))
         };
         for (slot, file) in instruction_slots(&record, target.key) {
@@ -787,16 +896,42 @@ pub fn undo(dry_run: bool) -> Result<i32> {
                 blank: yes(&format!("{slot}_blank")),
                 newline: newline(&format!("{slot}_newline")),
             };
-            files.push((file, placed, true));
+            let hash = record.get(&format!("{slot}_hash")).cloned();
+            files.push((file, placed, true, Some(slot), hash));
         }
         if let Some(file) = target.file.filter(|file| !known(&files, file)) {
-            files.push((file, crate::knowledge::Placed::IN_PLACE, false));
+            files.push((file, crate::knowledge::Placed::IN_PLACE, false, None, None));
         }
     }
-    for (file, placed, recorded) in files {
+    for (file, placed, recorded, slot, hash) in files {
         let planned = read_or_empty(&file).and_then(|now| {
             Ok(match crate::knowledge::held(&now)? {
-                crate::knowledge::Held::Applied => crate::knowledge::without_block(&now, placed)?,
+                crate::knowledge::Held::Applied => {
+                    // WP-09: verify the block is as apply wrote it before
+                    // stripping it; an edit inside it is refused, not
+                    // destroyed, and the record keeps it for a later undo.
+                    let verified = match &hash {
+                        Some(recorded_hash) => match crate::knowledge::block_range(&now)? {
+                            Some(range) => block_hash(now[range].as_bytes()) == *recorded_hash,
+                            None => false,
+                        },
+                        None => true,
+                    };
+                    if !verified {
+                        eprintln!(
+                            "ohjaa apply --undo: {}: the knowledge block has changed since apply \
+                             wrote it; it is left in place, and the record keeps it — fix it by \
+                             hand, or take the block out, then undo again",
+                            file.display()
+                        );
+                        if let Some(slot) = &slot {
+                            refused.push(slot.clone());
+                        }
+                        None
+                    } else {
+                        crate::knowledge::without_block(&now, placed)?
+                    }
+                }
                 crate::knowledge::Held::Other => {
                     println!(
                         "ohjaa apply --undo: {}",
@@ -835,18 +970,32 @@ pub fn undo(dry_run: bool) -> Result<i32> {
     // dropped unread, and undo says it is not done.
     let kept: Record = record
         .iter()
-        .filter(|(key, _)| !taken_back(key))
+        .filter(|(key, _)| !taken_back(key) || refused.iter().any(|prefix| key.starts_with(prefix)))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     let record_file = record_path(&home);
-    let note = (!kept.is_empty()).then(|| {
-        format!(
+    let mut notes: Vec<String> = Vec::new();
+    if !kept.is_empty() {
+        notes.push(format!(
             "not all undone: {} keeps what this ohjaa does not take back ({})",
             record_file.display(),
             kept.keys().cloned().collect::<Vec<_>>().join(", ")
-        )
-    });
-    if record_file.exists() && kept.is_empty() {
+        ));
+    }
+    if !refused.is_empty() {
+        notes.push(format!(
+            "{} {} left in place because the block changed since apply wrote it (said above); \
+             the record keeps it",
+            refused.len(),
+            if refused.len() == 1 {
+                "block"
+            } else {
+                "blocks"
+            }
+        ));
+    }
+    let note = (!notes.is_empty()).then(|| notes.join("; "));
+    if record_file.exists() && kept.is_empty() && refused.is_empty() {
         steps.push(step(
             ("remove", "removed"),
             record_file.display().to_string(),
@@ -865,7 +1014,11 @@ pub fn undo(dry_run: bool) -> Result<i32> {
             move || write_record(&target, &kept),
         ));
     }
-    let code = if note.is_some() { crate::INCOMPLETE } else { 0 };
+    let code = if note.is_some() || !refused.is_empty() {
+        crate::INCOMPLETE
+    } else {
+        0
+    };
 
     if steps.is_empty() {
         println!("ohjaa apply --undo: nothing to undo");
@@ -919,6 +1072,23 @@ mod tests {
 
     fn line() -> String {
         launch_line(Path::new("/home/dev/.cargo/bin/ohjaa"))
+    }
+
+    #[test]
+    fn the_block_hash_is_stable_and_sensitive() {
+        // FNV-1a-64 over "a": the offset basis xored with 0x61, times the
+        // prime — spelled out so the recorded hashes stay verifiable.
+        assert_eq!(block_hash(b"a"), "fnv1a64:af63dc4c8601ec8c");
+        assert_eq!(block_hash(b"ab"), "fnv1a64:089c4407b545986a");
+        assert_ne!(block_hash(b"a"), block_hash(b"b"));
+    }
+
+    #[test]
+    fn the_ignore_block_bytes_are_the_block_as_the_file_holds_it() {
+        let text = format!("# mine\n\n{}\n# after\n", ignore_block().join("\n"));
+        let bytes = ignore_block_bytes(&text).unwrap().unwrap();
+        assert_eq!(bytes, format!("{}\n", ignore_block().join("\n")));
+        assert_eq!(ignore_block_bytes("# no block\n").unwrap(), None);
     }
 
     #[test]
