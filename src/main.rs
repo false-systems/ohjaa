@@ -399,6 +399,27 @@ fn brief_target_error(file: &Path, why: impl std::fmt::Display) -> anyhow::Error
     .into()
 }
 
+/// Whether `link` lies inside a repository: some lexical ancestor of it
+/// begins one (.git, a directory or a worktree's gitfile). The ancestor
+/// checks may themselves cross links above `link`; that only affects the
+/// classification of nested-link setups, and the git agreement check in
+/// `brief_target` still applies.
+fn inside_repository(link: &Path) -> bool {
+    let mut at = link.parent();
+    while let Some(dir) = at {
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(dir.join(".git")) {
+            if !meta.file_type().is_symlink() {
+                return true;
+            }
+        }
+        at = dir.parent();
+    }
+    false
+}
+
 /// Resolve the repository and knowledge dirs of one `brief --write` target.
 /// No cwd repository is consulted. The given path must not name `..`: a
 /// lexical containment check cannot see where the system resolves it once
@@ -430,22 +451,19 @@ fn brief_target(file: &Path) -> Result<BriefTarget> {
         .filter(|parent| !parent.as_os_str().is_empty())
         .with_context(|| format!("{} has no directory", file.display()))?;
     // Walk up to the filesystem root, verifying every prefix's final
-    // component and noting the nearest prefix that begins a repository
-    // (.git, a directory or a worktree's gitfile). A prefix that is a link
-    // is recorded, not yet refused: above the root it is the system zone.
+    // component and recording every link and every prefix that begins a
+    // repository (.git, a directory or a worktree's gitfile).
     let mut links: Vec<PathBuf> = Vec::new();
-    let mut root: Option<PathBuf> = None;
+    let mut candidates: Vec<PathBuf> = Vec::new();
     let mut at = parent.to_path_buf();
     loop {
         match std::fs::symlink_metadata(&at) {
             Ok(meta) if meta.file_type().is_symlink() => links.push(at.clone()),
             Ok(meta) if meta.is_dir() => {
-                if root.is_none() {
-                    let dotgit = at.join(".git");
-                    if let Ok(meta) = std::fs::symlink_metadata(&dotgit) {
-                        if !meta.file_type().is_symlink() {
-                            root = Some(at.clone());
-                        }
+                let dotgit = at.join(".git");
+                if let Ok(meta) = std::fs::symlink_metadata(&dotgit) {
+                    if !meta.file_type().is_symlink() {
+                        candidates.push(at.clone());
                     }
                 }
             }
@@ -467,12 +485,29 @@ fn brief_target(file: &Path) -> Result<BriefTarget> {
             _ => break,
         }
     }
-    let root_given = root.ok_or_else(|| {
-        brief_target_error(
-            &file,
-            "its repository cannot be determined (the target is outside a repository)",
-        )
-    })?;
+    // The root is the nearest repository prefix that no recorded link
+    // reaches through from inside another repository. A link above a
+    // candidate is the system zone (macOS's /var, /tmp) only when it lies
+    // outside every repository; a link inside a repository is planted, and
+    // a candidate reached through it — where its .git was discovered
+    // through the link — is refused (review round 2, blocking: a link
+    // pointing at another repository's parent let the target discover that
+    // repository's .git through the link and classify the link as above
+    // the root).
+    let root_given = candidates
+        .iter()
+        .find(|candidate| {
+            !links
+                .iter()
+                .any(|link| candidate.starts_with(link) && inside_repository(link))
+        })
+        .cloned()
+        .ok_or_else(|| {
+            brief_target_error(
+                &file,
+                "its repository cannot be determined (the target is outside a repository, or every candidate is reached through a planted link)",
+            )
+        })?;
     // A link at or below the root is on the way to the target.
     if let Some(link) = links.iter().find(|link| link.starts_with(&root_given)) {
         return Err(brief_target_error(

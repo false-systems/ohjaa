@@ -2246,6 +2246,52 @@ fn brief_write_refuses_a_planted_intermediate_link() {
     fixture.cleanup();
 }
 
+/// Review round 2 (blocking): a link pointing at the other repository's
+/// PARENT let the target discover that repository's .git through the link
+/// and classify the link as above the root, passing git's agreement check.
+/// The reached-through-a-planted-link candidate refusal removed, this test
+/// goes red by writing into repo B through A's link.
+#[cfg(unix)]
+#[test]
+fn brief_write_refuses_a_link_pointing_at_the_other_repositorys_parent() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-link-parent");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let victim = repo_b.join("AGENTS.md");
+    let original = b"# Repo B\r\nKeep every handwritten byte.\r\n";
+    fs::write(&victim, original).unwrap();
+    // A/link points at the folder repo B lives in, so the target reaches
+    // repo B's .git through the link.
+    let link = repo_a.join("link");
+    std::os::unix::fs::symlink(&fixture.dir, &link).unwrap();
+    let target = link.join("repo-b").join("AGENTS.md");
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("left unchanged"),
+        "the refusal is visible: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&victim).unwrap(),
+        original,
+        "repo B is untouched through A's link to its parent: {stdout}{stderr}"
+    );
+    fixture.cleanup();
+}
+
 #[test]
 fn check_counts_an_unreadable_proposal_as_an_error() {
     if !git_available() {

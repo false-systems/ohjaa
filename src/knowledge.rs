@@ -1960,7 +1960,7 @@ fn no_follow_open_error(error: &std::io::Error) -> bool {
 /// and timestamp make names unique within and across processes; `create_new`
 /// remains the final guard if a name is nevertheless raced for. A stable
 /// parent directory is required; this is not component-wise no-follow resolution.
-fn create_temp(path: &Path) -> Result<(PathBuf, std::fs::File)> {
+fn create_temp(path: &Path, mode: Option<u32>) -> Result<(PathBuf, std::fs::File)> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -1985,6 +1985,14 @@ fn create_temp(path: &Path) -> Result<(PathBuf, std::fs::File)> {
         {
             use std::os::unix::fs::OpenOptionsExt as _;
             options.custom_flags(libc::O_NOFOLLOW);
+            // Created with the destination's mode from the start, so no
+            // window exists in which another user could open the temporary
+            // file under a more permissive mode and keep the descriptor
+            // when private contents are written (review round 2, look).
+            // None keeps the system default for a new destination.
+            if let Some(mode) = mode {
+                options.mode(mode);
+            }
         }
         match options.open(&temp) {
             Ok(file) => return Ok((temp, file)),
@@ -2044,7 +2052,18 @@ fn write_bytes_atomic_mode(path: &Path, bytes: &[u8], replace: bool) -> Result<b
         return Ok(false);
     }
 
-    let (temp, mut file) = create_temp(path)?;
+    // The mode the temporary file is created with: the destination's own,
+    // read without following a link above, so private contents are never
+    // held under a more permissive mode even for a moment. A new
+    // destination keeps the system default.
+    #[cfg(unix)]
+    let create_mode = existing.as_ref().map(|meta| {
+        use std::os::unix::fs::PermissionsExt as _;
+        meta.permissions().mode() & 0o7777
+    });
+    #[cfg(not(unix))]
+    let create_mode: Option<u32> = None;
+    let (temp, mut file) = create_temp(path, create_mode)?;
     let _cleanup = TempCleanup(temp.clone());
     // The destination's permissions are applied before any content is
     // written, so the temporary file never holds the destination's bytes
@@ -4514,5 +4533,27 @@ mod tests {
             assert!(!encoded.contains('/'));
             assert_eq!(decode_repo(&encoded), PathBuf::from(path));
         }
+    }
+
+    /// Review round 2 (look): the temporary file is created with the
+    /// destination's mode from the start, so no window exists in which
+    /// another user could open it under a more permissive mode and keep
+    /// the descriptor. The mode parameter removed, this test does not
+    /// compile against the old create_temp.
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_file_is_created_with_the_destinations_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root =
+            std::env::temp_dir().join(format!("ohjaa-knowledge-temp-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let destination = root.join("AGENTS.md");
+        std::fs::write(&destination, b"private\n").unwrap();
+        std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let (temp, _file) = create_temp(&destination, Some(0o600)).unwrap();
+        let mode = std::fs::metadata(&temp).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o600, "created under the destination's mode");
+        let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
