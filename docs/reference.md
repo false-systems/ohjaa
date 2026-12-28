@@ -508,6 +508,15 @@ structurally for every write and remove:
 - A repository anchor replaced after discovery — even by a real directory,
   which `O_NOFOLLOW` alone would not catch — is refused by a dev+ino pin
   verified when the anchor is opened.
+- The temporary file's identity is re-verified before the publish, so an
+  entry swapped for a link while the bytes were being written is refused,
+  never published.
+- One window remains by construction: between the final destination check
+  and the `renameat` itself, a destination symlink installed in that
+  instant is replaced by the rename (its target is never written — rename
+  does not follow it). Closing it would need a rename that fails on a
+  symlink destination, which no syscall offers; the racer needs same-UID
+  write access to the directory and could write the victim directly.
 
 What remains pathname-based, by design:
 

@@ -205,22 +205,25 @@ impl std::error::Error for Busy {}
 /// Take the lock on `path` (made, with its folder, when missing), waiting
 /// at most `wait` while another process holds it.
 pub fn lock_file(path: &std::path::Path, wait: Duration) -> Result<FileLock> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    // Creating the anchor itself is pathname-based, as before; the
-    // no-follow open right after refuses a parent that is a link.
-    std::fs::create_dir_all(parent)
-        .with_context(|| format!("cannot create {}", parent.display()))?;
-    let anchor = crate::nofollow::Anchor::unpinned(parent.to_path_buf()).open()?;
-    let name = path
-        .file_name()
-        .with_context(|| format!("{} has no file name", path.display()))?;
-    // The lock file itself is opened no-follow: a link planted at its path
-    // is refused, never followed to a file two ohjaas would not share.
-    let file = anchor
-        .open_file_at(name)
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    // One pathname open, as before: every ohjaa must resolve the same path
+    // to share the lock, so the resolution is the agreement itself — a held
+    // directory descriptor would add a window where a recreated folder
+    // leaves the descriptor stale, and nothing else. The final component is
+    // opened no-follow on unix: a link planted at the lock's path is
+    // refused, never followed to a file two ohjaas would not share.
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options
+        .open(path)
         .with_context(|| format!("cannot open {}", path.display()))?;
     #[cfg(unix)]
     {

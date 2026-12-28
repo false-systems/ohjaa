@@ -22,7 +22,16 @@
 //!   link replaces the link rather than following it, and `linkat` never
 //!   clobbers (`EEXIST`).
 //! - A repository anchor swapped after discovery is refused by a dev+ino
-//!   pin ([`Anchor::identity`]), verified when the anchor is opened.
+//!   pin ([`Anchor::identity`]), verified when the anchor is opened; a
+//!   pinned anchor whose identity cannot be read is refused, not skipped.
+//! - The temporary file's identity is re-verified before the publish, so an
+//!   entry swapped for a link mid-write is refused, never published.
+//!
+//! One window remains by construction: between the final destination check
+//! and the `renameat`, a destination symlink installed in that instant is
+//! replaced by the rename (its target is never written — rename does not
+//! follow it); no syscall offers a rename that fails on a symlink
+//! destination.
 //!
 //! Residuals, documented and unchanged from WP-01's accepted boundary:
 //! components **above** an anchor resolve by pathname (the person's own
@@ -65,13 +74,28 @@ impl Anchor {
     /// exact directory that was discovered.
     pub fn open(&self) -> Result<DirFd> {
         let dir = DirFd::open_anchor(&self.path)?;
-        if let (Some(want), Some(got)) = (self.identity, dir.identity()) {
-            if want != got {
-                return Err(NotDone(format!(
-                    "nothing is written: {} changed while it was being written; the directory ohjaa resolved is no longer the one in place",
-                    self.path.display()
-                ))
-                .into());
+        if let Some(want) = self.identity {
+            match dir.identity() {
+                Some(got) if got == want => {}
+                Some(_) => {
+                    return Err(NotDone(format!(
+                        "nothing is written: {} changed while it was being written; the directory ohjaa resolved is no longer the one in place",
+                        self.path.display()
+                    ))
+                    .into());
+                }
+                None => {
+                    // On unix the identity read is an fstat on the held
+                    // descriptor: None means it failed, and a pinned anchor
+                    // that cannot be verified is refused, never silently
+                    // proceeds. Off unix there is no identity to read.
+                    #[cfg(unix)]
+                    return Err(NotDone(format!(
+                        "nothing is written: {} cannot be verified; the directory ohjaa resolved is not readable",
+                        self.path.display()
+                    ))
+                    .into());
+                }
             }
         }
         Ok(dir)
@@ -113,6 +137,8 @@ pub struct EntryMeta {
     /// Permission bits (`& 0o7777`); 0 off unix, where mode handling is
     /// cfg'd out of the callers anyway.
     pub mode: u32,
+    /// `(dev, ino)` of the entry; `None` off unix.
+    pub identity: Option<(u64, u64)>,
 }
 
 impl EntryMeta {
@@ -202,7 +228,7 @@ impl DirFd {
             let mut stat: libc::stat = unsafe { std::mem::zeroed() };
             // SAFETY: `stat` is a valid out-buffer; `self.fd` is owned here.
             if unsafe { libc::fstat(self.fd, &mut stat) } == 0 {
-                return Some((stat.st_dev as u64, stat.st_ino as u64));
+                return Some(dev_ino(&stat));
             }
             None
         }
@@ -335,6 +361,7 @@ impl DirFd {
                         EntryKind::Other
                     },
                     mode: 0,
+                    identity: None,
                 })),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
                 Err(error) => Err(error)
@@ -468,54 +495,6 @@ impl DirFd {
                     }
                     Err(error)
                         .with_context(|| format!("cannot read {}", self.path.join(name).display()))
-                }
-            }
-        }
-    }
-
-    /// Open `name` read-write, creating it when missing, with a no-follow
-    /// open of its final component (the home's lock file).
-    pub fn open_file_at(&self, name: &OsStr) -> Result<File> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::io::FromRawFd as _;
-            let c = c_string(name)?;
-            // SAFETY: `c` is valid; `self.fd` is owned here; the returned fd
-            // is owned by the returned File.
-            let fd = unsafe {
-                libc::openat(
-                    self.fd,
-                    c.as_ptr(),
-                    libc::O_RDWR | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                    0o666,
-                )
-            };
-            if fd < 0 {
-                let error = io::Error::last_os_error();
-                if self.is_link_at(name) || no_follow_open_error(&error) {
-                    return Err(link_refusal(&self.display.join(name), "in the way"));
-                }
-                return Err(error)
-                    .with_context(|| format!("cannot open {}", self.display.join(name).display()));
-            }
-            // SAFETY: `fd` was just returned by openat and is owned here.
-            Ok(unsafe { File::from_raw_fd(fd) })
-        }
-        #[cfg(not(unix))]
-        {
-            match std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .open(self.path.join(name))
-            {
-                Ok(file) => Ok(file),
-                Err(error) => {
-                    if self.is_link_at(name) {
-                        return Err(link_refusal(&self.path.join(name), "in the way"));
-                    }
-                    Err(error)
-                        .with_context(|| format!("cannot open {}", self.path.join(name).display()))
                 }
             }
         }
@@ -752,6 +731,17 @@ pub fn publish_in_checked(
     };
 
     let (temp_name, mut file) = parent.create_temp(name, create_mode)?;
+    // The temporary file's identity, read from the held descriptor before it
+    // is closed: the publish re-verifies the name still names this file, so
+    // an entry swapped for a link (or another file) while the bytes were
+    // being written is refused, never published.
+    #[cfg(unix)]
+    let temp_identity = {
+        use std::os::unix::fs::MetadataExt as _;
+        file.metadata().ok().map(|meta| (meta.dev(), meta.ino()))
+    };
+    #[cfg(not(unix))]
+    let temp_identity: Option<(u64, u64)> = None;
     let mut cleanup = TempCleanup {
         parent,
         name: temp_name.clone(),
@@ -775,6 +765,30 @@ pub fn publish_in_checked(
         .map(|parent| parent.join(&temp_name))
         .unwrap_or_else(|| PathBuf::from(&temp_name));
     check(&temp_path)?;
+
+    // The temporary file must still be the file ohjaa wrote: same identity,
+    // not a link. A swapped entry is refused, and the cleanup removes what
+    // is there only within this held directory.
+    match parent.metadata_at(&temp_name)? {
+        Some(meta) if meta.is_symlink() => {
+            return Err(link_refusal(&temp_path, "as a temporary file"));
+        }
+        Some(meta) if temp_identity.is_some() && meta.identity != temp_identity => {
+            return Err(NotDone(format!(
+                "nothing is written: the temporary file for {} changed while it was being written",
+                display.display()
+            ))
+            .into());
+        }
+        None => {
+            return Err(NotDone(format!(
+                "nothing is written: the temporary file for {} disappeared while it was being written",
+                display.display()
+            ))
+            .into());
+        }
+        _ => {}
+    }
 
     // The destination may have changed while the temporary file was written.
     // Recheck without following a link, immediately before publishing, on the
@@ -879,6 +893,21 @@ fn c_string(name: &OsStr) -> Result<std::ffi::CString> {
         .with_context(|| format!("{:?} names a NUL byte, which no path component can", name))
 }
 
+/// The `(dev, ino)` of a stat, written per platform so no build sees a
+/// same-type cast: macOS has `dev_t` as i32 and `ino_t` as u64, Linux has
+/// both as u64.
+#[cfg(unix)]
+fn dev_ino(stat: &libc::stat) -> (u64, u64) {
+    #[cfg(target_os = "macos")]
+    {
+        (stat.st_dev as u64, stat.st_ino)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (stat.st_dev, stat.st_ino)
+    }
+}
+
 #[cfg(unix)]
 fn entry_meta_from_stat(stat: &libc::stat) -> EntryMeta {
     let kind = match stat.st_mode & libc::S_IFMT {
@@ -890,6 +919,7 @@ fn entry_meta_from_stat(stat: &libc::stat) -> EntryMeta {
     EntryMeta {
         kind,
         mode: (stat.st_mode & 0o7777) as u32,
+        identity: Some(dev_ino(stat)),
     }
 }
 
@@ -1074,6 +1104,44 @@ mod tests {
                 .file_type()
                 .is_symlink(),
             "the link is preserved, not replaced"
+        );
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious\n");
+    }
+
+    /// The temporary file's entry swapped for a link while the bytes were
+    /// being written — at the check hook, the interposition point — is
+    /// refused: the link is never published as the destination, and the
+    /// link's target is never written.
+    #[test]
+    fn a_temporary_file_swapped_for_a_link_mid_publish_is_refused() {
+        let root = sandbox("temp-swap");
+        let anchor_path = root.join("anchor");
+        let victim = root.join("victim.md");
+        std::fs::create_dir_all(&anchor_path).unwrap();
+        std::fs::write(&victim, b"precious\n").unwrap();
+        let anchor = Anchor::unpinned(anchor_path.clone()).open().unwrap();
+        let (parent, name) = anchor.walk_to_parent(Path::new("dest.md"), false).unwrap();
+        let display = anchor_path.join("dest.md");
+
+        let error = publish_in_checked(
+            &parent,
+            &name,
+            &display,
+            b"evil\n",
+            true,
+            PublishMode::FromDestination,
+            |temp| {
+                // The attacker replaces the temporary entry with a link.
+                std::fs::remove_file(temp).unwrap();
+                std::os::unix::fs::symlink(&victim, temp).unwrap();
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(error.downcast_ref::<NotDone>().is_some(), "{error:#}");
+        assert!(
+            !display.exists() && !std::fs::symlink_metadata(&display).is_ok(),
+            "nothing is published at the destination"
         );
         assert_eq!(std::fs::read(&victim).unwrap(), b"precious\n");
     }

@@ -435,8 +435,21 @@ pub fn write_checked(
 ) -> Result<()> {
     // A symbolic link (a dotfiles checkout) is written through, never
     // replaced: the target is canonicalized here, as policy, and the write
-    // then goes to that canonical path through the no-follow core.
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // then goes to that canonical path through the no-follow core. When the
+    // file does not exist yet, the canonicalization fails, so the directory
+    // is canonicalized instead and the name joined: a first write into a
+    // dotfiles directory that is itself a link still goes through the
+    // person's own link rather than being refused by the no-follow anchor.
+    let target = match std::fs::canonicalize(path) {
+        Ok(target) => target,
+        Err(_) => match path
+            .parent()
+            .and_then(|parent| std::fs::canonicalize(parent).ok())
+        {
+            Some(dir) => dir.join(path.file_name().unwrap_or_default()),
+            None => path.to_path_buf(),
+        },
+    };
     let dir = target
         .parent()
         .with_context(|| format!("{} has no directory", target.display()))?;
@@ -527,6 +540,35 @@ pub fn quote_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A first write into a dotfiles directory that is itself a link (the
+    /// file does not exist yet, so the target cannot be canonicalized):
+    /// the write goes through the person's own link, as the dotfiles
+    /// policy promises, instead of being refused by the no-follow anchor.
+    #[cfg(unix)]
+    #[test]
+    fn a_first_write_into_a_linked_dotfiles_directory_goes_through_the_link() {
+        let dir = std::env::temp_dir().join(format!("ohjaa-linkdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let real = dir.join("real-dotfiles");
+        std::fs::create_dir_all(&real).unwrap();
+        let linked = dir.join(".claude");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        let file = linked.join("CLAUDE.md");
+        write_file(&file, "# Mine\n", None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(real.join("CLAUDE.md")).unwrap(),
+            "# Mine\n"
+        );
+        assert!(
+            std::fs::symlink_metadata(&linked)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link is written through, never replaced"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A home whose `.git` is a file (a linked worktree of another
     /// repository): the lock goes in the folder it names, and so does the
