@@ -2449,6 +2449,11 @@ mod tests {
             .env_remove("PI_CODING_AGENT_DIR")
             .env_remove("OPENCODE_CONFIG_DIR")
             .env_remove("ZDOTDIR")
+            // `isolate` keeps these for ohjaa's own git on purpose (the
+            // person's identity is read from them), so the child clears
+            // them itself: the fixture's git config is the XDG one above.
+            .env_remove("GIT_CONFIG_GLOBAL")
+            .env_remove("GIT_CONFIG_SYSTEM")
             .status()
             .unwrap();
         let _ = std::fs::remove_dir_all(&root);
