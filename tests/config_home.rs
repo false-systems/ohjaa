@@ -1662,6 +1662,23 @@ fn every_command_stays_within_its_git_budget() {
     assert!(started(&starts, "cat-file"), "{starts:#?}");
     budget("ohjaa brief", starts.len(), 1);
 
+    // export-sessions outside every repository: where it runs is asked of
+    // git once, no layout saying; no knowledge is read, and the sessions
+    // are toimija's answer, not git's. In a clone the layout says the
+    // repository and no git process runs at all.
+    let exported = sandbox.dir.join("exported-sessions.json");
+    let (starts, output) = sandbox.git_starts(
+        sandbox
+            .command("ohjaa", &sandbox.dir)
+            .arg("export-sessions")
+            .arg(&exported),
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output).1);
+    let document: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&exported).unwrap()).unwrap();
+    assert_eq!(document["schema"], "ohjaa-sessions.v1", "{document}");
+    budget("ohjaa export-sessions (outside)", starts.len(), 1);
+
     // review --list and check: every repository's lessons, and what the
     // home's history holds of them, read at once, never once a repository.
     // Outside every repository, where it runs is asked of git once too, as
