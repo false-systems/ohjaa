@@ -618,6 +618,9 @@ pub struct Gap {
     /// The home-relative path of the file or folder the gap is about; "."
     /// for the home's history itself.
     pub path: String,
+    /// The subject the gap is about, for envelope gaps (O-7/O-8): the
+    /// subject key, a safe identifier.
+    pub subject: Option<String>,
     /// What happened, in the projector's own safe words.
     pub reason: &'static str,
     /// Whether the gap affects what is delivered now.
@@ -668,6 +671,23 @@ pub struct InputSnapshot {
     pub links: Vec<PathBuf>,
     /// Why what the home's history holds could not be read at all.
     pub unread: Option<String>,
+    /// The decision-envelope leaf folders read beside the node folders
+    /// (O-7/O-8), and the envelope files read from them.
+    pub envelope_folders: Vec<PathBuf>,
+    pub envelopes: Vec<history::File>,
+}
+
+/// One subject's projection from the decision envelopes (O-7/O-8): its
+/// head envelopes as HEAD holds them, and its state. More than one head is
+/// a conflict of hand-made siblings — the subject is unknown, never
+/// guessed between, and both are preserved (ARC-005).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubjectProjection {
+    /// The subject key (`type:scope:id` — safe identifiers only, X-6).
+    pub subject: String,
+    /// The head envelope ids; more than one is a conflict.
+    pub heads: Vec<String>,
+    pub state: State,
 }
 
 /// The D-03 result shape (X-3) of projecting the current knowledge: the
@@ -684,6 +704,8 @@ pub struct Projected {
     pub state: State,
     pub coverage: Coverage,
     pub gaps: Vec<Gap>,
+    /// Each enveloped subject's projection (O-7/O-8).
+    pub subjects: Vec<SubjectProjection>,
     pub input_snapshot: InputIdentity,
     pub producer_version: &'static str,
 }
@@ -692,11 +714,59 @@ pub struct Projected {
 pub const PROJECTOR_VERSION: &str =
     concat!("ohjaa-knowledge-projector/", env!("CARGO_PKG_VERSION"));
 
+/// The decision-envelope leaf folders under the home's `decisions/`, from
+/// the disk (O-7/O-8): `decisions/<scope>/` for mine and machine, and
+/// `decisions/repo/<clone-key>/` for repo knowledge — the layout
+/// [`decision_dir`] writes. Links are never followed, and dotfiles are not
+/// folders. A leaf folder HEAD holds but the disk no longer does is not
+/// enumerated here; within a listed leaf, what HEAD holds that the disk
+/// no longer does is read by the history reader's own second batch, as
+/// with node files.
+fn envelope_leaves(home: &Path) -> Vec<PathBuf> {
+    let decisions = home.join("decisions");
+    let mut leaves = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&decisions) else {
+        return leaves;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        if entry.file_name() == "repo" {
+            // Repo knowledge nests one level deeper, by clone key.
+            if let Ok(inner) = std::fs::read_dir(&path) {
+                for entry in inner.flatten() {
+                    if entry.file_name().to_string_lossy().starts_with('.') {
+                        continue;
+                    }
+                    let path = entry.path();
+                    if std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+                        leaves.push(path);
+                    }
+                }
+            }
+        } else {
+            leaves.push(path);
+        }
+    }
+    leaves.sort();
+    leaves
+}
+
 /// Capture the inputs of a projection: the folders to read, what the
 /// `lessons/` listing tells, and what the home's history holds of them —
 /// the IO half of [`load_with`], which [`project_current`] then projects.
 /// A read that fails is captured as [`InputSnapshot::unread`], as today's
-/// loader says it, never as an empty result.
+/// loader says it, never as an empty result. The decision-envelope leaf
+/// folders are read in the same one `git cat-file --batch` as the node
+/// folders (O-7/O-8), so the envelopes cost no new git process.
 fn capture(dirs: &Dirs, everywhere: bool) -> InputSnapshot {
     let folders: Vec<(Scope, PathBuf)> = SCOPES
         .into_iter()
@@ -736,6 +806,8 @@ fn capture(dirs: &Dirs, everywhere: bool) -> InputSnapshot {
         unreadable: Vec::new(),
         links: Vec::new(),
         unread: None,
+        envelope_folders: envelope_leaves(&dirs.home),
+        envelopes: Vec::new(),
     };
     let dirs_only: Vec<PathBuf> = snapshot
         .folders
@@ -743,6 +815,17 @@ fn capture(dirs: &Dirs, everywhere: bool) -> InputSnapshot {
         .map(|(_, dir)| dir.clone())
         .chain(snapshot.others.iter().cloned())
         .collect();
+    // Node folders and envelope leaf folders in the same one batch.
+    let mut read_folders: Vec<(PathBuf, history::Kind)> = dirs_only
+        .iter()
+        .map(|dir| (dir.clone(), history::Kind::Node))
+        .collect();
+    read_folders.extend(
+        snapshot
+            .envelope_folders
+            .iter()
+            .map(|dir| (dir.clone(), history::Kind::Envelope)),
+    );
     let home = Repository(&dirs.home);
     let parent = everywhere.then_some(dirs.lessons.as_path());
     let history::Snapshot {
@@ -750,7 +833,7 @@ fn capture(dirs: &Dirs, everywhere: bool) -> InputSnapshot {
         mut unreadable,
         held_folders,
         mut links,
-    } = match history::read_beside(home, &dirs_only, parent) {
+    } = match history::read_beside_pairs(home, &read_folders, parent) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             snapshot.unread = Some(format!("{error:#}"));
@@ -784,7 +867,16 @@ fn capture(dirs: &Dirs, everywhere: bool) -> InputSnapshot {
             }
         }
     }
-    snapshot.files = files;
+    // Partition what the batch read: the envelope files under their leaf
+    // folders, and the node files everywhere else.
+    let (envelopes, node_files): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| {
+        snapshot
+            .envelope_folders
+            .iter()
+            .any(|leaf| file.path.starts_with(leaf))
+    });
+    snapshot.envelopes = envelopes;
+    snapshot.files = node_files;
     snapshot.unreadable = unreadable;
     snapshot.links = links;
     snapshot
@@ -817,6 +909,7 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
         gaps.push(Gap {
             kind: GapKind::Unreadable,
             path: ".".to_owned(),
+            subject: None,
             reason: "the home's history cannot be read",
             affects_current: true,
         });
@@ -824,6 +917,7 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
             state: State::Unknown,
             coverage: Coverage::Failed,
             gaps,
+            subjects: Vec::new(),
             input_snapshot: InputIdentity {
                 history: snapshot.born,
                 files: Vec::new(),
@@ -832,6 +926,16 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
             producer_version: PROJECTOR_VERSION,
         };
     }
+    // What lies under an envelope leaf folder is the envelopes' read, not
+    // the node files': it is said as an envelope gap below, never as a
+    // broken node file — the compatibility projector's `Loaded` is
+    // unchanged by the envelopes (X-2).
+    let in_envelopes = |path: &Path| {
+        snapshot
+            .envelope_folders
+            .iter()
+            .any(|leaf| path.starts_with(leaf))
+    };
     let unread_folders = snapshot.unreadable.iter().map(|(dir, why)| Broken {
         reason: format!(
             "cannot be read ({why}): what the home's history holds of it is read, and \
@@ -846,8 +950,21 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
         kind: Unread::Link,
     });
     for broken in unread_folders.chain(link_entries) {
-        // Another repository's, or of the knowledge read here.
-        if snapshot
+        if in_envelopes(&broken.path) {
+            gaps.push(Gap {
+                kind: match broken.kind {
+                    Unread::Link => GapKind::Unavailable,
+                    _ => GapKind::Unreadable,
+                },
+                path: relative(&broken.path),
+                subject: None,
+                reason: match broken.kind {
+                    Unread::Link => "a link among the decision envelopes, not read",
+                    _ => "a decision-envelope folder cannot be listed",
+                },
+                affects_current: false,
+            });
+        } else if snapshot
             .others
             .iter()
             .any(|dir| broken.path.starts_with(dir))
@@ -951,6 +1068,7 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
                 _ => GapKind::Unreadable,
             },
             path: relative(&broken.path),
+            subject: None,
             reason: match broken.kind {
                 Unread::File => "cannot be read as a node",
                 Unread::Folder => "cannot be listed",
@@ -966,6 +1084,7 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
                 _ => GapKind::Unreadable,
             },
             path: relative(&broken.path),
+            subject: None,
             reason: match broken.kind {
                 Unread::File => "cannot be read as a node",
                 Unread::Folder => "cannot be listed",
@@ -978,6 +1097,7 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
         gaps.push(Gap {
             kind: GapKind::Conflicting,
             path: relative(&edit.path),
+            subject: None,
             reason: match edit.change {
                 Change::New => "a file no decision committed",
                 Change::Changed => "an edit no decision made",
@@ -991,11 +1111,98 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
             gaps.push(Gap {
                 kind: GapKind::Conflicting,
                 path: relative(&edit.path),
+                subject: None,
                 reason: match edit.change {
                     Change::New => "a file no decision committed",
                     Change::Changed => "an edit no decision made",
                     Change::Deleted => "a file deleted by hand",
                 },
+                affects_current: false,
+            });
+        }
+    }
+    // ---- the decision envelopes (O-7/O-8) ----
+    // What HEAD holds of the envelopes is verified, grouped by subject, and
+    // projected per subject. A corrupt envelope is quarantined — never
+    // promoted, never dropped (ARC-009/D-13). A node file with no verified
+    // envelope imports as legacy: delivered as HEAD holds it, with an
+    // explicit gap (O-8). Sibling heads are a conflict: the subject is
+    // unknown, both preserved, never guessed between (ARC-005, O-7). None of
+    // this changes the delivered `Loaded` — the compatibility projector
+    // delivers exactly what it did before (X-2); the envelope findings ride
+    // on the gaps, the subjects and the coverage (X-3).
+    let mut subjects: Vec<SubjectProjection> = Vec::new();
+    let mut seen: Vec<crate::envelope::Seen> = Vec::new();
+    for file in &snapshot.envelopes {
+        let Some(head) = &file.head else {
+            // Not in HEAD: not delivered, so not projected either.
+            continue;
+        };
+        match crate::envelope::verify(head, crate::envelope::DECISION_SCHEMA) {
+            Ok(value) => {
+                if let Some(envelope) = crate::envelope::seen(&value) {
+                    seen.push(envelope);
+                }
+            }
+            Err(_) => gaps.push(Gap {
+                kind: GapKind::Invalid,
+                path: relative(&file.path),
+                subject: None,
+                reason: "a corrupt decision envelope, quarantined",
+                affects_current: false,
+            }),
+        }
+    }
+    let mut keys: Vec<String> = seen
+        .iter()
+        .map(|envelope| envelope.subject.clone())
+        .collect();
+    keys.sort();
+    keys.dedup();
+    for subject in keys {
+        let heads = crate::envelope::heads_for(&seen, &subject);
+        let state = if heads.len() == 1 {
+            State::Readable
+        } else {
+            State::Unknown
+        };
+        if heads.len() > 1 {
+            gaps.push(Gap {
+                kind: GapKind::Conflicting,
+                path: relative(&snapshot.home.join("decisions")),
+                subject: Some(subject.clone()),
+                reason: "hand-made sibling heads; the subject is unknown, both preserved",
+                affects_current: false,
+            });
+        } else if heads.is_empty() {
+            gaps.push(Gap {
+                kind: GapKind::Conflicting,
+                path: relative(&snapshot.home.join("decisions")),
+                subject: Some(subject.clone()),
+                reason: "a cycle of hand-made envelopes; the subject is unknown",
+                affects_current: false,
+            });
+        }
+        subjects.push(SubjectProjection {
+            subject,
+            heads,
+            state,
+        });
+    }
+    // Legacy import (O-8): a delivered node file with no verified envelope
+    // of its subject is delivered as HEAD holds it, said as legacy.
+    for (located, file) in loaded.nodes.iter().zip(&loaded.files) {
+        let subject = format!(
+            "knowledge-node:{}:{}",
+            located.scope.name(),
+            located.node.id
+        );
+        if !seen.iter().any(|envelope| envelope.subject == subject) {
+            gaps.push(Gap {
+                kind: GapKind::Incomplete,
+                path: relative(file),
+                subject: Some(subject),
+                reason: "legacy: no decision envelope",
                 affects_current: false,
             });
         }
@@ -1019,6 +1226,7 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
         files: snapshot
             .files
             .iter()
+            .chain(&snapshot.envelopes)
             .map(|file| InputFile {
                 path: relative(&file.path),
                 head: file
@@ -1038,6 +1246,7 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
         state,
         coverage,
         gaps,
+        subjects,
         input_snapshot,
         producer_version: PROJECTOR_VERSION,
     }
@@ -1119,6 +1328,7 @@ pub fn evaluate_delivery(snapshot: &DeliverySnapshot) -> DeliveryEvaluation {
         gaps.push(Gap {
             kind: GapKind::Unreadable,
             path: target.clone(),
+            subject: None,
             reason: "the target repository's knowledge cannot be read",
             affects_current: true,
         });
@@ -1127,6 +1337,7 @@ pub fn evaluate_delivery(snapshot: &DeliverySnapshot) -> DeliveryEvaluation {
         gaps.push(Gap {
             kind: GapKind::Incomplete,
             path: target.clone(),
+            subject: None,
             reason:
                 "some of the target repository's knowledge could not be delivered as its file is",
             affects_current: true,
@@ -1136,6 +1347,7 @@ pub fn evaluate_delivery(snapshot: &DeliverySnapshot) -> DeliveryEvaluation {
         gaps.push(Gap {
             kind: GapKind::Incomplete,
             path: target.clone(),
+            subject: None,
             reason: "the briefing budget cut the target repository's knowledge",
             affects_current: true,
         });
@@ -5253,6 +5465,8 @@ mod tests {
             unreadable: Vec::new(),
             links: Vec::new(),
             unread: None,
+            envelope_folders: Vec::new(),
+            envelopes: Vec::new(),
         }
     }
 
@@ -5261,6 +5475,44 @@ mod tests {
             path: home.join("mine").join(name),
             head: head.map(<[u8]>::to_vec),
             now: now.map(|bytes| Ok(bytes.to_vec())),
+        }
+    }
+
+    /// A verified decision-envelope file for a node, as a decision leaves
+    /// it (O-1), read from HEAD and from the disk alike.
+    fn envelope_file(
+        home: &Path,
+        id: &str,
+        scope: Scope,
+        previous: Vec<String>,
+        recorded_at: &str,
+    ) -> history::File {
+        let node = Node {
+            id: id.to_owned(),
+            kind: Kind::Decision,
+            status: Status::Current,
+            as_of: Date::new(2026, 9, 20).unwrap(),
+            origin: vec!["a test".to_owned()],
+            supersedes: Vec::new(),
+            refines: None,
+            holds_while: Vec::new(),
+            body: format!("Knowledge {id}."),
+        };
+        let (value, bytes) = crate::envelope::decision_envelope(&crate::envelope::Decision {
+            action: "accept",
+            node: &node,
+            scope,
+            previous,
+            observed_at: "2026-09-24T12:00:00Z",
+            recorded_at,
+        })
+        .unwrap();
+        let envelope_id = value["id"].as_str().unwrap().to_owned();
+        let dir = home.join("decisions").join(scope.name());
+        history::File {
+            path: dir.join(crate::envelope::file_name(&envelope_id)),
+            head: Some(bytes.clone()),
+            now: Some(Ok(bytes)),
         }
     }
 
@@ -5277,7 +5529,8 @@ mod tests {
         let projected = project_current(&snapshot(home, true, Vec::new()));
         assert_eq!(projected.state, State::Empty);
         assert_eq!(projected.coverage, Coverage::Complete);
-        // One committed node, as the folder holds it: readable, complete.
+        // One committed node with no decision envelope: delivered as HEAD
+        // holds it, and said as a legacy import with an explicit gap (O-8).
         let text = node_text("a");
         let projected = project_current(&snapshot(
             home,
@@ -5285,9 +5538,38 @@ mod tests {
             vec![file(home, "a.md", Some(&text), Some(&text))],
         ));
         assert_eq!(projected.state, State::Readable);
-        assert_eq!(projected.coverage, Coverage::Complete);
-        assert!(projected.gaps.is_empty());
+        assert_eq!(projected.coverage, Coverage::Partial);
         assert_eq!(projected.value.nodes.len(), 1);
+        assert_eq!(
+            projected.gaps,
+            vec![Gap {
+                kind: GapKind::Incomplete,
+                path: "mine/a.md".to_owned(),
+                subject: Some("knowledge-node:mine:a".to_owned()),
+                reason: "legacy: no decision envelope",
+                affects_current: false,
+            }]
+        );
+        assert!(projected.subjects.is_empty());
+        // The same node with its verified decision envelope: complete, and
+        // the subject projected readable with its one head (O-7/O-8).
+        let envelope = envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:00Z");
+        let mut with_envelope = snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&text))],
+        );
+        with_envelope.envelope_folders = vec![home.join("decisions/mine")];
+        with_envelope.envelopes = vec![envelope];
+        let projected = project_current(&with_envelope);
+        assert_eq!(projected.state, State::Readable);
+        assert_eq!(projected.coverage, Coverage::Complete);
+        assert!(projected.gaps.is_empty(), "{:?}", projected.gaps);
+        assert_eq!(projected.value.nodes.len(), 1);
+        assert_eq!(projected.subjects.len(), 1);
+        assert_eq!(projected.subjects[0].subject, "knowledge-node:mine:a");
+        assert_eq!(projected.subjects[0].heads.len(), 1);
+        assert_eq!(projected.subjects[0].state, State::Readable);
         assert_eq!(projected.producer_version, PROJECTOR_VERSION);
     }
 
@@ -5297,12 +5579,22 @@ mod tests {
         let text = node_text("a");
         // An edit no decision made: delivered as HEAD holds it, said as a
         // conflict, and the coverage partial — never read as it is now.
+        // (The node has its verified envelope, so no legacy gap fires.)
         let edited = node_text("a-edited");
-        let projected = project_current(&snapshot(
+        let mut with_envelope = snapshot(
             home,
             true,
             vec![file(home, "a.md", Some(&text), Some(&edited))],
-        ));
+        );
+        with_envelope.envelope_folders = vec![home.join("decisions/mine")];
+        with_envelope.envelopes = vec![envelope_file(
+            home,
+            "a",
+            Scope::Mine,
+            Vec::new(),
+            "2026-09-24T12:00:00Z",
+        )];
+        let projected = project_current(&with_envelope);
         assert_eq!(projected.state, State::Readable);
         assert_eq!(projected.coverage, Coverage::Partial);
         assert_eq!(projected.value.nodes.len(), 1);
@@ -5313,6 +5605,7 @@ mod tests {
             vec![Gap {
                 kind: GapKind::Conflicting,
                 path: "mine/a.md".to_owned(),
+                subject: None,
                 reason: "an edit no decision made",
                 affects_current: true,
             }]
@@ -5507,5 +5800,124 @@ mod tests {
         assert_ne!(one.input_snapshot, three.input_snapshot);
         let four = delivery("Knowledge a.\n", false, true, false);
         assert_ne!(one.input_snapshot, four.input_snapshot);
+    }
+
+    // ---- the envelope-reading projector (O-7/O-8) --------------------------
+
+    /// A snapshot with one committed node and the given envelopes.
+    fn with_envelopes(home: &Path, envelopes: Vec<history::File>) -> InputSnapshot {
+        let text = node_text("a");
+        let mut snapshot = snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&text))],
+        );
+        snapshot.envelope_folders = vec![home.join("decisions/mine")];
+        snapshot.envelopes = envelopes;
+        snapshot
+    }
+
+    #[test]
+    fn a_chain_of_envelopes_projects_one_head() {
+        let home = Path::new("/h");
+        let first = envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:00Z");
+        let first_id = first
+            .head
+            .as_ref()
+            .and_then(|bytes| crate::envelope::verify(bytes, crate::envelope::DECISION_SCHEMA).ok())
+            .and_then(|value| value["id"].as_str().map(str::to_owned))
+            .unwrap();
+        // A second decision links the first forward (OQ-3): one head.
+        let second = envelope_file(
+            home,
+            "a",
+            Scope::Mine,
+            vec![first_id.clone()],
+            "2026-09-25T12:00:00Z",
+        );
+        let projected = project_current(&with_envelopes(home, vec![first, second]));
+        assert_eq!(projected.coverage, Coverage::Complete);
+        assert!(projected.gaps.is_empty(), "{:?}", projected.gaps);
+        assert_eq!(projected.subjects.len(), 1);
+        assert_eq!(projected.subjects[0].heads.len(), 1);
+        assert_ne!(projected.subjects[0].heads[0], first_id);
+        assert_eq!(projected.subjects[0].state, State::Readable);
+    }
+
+    #[test]
+    fn hand_made_sibling_heads_are_a_conflict_and_the_subject_is_unknown() {
+        let home = Path::new("/h");
+        // Two envelopes of one subject, neither naming the other — made by
+        // hand, since the lock serializes ohjaa's own writers.
+        let one = envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:00Z");
+        let two = envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:01Z");
+        let projected = project_current(&with_envelopes(home, vec![one, two]));
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.subjects.len(), 1);
+        assert_eq!(projected.subjects[0].state, State::Unknown);
+        assert_eq!(
+            projected.subjects[0].heads.len(),
+            2,
+            "both siblings are preserved as heads"
+        );
+        let conflict = projected
+            .gaps
+            .iter()
+            .find(|gap| gap.kind == GapKind::Conflicting)
+            .expect("a conflict gap");
+        assert_eq!(conflict.subject.as_deref(), Some("knowledge-node:mine:a"));
+        assert!(!conflict.affects_current);
+        // The node is still delivered as HEAD holds it (X-2).
+        assert_eq!(projected.value.nodes.len(), 1);
+    }
+
+    #[test]
+    fn a_corrupt_envelope_is_quarantined_not_promoted_not_dropped() {
+        let home = Path::new("/h");
+        let mut corrupt = envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:00Z");
+        // Tamper with the bytes: the id no longer matches the contents.
+        let mut bytes = corrupt.head.clone().unwrap();
+        let at = bytes
+            .windows(b"\"current\"".len())
+            .position(|window| window == b"\"current\"")
+            .unwrap();
+        bytes[at..at + b"\"current\"".len()].copy_from_slice(b"\"retired\"");
+        corrupt.head = Some(bytes.clone());
+        corrupt.now = Some(Ok(bytes));
+        let projected = project_current(&with_envelopes(home, vec![corrupt]));
+        // Quarantined with a structured gap; never promoted to a head.
+        let quarantine = projected
+            .gaps
+            .iter()
+            .find(|gap| gap.kind == GapKind::Invalid)
+            .expect("a quarantine gap");
+        assert!(quarantine.path.starts_with("decisions/mine/sha256:"));
+        assert!(
+            projected.subjects.is_empty(),
+            "no verified envelope, no subject"
+        );
+        // The node is still delivered as HEAD holds it, said as legacy.
+        assert_eq!(projected.value.nodes.len(), 1);
+        assert!(projected
+            .gaps
+            .iter()
+            .any(|gap| gap.reason == "legacy: no decision envelope"));
+        assert_eq!(projected.coverage, Coverage::Partial);
+    }
+
+    #[test]
+    fn an_envelope_not_in_head_is_not_projected() {
+        let home = Path::new("/h");
+        // A hand-made envelope file on disk, never committed: what HEAD
+        // holds is what is delivered, so it is not projected.
+        let mut uncommitted =
+            envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:00Z");
+        uncommitted.head = None;
+        let projected = project_current(&with_envelopes(home, vec![uncommitted]));
+        assert!(projected.subjects.is_empty());
+        assert!(projected
+            .gaps
+            .iter()
+            .any(|gap| gap.reason == "legacy: no decision envelope"));
     }
 }

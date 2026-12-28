@@ -180,7 +180,15 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
 
 /// As [`read`], taking the files [`Kind`] accepts instead of node files.
 pub fn read_kind(repository: Repository, folders: &[PathBuf], kind: Kind) -> Result<Snapshot> {
-    read_beside_kind(repository, folders, None, kind)
+    read_beside_pairs(repository, &with_kind(folders, kind), None)
+}
+
+/// Each folder paired with the [`Kind`] of files it is read for.
+fn with_kind(folders: &[PathBuf], kind: Kind) -> Vec<(PathBuf, Kind)> {
+    folders
+        .iter()
+        .map(|folder| (folder.clone(), kind))
+        .collect()
 }
 
 /// As [`read`], and, in the same process, the folders HEAD holds in
@@ -191,25 +199,26 @@ pub fn read_beside(
     folders: &[PathBuf],
     parent: Option<&Path>,
 ) -> Result<Snapshot> {
-    read_beside_kind(repository, folders, parent, Kind::Node)
+    read_beside_pairs(repository, &with_kind(folders, Kind::Node), parent)
 }
 
-/// As [`read_beside`], taking the files [`Kind`] accepts instead of node
-/// files.
-pub fn read_beside_kind(
+/// As [`read_beside`], with each folder read for the [`Kind`] of files it
+/// is paired with — node folders and decision-envelope folders in the same
+/// one `git cat-file --batch` process (O-7/O-8), so reading the envelopes
+/// costs no new git process.
+pub fn read_beside_pairs(
     repository: Repository,
-    folders: &[PathBuf],
+    folders: &[(PathBuf, Kind)],
     parent: Option<&Path>,
-    kind: Kind,
 ) -> Result<Snapshot> {
     let root = repository.root();
     let mut unreadable: Vec<(PathBuf, String)> = Vec::new();
     let mut links: Vec<PathBuf> = Vec::new();
-    // Folders behind a link are not listed, and a node file that is one is
-    // not read: what HEAD holds of them is what is read.
+    // Folders behind a link are not listed, and a file that is one is not
+    // read: what HEAD holds of them is what is read.
     let mut linked: Vec<PathBuf> = Vec::new();
     let mut on_disk: Vec<Vec<String>> = Vec::new();
-    for dir in folders {
+    for (dir, kind) in folders {
         if let Some(link) = link_on_way(root, dir) {
             if !links.contains(&link) {
                 links.push(link);
@@ -218,7 +227,7 @@ pub fn read_beside_kind(
             on_disk.push(Vec::new());
             continue;
         }
-        match names_in(dir, kind) {
+        match names_in(dir, *kind) {
             Ok((names, file_links)) => {
                 for name in file_links {
                     links.push(dir.join(&name));
@@ -261,7 +270,7 @@ pub fn read_beside_kind(
     if let Some(parent) = parent {
         requests.push(format!("HEAD:{}", relative(parent)));
     }
-    for (dir, names) in folders.iter().zip(&on_disk) {
+    for ((dir, _), names) in folders.iter().zip(&on_disk) {
         requests.push(format!("HEAD:{}", relative(dir)));
         for name in names {
             requests.push(format!("HEAD:{}", relative(&dir.join(name))));
@@ -299,13 +308,13 @@ pub fn read_beside_kind(
         }
     }
     let mut files: Vec<File> = Vec::new();
-    for (dir, names) in folders.iter().zip(&on_disk) {
+    for ((dir, kind), names) in folders.iter().zip(&on_disk) {
         let tree = answers
             .next()
             .flatten()
             .filter(|object| object.kind == "tree");
         let held = tree
-            .map(|tree| tree_names(&tree, kind))
+            .map(|tree| tree_names(&tree, *kind))
             .transpose()?
             .unwrap_or_default();
         let mut folder: Vec<File> = Vec::new();
@@ -403,14 +412,14 @@ fn read_no_link(path: &Path) -> Option<std::result::Result<Vec<u8>, String>> {
 /// The files of `folders` as a home with no history holds them: each one
 /// the folder holds is new.
 fn unborn(
-    folders: &[PathBuf],
+    folders: &[(PathBuf, Kind)],
     on_disk: &[Vec<String>],
     now: impl Fn(&Path) -> Option<std::result::Result<Vec<u8>, String>>,
 ) -> Vec<File> {
     folders
         .iter()
         .zip(on_disk)
-        .flat_map(|(dir, names)| {
+        .flat_map(|((dir, _), names)| {
             names.iter().map(|name| {
                 let path = dir.join(name);
                 File {

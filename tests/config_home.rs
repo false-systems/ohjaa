@@ -1740,6 +1740,27 @@ fn every_command_stays_within_its_git_budget() {
         budget(what, starts.len(), at_most);
     }
 
+    // O-7/O-8: with decision envelopes in the home, reading the knowledge
+    // still costs the same one `cat-file` — the envelope folders ride in
+    // the same batch as the node folders, never a process of their own.
+    let envelope = format!("decisions/mine/sha256:{}.json", "0".repeat(64));
+    let path = sandbox.config().join(&envelope);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "{}\n").unwrap();
+    sandbox.git(&sandbox.config(), &["add", "-A", "--", &envelope]);
+    sandbox.git(
+        &sandbox.config(),
+        &["commit", "-q", "-m", "accept a-lesson", "--", &envelope],
+    );
+    let (starts, output) = sandbox.git_starts(sandbox.command("ohjaa", &widget).arg("brief"));
+    let (stdout, stderr) = text(&output);
+    assert!(
+        stdout.contains("a-lesson") || stdout.contains("No knowledge"),
+        "{stdout}{stderr}"
+    );
+    assert!(started(&starts, "cat-file"), "{starts:#?}");
+    budget("ohjaa brief (with decision envelopes)", starts.len(), 1);
+
     let over: Vec<_> = report
         .iter()
         .filter(|(_, starts, at_most)| starts > at_most)
