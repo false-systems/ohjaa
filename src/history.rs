@@ -163,6 +163,10 @@ pub struct Snapshot {
     pub unreadable: Vec<(PathBuf, String)>,
     /// The folders HEAD holds in the parent [`read_beside`] asked about.
     pub held_folders: Vec<PathBuf>,
+    /// Each extra tree asked about ([`read_beside_pairs`]), with the
+    /// directory names HEAD holds in it: how a reader discovers what HEAD
+    /// holds that the disk no longer does.
+    pub held_trees: Vec<(PathBuf, Vec<String>)>,
     /// Each link met: a folder asked about, a folder above it inside the
     /// repository, or a node file. Nothing is read through one: what HEAD
     /// holds of what lies past it is read as it is.
@@ -180,7 +184,7 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
 
 /// As [`read`], taking the files [`Kind`] accepts instead of node files.
 pub fn read_kind(repository: Repository, folders: &[PathBuf], kind: Kind) -> Result<Snapshot> {
-    read_beside_pairs(repository, &with_kind(folders, kind), None)
+    read_beside_pairs(repository, &with_kind(folders, kind), None, &[])
 }
 
 /// Each folder paired with the [`Kind`] of files it is read for.
@@ -199,7 +203,7 @@ pub fn read_beside(
     folders: &[PathBuf],
     parent: Option<&Path>,
 ) -> Result<Snapshot> {
-    read_beside_pairs(repository, &with_kind(folders, Kind::Node), parent)
+    read_beside_pairs(repository, &with_kind(folders, Kind::Node), parent, &[])
 }
 
 /// As [`read_beside`], with each folder read for the [`Kind`] of files it
@@ -210,6 +214,7 @@ pub fn read_beside_pairs(
     repository: Repository,
     folders: &[(PathBuf, Kind)],
     parent: Option<&Path>,
+    extra_trees: &[PathBuf],
 ) -> Result<Snapshot> {
     let root = repository.root();
     let mut unreadable: Vec<(PathBuf, String)> = Vec::new();
@@ -254,6 +259,7 @@ pub fn read_beside_pairs(
             files: unborn(folders, &on_disk, now),
             unreadable,
             held_folders: Vec::new(),
+            held_trees: Vec::new(),
             links,
         });
     }
@@ -269,6 +275,9 @@ pub fn read_beside_pairs(
     let mut requests: Vec<String> = vec!["HEAD^{commit}".to_owned()];
     if let Some(parent) = parent {
         requests.push(format!("HEAD:{}", relative(parent)));
+    }
+    for tree in extra_trees {
+        requests.push(format!("HEAD:{}", relative(tree)));
     }
     for ((dir, _), names) in folders.iter().zip(&on_disk) {
         requests.push(format!("HEAD:{}", relative(dir)));
@@ -288,6 +297,7 @@ pub fn read_beside_pairs(
                 files: unborn(folders, &on_disk, now),
                 unreadable,
                 held_folders: Vec::new(),
+                held_trees: Vec::new(),
                 links,
             });
         }
@@ -305,6 +315,14 @@ pub fn read_beside_pairs(
                     .into_iter()
                     .map(|name| parent.join(name)),
             );
+        }
+    }
+    let mut held_trees: Vec<(PathBuf, Vec<String>)> = Vec::new();
+    for tree in extra_trees {
+        let object = answers.next().flatten();
+        if let Some(object) = object.filter(|object| object.kind == "tree") {
+            let names = tree_entries(&object, |mode| mode == "40000")?;
+            held_trees.push((tree.clone(), names));
         }
     }
     let mut files: Vec<File> = Vec::new();
@@ -363,6 +381,7 @@ pub fn read_beside_pairs(
         files,
         unreadable,
         held_folders,
+        held_trees,
         links,
     })
 }

@@ -266,22 +266,35 @@ pub struct Seen {
     pub previous: Vec<String>,
 }
 
-/// The `Seen` of a verified envelope value; `None` when its id or subject
-/// cannot be read (the caller says so as a gap, never guesses).
-pub fn seen(value: &Value) -> Option<Seen> {
-    let id = value.get("id")?.as_str()?.to_owned();
-    let subject = subject_key(value)?;
-    let previous = value
-        .get("previous")
-        .and_then(Value::as_array)
-        .map(|ids| {
-            ids.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    Some(Seen {
+/// The `Seen` of a verified envelope value. An envelope whose subject
+/// cannot be read, or whose `previous` holds an entry that is not an
+/// envelope id, is refused: a projector quarantines it with a said gap
+/// rather than silently filtering what it cannot read (OQ-6 remains open
+/// on the exact mapping).
+pub fn seen(value: &Value) -> Result<Seen, String> {
+    let id = value
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "no id field".to_owned())?
+        .to_owned();
+    let subject = subject_key(value).ok_or_else(|| "no readable subject".to_owned())?;
+    let previous = match value.get("previous") {
+        None => Vec::new(),
+        Some(Value::Array(ids)) => {
+            let mut previous = Vec::new();
+            for id in ids {
+                match id.as_str().filter(|id| valid_id(id)) {
+                    Some(id) => previous.push(id.to_owned()),
+                    None => {
+                        return Err("a previous entry that is not an envelope id".to_owned());
+                    }
+                }
+            }
+            previous
+        }
+        Some(_) => return Err("a previous field that is not an array".to_owned()),
+    };
+    Ok(Seen {
         id,
         subject,
         previous,

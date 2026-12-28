@@ -300,7 +300,10 @@ Each decision that changes the home also writes a **decision envelope**:
 its identity — `decisions/<scope>/sha256:<64 hex>.json`, and for repo
 knowledge `decisions/repo/<clone-key>/sha256:<64 hex>.json` — committed in
 the same commit as the node write, so it can never be silently left out of
-the history. The envelope follows the shared CL-01 canonical form (compact
+the history. The envelope is written before the node file changes and
+before the proposal is removed: when its write fails, nothing has changed
+and the decision can be retried. The envelope follows the shared CL-01
+canonical form (compact
 sorted-key JSON, no floats, no duplicate keys; the identity is SHA-256 over
 the schema ID, a zero byte and the canonical bytes, with the `id` field
 excluded from its own hash). It carries safe identifiers only — the node's
@@ -311,7 +314,12 @@ subject forward, so the envelopes of one subject form a chain ohjaa never
 branches (the home's lock serializes its writers); hand-made siblings are
 preserved and reported as a conflict, never guessed between. Envelopes are
 append-only by ohjaa — a new decision is a new file, never an edit — and a
-corrupt one is quarantined with a said gap, never rewritten. The
+corrupt one is quarantined with a said gap, never rewritten. Envelopes are
+read from the home's HEAD and from the disk alike — a folder HEAD still
+holds but the disk has lost is read from HEAD — and each folder's envelopes
+answer only for that folder's nodes: the same subject in two clones'
+folders is two subjects, never a conflict, and one clone's envelope cannot
+conceal another's missing provenance. The
 reconciliation with the home's history stays as it was: the home remains
 your local git repository, which you can rewrite by hand; ohjaa never does,
 and `occurrences/` stays outside the commit allowlist. A node file with no
