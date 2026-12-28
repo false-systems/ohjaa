@@ -430,7 +430,7 @@ pub fn write(at: &Path, dry_run: bool) -> Result<i32> {
     // at any later point — during the read, the preparation, or the write —
     // is refused by the pin instead of being pinned as the new directory.
     let anchor_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-    let anchor_identity = crate::nofollow::identity_of(&anchor_root);
+    let anchor_identity = crate::nofollow::identity_of(&anchor_root)?;
     let dirs = Dirs::resolve(Some(&root))?;
     let loaded = knowledge::load(&dirs)?;
     // Nothing read is not nothing accepted: AGENTS.md is left as it is.

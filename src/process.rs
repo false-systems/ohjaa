@@ -208,6 +208,16 @@ pub fn lock_file(path: &std::path::Path, wait: Duration) -> Result<FileLock> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("cannot create {}", parent.display()))?;
+        // A lock folder that is a link is refused (point-in-time, like
+        // every pathname check above an anchor): two ohjaas must resolve
+        // the same folder, and a link could point them at different ones.
+        if std::fs::symlink_metadata(parent).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(crate::knowledge::NotDone(format!(
+                "nothing is written: {} is a link, and ohjaa writes nothing through it",
+                parent.display()
+            ))
+            .into());
+        }
     }
     // One pathname open, as before: every ohjaa must resolve the same path
     // to share the lock, so the resolution is the agreement itself — a held

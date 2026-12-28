@@ -596,7 +596,10 @@ fn brief_target(file: &Path) -> Result<BriefTarget> {
     let dirs = Dirs::resolve(Some(&root))?;
     // The root's identity as discovered and agreed with git, pinned for the
     // write: a root replaced since then is not the repository ohjaa resolved.
-    let identity = nofollow::identity_of(&root);
+    // A root whose identity cannot be read is refused here, not written
+    // unpinned later.
+    let identity = nofollow::identity_of(&root)
+        .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
     Ok(BriefTarget {
         file: canonical,
         dirs,

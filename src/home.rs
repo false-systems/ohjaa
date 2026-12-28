@@ -459,7 +459,7 @@ pub fn write_checked(
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let anchor = crate::nofollow::Anchor {
         path: dir.to_path_buf(),
-        identity: crate::nofollow::identity_of(dir),
+        identity: crate::nofollow::identity_of(dir)?,
     }
     .open()?;
     let name = target

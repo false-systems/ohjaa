@@ -103,20 +103,21 @@ impl Anchor {
 }
 
 /// The `(dev, ino)` of `path`'s final component, read without following a
-/// link: the identity an [`Anchor`] pins. `None` off unix, where there is
-/// no `MetadataExt`.
-pub fn identity_of(path: &Path) -> Option<(u64, u64)> {
+/// link: the identity an [`Anchor`] pins. Off unix there is no identity to
+/// read (`Ok(None)`); on unix a failed lookup is an error, so a discovery
+/// that cannot record the pin refuses instead of silently proceeding
+/// unpinned.
+pub fn identity_of(path: &Path) -> Result<Option<(u64, u64)>> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::MetadataExt as _;
         std::fs::symlink_metadata(path)
-            .ok()
-            .map(|meta| (meta.dev(), meta.ino()))
+            .map(|meta| Some(dev_ino_of(&meta)))
+            .with_context(|| format!("cannot read the identity of {}", path.display()))
     }
     #[cfg(not(unix))]
     {
         let _ = path;
-        None
+        Ok(None)
     }
 }
 
@@ -771,9 +772,13 @@ pub fn publish_in_checked(
     // is there only within this held directory.
     match parent.metadata_at(&temp_name)? {
         Some(meta) if meta.is_symlink() => {
+            // Not our file anymore: the cleanup stays disarmed so the
+            // detected link is left alone, as every link refusal promises.
+            cleanup.armed = false;
             return Err(link_refusal(&temp_path, "as a temporary file"));
         }
         Some(meta) if temp_identity.is_some() && meta.identity != temp_identity => {
+            cleanup.armed = false;
             return Err(NotDone(format!(
                 "nothing is written: the temporary file for {} changed while it was being written",
                 display.display()
@@ -781,6 +786,7 @@ pub fn publish_in_checked(
             .into());
         }
         None => {
+            cleanup.armed = false;
             return Err(NotDone(format!(
                 "nothing is written: the temporary file for {} disappeared while it was being written",
                 display.display()
@@ -906,6 +912,13 @@ fn dev_ino(stat: &libc::stat) -> (u64, u64) {
     {
         (stat.st_dev, stat.st_ino)
     }
+}
+
+/// The same for a `std::fs::Metadata` (already `u64` on both platforms).
+#[cfg(unix)]
+fn dev_ino_of(meta: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt as _;
+    (meta.dev(), meta.ino())
 }
 
 #[cfg(unix)]
@@ -1051,7 +1064,9 @@ mod tests {
         let root = sandbox("anchor-pin");
         let anchor_path = root.join("anchor");
         std::fs::create_dir_all(&anchor_path).unwrap();
-        let identity = identity_of(&anchor_path).unwrap();
+        let identity = identity_of(&anchor_path)
+            .unwrap()
+            .expect("unix reads an identity");
 
         std::fs::rename(&anchor_path, root.join("anchor-moved")).unwrap();
         std::fs::create_dir_all(&anchor_path).unwrap();

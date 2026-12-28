@@ -511,12 +511,15 @@ structurally for every write and remove:
 - The temporary file's identity is re-verified before the publish, so an
   entry swapped for a link while the bytes were being written is refused,
   never published.
-- One window remains by construction: between the final destination check
-  and the `renameat` itself, a destination symlink installed in that
-  instant is replaced by the rename (its target is never written — rename
-  does not follow it). Closing it would need a rename that fails on a
-  symlink destination, which no syscall offers; the racer needs same-UID
-  write access to the directory and could write the victim directly.
+- Two windows remain by construction, both between a check and the
+  publish operation itself: a destination symlink installed between the
+  final destination check and the `renameat` is replaced by the rename
+  (its target is never written — rename does not follow it), and a
+  temporary-name swap in the same instant before `renameat`/`linkat`
+  publishes the substituted entry. Closing them would need operations
+  that fail on a symlink at the destination or the source, which no
+  syscall offers; the racer needs same-UID write access to the directory
+  and could write the victim directly.
 
 What remains pathname-based, by design:
 
