@@ -4535,34 +4535,51 @@ mod tests {
         }
     }
 
-    /// Review round 2 (look), round 3 (look): the temporary file is
-    /// created with the destination's mode from the start, so no window
-    /// exists in which another user could open it under a more permissive
-    /// mode and keep the descriptor. The umask is pinned to 022 for the
-    /// assertion (saved and restored): under an inherited restrictive
-    /// umask such as 077 the test would pass even without
-    /// `options.mode`, since the default creation mode is masked down to
-    /// the same 0600. The mode parameter removed, this test fails against
-    /// the old create_temp (0644 under umask 022).
+    /// Review round 2 (look), round 3 (look), round 4 (look): the temporary
+    /// file is created with the destination's mode from the start, so no
+    /// window exists in which another user could open it under a more
+    /// permissive mode and keep the descriptor. The assertion runs in a
+    /// child process with the umask pinned to 022 via pre_exec (after fork,
+    /// before exec), because changing the process-wide umask in the test
+    /// itself could weaken files created by parallel tests under an
+    /// inherited restrictive umask and would survive a panic (round 3,
+    /// look), and under an inherited 077 the assertion would pass even
+    /// without `options.mode` (round 3, look). The mode parameter removed,
+    /// the child fails (0644 under umask 022) and so does this test.
     #[cfg(unix)]
     #[test]
     fn a_temporary_file_is_created_with_the_destinations_mode() {
         use std::os::unix::fs::PermissionsExt as _;
-        // Process-global and briefly racy with parallel tests, but the
-        // common default is already 022, so the window changes nothing
-        // for them; restored before the test ends.
-        let saved = unsafe { libc::umask(0o022) };
-        let root =
-            std::env::temp_dir().join(format!("ohjaa-knowledge-temp-mode-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let destination = root.join("AGENTS.md");
-        std::fs::write(&destination, b"private\n").unwrap();
-        std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let (temp, _file) = create_temp(&destination, Some(0o600)).unwrap();
-        let mode = std::fs::metadata(&temp).unwrap().permissions().mode() & 0o7777;
-        unsafe { libc::umask(saved) };
-        assert_eq!(mode, 0o600, "created under the destination's mode");
-        let _ = std::fs::remove_file(&temp);
-        let _ = std::fs::remove_dir_all(&root);
+        if std::env::var("OHJAA_TEMP_MODE_CHILD").is_ok() {
+            let root = std::env::temp_dir()
+                .join(format!("ohjaa-knowledge-temp-mode-{}", std::process::id()));
+            std::fs::create_dir_all(&root).unwrap();
+            let destination = root.join("AGENTS.md");
+            std::fs::write(&destination, b"private\n").unwrap();
+            std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let (temp, _file) = create_temp(&destination, Some(0o600)).unwrap();
+            let mode = std::fs::metadata(&temp).unwrap().permissions().mode() & 0o7777;
+            let _ = std::fs::remove_file(&temp);
+            let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(mode, 0o600, "created under the destination's mode");
+            return;
+        }
+        use std::os::unix::process::CommandExt as _;
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .arg("knowledge::tests::a_temporary_file_is_created_with_the_destinations_mode")
+            .arg("--exact")
+            .env("OHJAA_TEMP_MODE_CHILD", "1");
+        unsafe {
+            command.pre_exec(|| {
+                libc::umask(0o022);
+                Ok(())
+            });
+        }
+        let status = command.status().unwrap();
+        assert!(
+            status.success(),
+            "the child assertion under umask 022 failed: {status}"
+        );
     }
 }

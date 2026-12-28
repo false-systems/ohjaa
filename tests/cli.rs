@@ -2342,6 +2342,56 @@ fn brief_write_refuses_a_planted_link_reached_through_an_external_link() {
     fixture.cleanup();
 }
 
+/// Review round 4 (look): an external link whose own target chain contained
+/// a planted link inside repository A hid it from the single-level
+/// classification, because canonicalization resolves the hidden link without
+/// inspecting it. The chain inspection removed, this test goes red by
+/// writing into repo B.
+#[cfg(unix)]
+#[test]
+fn brief_write_refuses_a_link_whose_target_chain_hides_a_planted_link() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-hidden-chain");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let sub = repo_a.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let victim = repo_b.join("AGENTS.md");
+    let original = b"# Repo B\r\nKeep every handwritten byte.\r\n";
+    fs::write(&victim, original).unwrap();
+    // A planted link inside A's subdirectory pointing at the folder repo B
+    // lives in, and an external link whose target IS that planted link.
+    let planted = sub.join("planted");
+    std::os::unix::fs::symlink(&fixture.dir, &planted).unwrap();
+    let external = fixture.dir.join("external");
+    std::os::unix::fs::symlink(&planted, &external).unwrap();
+    let target = external.join("repo-b").join("AGENTS.md");
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("left unchanged"),
+        "the refusal is visible: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&victim).unwrap(),
+        original,
+        "repo B is untouched through the hidden chain: {stdout}{stderr}"
+    );
+    fixture.cleanup();
+}
+
 #[test]
 fn check_counts_an_unreadable_proposal_as_an_error() {
     if !git_available() {

@@ -458,9 +458,10 @@ ohjaa brief --write notes/AGENTS.md  # write the knowledge as a block into a fil
   created. Every component on the way from the repository root to the target
   is checked for links, so a planted intermediate link below the root is
   refused rather than followed; a link the target is reached through is
-  refused when it lies inside a repository, checked at its real location
-  as well as lexically, so an external link into a repository cannot hide
-  a planted link inside it (review rounds 1–3). Links above the root are
+  refused when its resolution chain reaches a link inside a repository,
+  checked at each link's real location as well as lexically, so an external
+  link cannot hide a planted link inside a repository, whether directly or
+  inside its own target chain (review rounds 1–4). Links above the root are
   the system zone (macOS's /var, /tmp) and are resolved, and git must name
   the same repository the walk found, so a link that redirects the target
   into another repository makes the two disagree and is refused.

@@ -437,6 +437,33 @@ fn inside_repository(link: &Path) -> bool {
     false
 }
 
+/// Whether the resolution chain of `link` reaches a link inside a
+/// repository: the link itself, or any link in its target chain, classified
+/// by `inside_repository` (review round 4, look: an external link whose own
+/// target contained a planted link hid it from a single-level check, because
+/// canonicalization resolves the hidden link without inspecting it). The
+/// chain is bounded like the system's own symlink depth.
+fn chain_reaches_planted_link(link: &Path) -> bool {
+    let mut current = link.to_path_buf();
+    for _ in 0..40 {
+        if inside_repository(&current) {
+            return true;
+        }
+        let Ok(target) = std::fs::read_link(&current) else {
+            return false;
+        };
+        current = if target.is_absolute() {
+            target
+        } else {
+            current
+                .parent()
+                .map(|parent| parent.join(&target))
+                .unwrap_or(target)
+        };
+    }
+    false
+}
+
 /// Resolve the repository and knowledge dirs of one `brief --write` target.
 /// No cwd repository is consulted. The given path must not name `..`: a
 /// lexical containment check cannot see where the system resolves it once
@@ -516,7 +543,7 @@ fn brief_target(file: &Path) -> Result<BriefTarget> {
         .find(|candidate| {
             !links
                 .iter()
-                .any(|link| candidate.starts_with(link) && inside_repository(link))
+                .any(|link| candidate.starts_with(link) && chain_reaches_planted_link(link))
         })
         .cloned()
         .ok_or_else(|| {
