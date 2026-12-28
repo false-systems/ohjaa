@@ -1060,20 +1060,24 @@ fn brief_write_target(file: &Path) -> Result<bool> {
             format!("target repository knowledge coverage cannot be determined: {error:#}"),
         )
     })?;
-    // A partial or unreadable target briefing is not safe to publish: the
-    // old file, including every handwritten byte, stays untouched.
-    if briefed.unread || briefed.partial || briefed.cut {
+    // O-4: the delivery is evaluated purely — publish when the briefing's
+    // coverage is complete, skip when it is not — and the publish itself
+    // stays here, in the no-follow adapter. A partial or unreadable target
+    // briefing is not safe to publish: the old file, including every
+    // handwritten byte, stays untouched.
+    let evaluation = knowledge::evaluate_delivery(&knowledge::DeliverySnapshot {
+        target: suffix.clone(),
+        knowledge: briefed.text,
+        unread: briefed.unread,
+        partial: briefed.partial,
+        cut: briefed.cut,
+    });
+    let Some(text) = evaluation.value else {
         eprintln!(
             "ohjaa: not writing {}: target repository knowledge coverage is incomplete; the file is left unchanged",
             file.display()
         );
         return Ok(false);
-    }
-    let knowledge = briefed.text;
-    let text = if knowledge.is_empty() {
-        "No knowledge recorded yet.".to_owned()
-    } else {
-        knowledge
     };
     // The write is anchored at the root brief_target resolved and git
     // agreed with, pinned to the identity discovered then: a root swapped

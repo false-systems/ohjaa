@@ -1051,6 +1051,132 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
     Ok(project_current(&capture(dirs, everywhere)).value)
 }
 
+// ---- the delivery evaluator (O-4) ------------------------------------------
+
+/// The inputs a delivery evaluation reads (O-4): the target as resolved
+/// against its repository, and the briefing projected for that repository
+/// with its coverage. Captured by the no-follow adapter;
+/// [`evaluate_delivery`] is pure over it.
+pub struct DeliverySnapshot {
+    /// The target's path relative to its repository root — the safe
+    /// identifier the gaps name (X-6), never an absolute path.
+    pub target: PathBuf,
+    /// The knowledge text projected for the target's repository.
+    pub knowledge: String,
+    /// The briefing's coverage: `unread` (the home's history cannot be
+    /// read), `partial` (some knowledge could not be delivered as its file
+    /// is), `cut` (the briefing budget cut it).
+    pub unread: bool,
+    pub partial: bool,
+    pub cut: bool,
+}
+
+/// The exact inputs a delivery evaluation read, by content identity (D-03's
+/// `input_snapshot`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveryInput {
+    /// The target's path relative to its repository root.
+    pub target: String,
+    /// The SHA-256 of the projected knowledge text.
+    pub knowledge: String,
+    pub unread: bool,
+    pub partial: bool,
+    pub cut: bool,
+}
+
+/// The D-03 result of evaluating a delivery (O-4, X-3): the text to publish
+/// (`value`), the state of the fact, the coverage of the read, the
+/// structured gaps, the exact inputs used, and the evaluator's version.
+/// Today's surface consumes only `value` — publish or skip — so the rest
+/// rides on this new shape alone (X-2, X-3).
+#[allow(dead_code)] // the D-03 fields ride on the new shape alone (X-3)
+pub struct DeliveryEvaluation {
+    /// The text to publish into the target's marked block; `None` when the
+    /// delivery is skipped and the file left unchanged.
+    pub value: Option<String>,
+    pub state: State,
+    pub coverage: Coverage,
+    pub gaps: Vec<Gap>,
+    pub input_snapshot: DeliveryInput,
+    pub producer_version: &'static str,
+}
+
+/// The delivery evaluator's version, recorded beside every evaluation (D-03).
+pub const DELIVERY_EVALUATOR_VERSION: &str =
+    concat!("ohjaa-delivery-evaluator/", env!("CARGO_PKG_VERSION"));
+
+/// Evaluate a delivery purely (O-4): publish the projected knowledge into
+/// the target's marked block when the briefing's coverage is complete, and
+/// skip — the file left unchanged — when it is not. A partial, cut or
+/// unreadable target briefing is not safe to publish: the old file,
+/// including every handwritten byte, stays untouched. The publish itself
+/// stays in the no-follow adapter; a target that cannot be resolved at all
+/// is the adapter's error, which OHJ-001 skips and says.
+pub fn evaluate_delivery(snapshot: &DeliverySnapshot) -> DeliveryEvaluation {
+    let target = snapshot.target.to_string_lossy().into_owned();
+    let mut gaps: Vec<Gap> = Vec::new();
+    if snapshot.unread {
+        gaps.push(Gap {
+            kind: GapKind::Unreadable,
+            path: target.clone(),
+            reason: "the target repository's knowledge cannot be read",
+            affects_current: true,
+        });
+    }
+    if snapshot.partial {
+        gaps.push(Gap {
+            kind: GapKind::Incomplete,
+            path: target.clone(),
+            reason:
+                "some of the target repository's knowledge could not be delivered as its file is",
+            affects_current: true,
+        });
+    }
+    if snapshot.cut {
+        gaps.push(Gap {
+            kind: GapKind::Incomplete,
+            path: target.clone(),
+            reason: "the briefing budget cut the target repository's knowledge",
+            affects_current: true,
+        });
+    }
+    let coverage = if snapshot.unread {
+        Coverage::Failed
+    } else if gaps.is_empty() {
+        Coverage::Complete
+    } else {
+        Coverage::Partial
+    };
+    let state = if snapshot.unread {
+        State::Unknown
+    } else if snapshot.knowledge.is_empty() {
+        State::Empty
+    } else {
+        State::Readable
+    };
+    let value = (coverage == Coverage::Complete).then(|| {
+        if snapshot.knowledge.is_empty() {
+            "No knowledge recorded yet.".to_owned()
+        } else {
+            snapshot.knowledge.clone()
+        }
+    });
+    DeliveryEvaluation {
+        value,
+        state,
+        coverage,
+        gaps,
+        input_snapshot: DeliveryInput {
+            target,
+            knowledge: crate::envelope::content_digest(snapshot.knowledge.as_bytes()),
+            unread: snapshot.unread,
+            partial: snapshot.partial,
+            cut: snapshot.cut,
+        },
+        producer_version: DELIVERY_EVALUATOR_VERSION,
+    }
+}
+
 // ---- time -------------------------------------------------------------------
 
 /// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
@@ -5304,5 +5430,82 @@ mod tests {
         assert_eq!(projected.value.nodes[0].node.id, "a");
         assert_eq!(projected.coverage, Coverage::Partial);
         assert_eq!(projected.gaps[0].kind, GapKind::Conflicting);
+    }
+
+    // ---- the delivery evaluator (O-4) --------------------------------------
+
+    fn delivery(knowledge: &str, unread: bool, partial: bool, cut: bool) -> DeliveryEvaluation {
+        evaluate_delivery(&DeliverySnapshot {
+            target: PathBuf::from("AGENTS.md"),
+            knowledge: knowledge.to_owned(),
+            unread,
+            partial,
+            cut,
+        })
+    }
+
+    #[test]
+    fn the_delivery_evaluator_publishes_only_complete_coverage() {
+        // Complete coverage: publish the projected knowledge.
+        let evaluation = delivery("Knowledge a.\n", false, false, false);
+        assert_eq!(evaluation.value.as_deref(), Some("Knowledge a.\n"));
+        assert_eq!(evaluation.state, State::Readable);
+        assert_eq!(evaluation.coverage, Coverage::Complete);
+        assert!(evaluation.gaps.is_empty());
+        assert_eq!(evaluation.producer_version, DELIVERY_EVALUATOR_VERSION);
+        // Empty knowledge still publishes — the honest empty text.
+        let evaluation = delivery("", false, false, false);
+        assert_eq!(
+            evaluation.value.as_deref(),
+            Some("No knowledge recorded yet.")
+        );
+        assert_eq!(evaluation.state, State::Empty);
+        assert_eq!(evaluation.coverage, Coverage::Complete);
+    }
+
+    #[test]
+    fn the_delivery_evaluator_skips_incomplete_coverage_and_says_why() {
+        // Partial: skip, the file left unchanged, the gap said.
+        let evaluation = delivery("Knowledge a.\n", false, true, false);
+        assert_eq!(evaluation.value, None);
+        assert_eq!(evaluation.coverage, Coverage::Partial);
+        assert_eq!(evaluation.gaps.len(), 1);
+        assert_eq!(evaluation.gaps[0].kind, GapKind::Incomplete);
+        assert_eq!(evaluation.gaps[0].path, "AGENTS.md");
+        assert!(evaluation.gaps[0].affects_current);
+        // Cut by the budget: skip, said.
+        let evaluation = delivery("Knowledge a.\n", false, false, true);
+        assert_eq!(evaluation.value, None);
+        assert_eq!(
+            evaluation.gaps[0].reason,
+            "the briefing budget cut the target repository's knowledge"
+        );
+        // Unreadable: skip, failed coverage, unknown state — never an empty
+        // publish.
+        let evaluation = delivery("", true, false, false);
+        assert_eq!(evaluation.value, None);
+        assert_eq!(evaluation.state, State::Unknown);
+        assert_eq!(evaluation.coverage, Coverage::Failed);
+        assert_eq!(evaluation.gaps[0].kind, GapKind::Unreadable);
+        // No gap names an absolute path (X-6).
+        for gap in &evaluation.gaps {
+            assert!(!gap.path.starts_with('/'), "{:?}", gap);
+        }
+    }
+
+    #[test]
+    fn the_delivery_input_snapshot_identifies_the_exact_inputs() {
+        let one = delivery("Knowledge a.\n", false, false, false);
+        let two = delivery("Knowledge a.\n", false, false, false);
+        assert_eq!(one.input_snapshot, two.input_snapshot);
+        assert_eq!(one.input_snapshot.target, "AGENTS.md");
+        assert_eq!(
+            one.input_snapshot.knowledge,
+            crate::envelope::content_digest(b"Knowledge a.\n")
+        );
+        let three = delivery("Knowledge b.\n", false, false, false);
+        assert_ne!(one.input_snapshot, three.input_snapshot);
+        let four = delivery("Knowledge a.\n", false, true, false);
+        assert_ne!(one.input_snapshot, four.input_snapshot);
     }
 }
