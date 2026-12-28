@@ -3928,10 +3928,10 @@ fn export_sessions_accepts_a_bare_relative_file_name() {
 }
 
 /// A degraded scan that explains itself only through warnings keeps its
-/// diagnostic: the gap names the warning, never a claim that toimija gave
-/// no reason.
+/// diagnostics: every warning is named, so an unrelated warning first does
+/// not hide the unreadable-marker diagnostic behind it.
 #[test]
-fn export_sessions_keeps_a_degraded_scans_warning_as_its_reason() {
+fn export_sessions_keeps_a_degraded_scans_warnings_as_its_reason() {
     if !git_available() {
         return;
     }
@@ -3939,7 +3939,8 @@ fn export_sessions_keeps_a_degraded_scans_warning_as_its_reason() {
     let repo = fixture.make_git_repo("widget");
     fixture.set_sessions(
         r#"{"sessions":[],
-            "warnings":["session marker unreadable: /x/session.json (read error: permission denied)"],
+            "warnings":["two sessions share a branch",
+              "session marker unreadable: /x/session.json (read error: permission denied)"],
             "coverage":{"status":"degraded"}}"#,
     );
     let out = fixture.dir.join("sessions-out.json");
@@ -3955,19 +3956,12 @@ fn export_sessions_keeps_a_degraded_scans_warning_as_its_reason() {
         serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
     let unreadable = value["unreadable"].as_array().unwrap();
     assert_eq!(unreadable.len(), 1, "{value}");
+    let gap = unreadable[0].as_str().unwrap();
+    assert!(gap.contains("two sessions share a branch"), "{value}");
     assert!(
-        unreadable[0]
-            .as_str()
-            .unwrap()
-            .contains("session marker unreadable: /x/session.json"),
+        gap.contains("session marker unreadable: /x/session.json"),
         "{value}"
     );
-    assert!(
-        !unreadable[0]
-            .as_str()
-            .unwrap()
-            .contains("without saying why"),
-        "{value}"
-    );
+    assert!(!gap.contains("gave no reason"), "{value}");
     fixture.cleanup();
 }

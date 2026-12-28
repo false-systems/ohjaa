@@ -113,11 +113,16 @@ pub fn export_sessions(dirs: &Dirs, scope: &[String], file: &std::path::Path) ->
     }
     for scan in &scans {
         if scan.coverage != Coverage::Available {
-            // Why the scan is not whole: toimija's own reason, else the
-            // first warning it gave, else the bare verdict — a degraded scan
-            // that explains itself only through warnings keeps its
-            // diagnostic, never a claim that toimija said no reason.
-            let line = format!("{}: {}", scan.name(), crate::coverage_detail(scan));
+            // Why the scan is not whole: toimija's own coverage reason,
+            // else every warning it gave — an unrelated warning first must
+            // not hide the unreadable-marker diagnostic behind it — else the
+            // bare verdict. No diagnostic toimija gave is discarded.
+            let why = match &scan.error {
+                Some(reason) => reason.clone(),
+                None if !scan.warnings.is_empty() => scan.warnings.join("; "),
+                None => "toimija reported partial coverage and gave no reason".to_owned(),
+            };
+            let line = format!("{}: {why}", scan.name());
             crate::diagnostic(
                 crate::INCOMPLETE,
                 &format!("ohjaa: the export is partial: {line}"),

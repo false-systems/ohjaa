@@ -76,9 +76,9 @@ three times: in the document's `unreadable`, on stderr, and in the exit code.
 A scan that could not look at all still leaves the document written with
 what the other scans read, and names itself in `unreadable` — what could not
 be read is said, never rendered as absent. The gap names the scan and why it
-is not whole: toimija's own coverage reason, else the first warning it gave,
-else the bare verdict — a degraded scan that explains itself only through
-warnings keeps its diagnostic. The file is written whole, in one publish,
+is not whole: toimija's own coverage reason, else every warning it gave (an
+unrelated warning first never hides the unreadable-marker diagnostic behind
+it), else the bare verdict. The file is written whole, in one publish,
 only after the document is built; a bare relative file name is made absolute
 against the current directory first.
 
