@@ -1768,6 +1768,33 @@ fn every_command_stays_within_its_git_budget() {
     assert!(over.is_empty(), "over budget: {over:?}");
 }
 
+/// O-6: `applied.toml` stays recovery metadata with its `fnv1a64:`
+/// tripwire, unchanged by the CL-02-O slice — no migration, and no new
+/// identity beside it (X-1). The hash vectors themselves are pinned in
+/// apply.rs's own tests; this pins the record end to end.
+#[test]
+fn the_applied_record_keeps_its_fnv1a64_tripwire() {
+    let sandbox = Sandbox::new("fnv1a64");
+    sandbox.agent_file(".claude/CLAUDE.md");
+    sandbox.apply();
+    let record = sandbox.read("config/ohjaa/applied.toml");
+    assert!(
+        record.contains("schema = \"ohjaa-applied.v2\""),
+        "the record schema is unchanged: {record}"
+    );
+    assert!(
+        record.contains("fnv1a64:"),
+        "the tripwire hashes are fnv1a64: {record}"
+    );
+    assert!(
+        !record.contains("sha256:"),
+        "no new identity rides in the recovery record: {record}"
+    );
+    // Undo still reads the same record back.
+    let output = sandbox.ohjaa(&["apply", "--undo"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output).1);
+}
+
 /// The ignore block holds `.sykli/` and `.ohjaa/`, and nothing else. A block
 /// that holds fewer folders, or one more, is brought up to date in place, and
 /// undo still puts back exactly what was there before the first apply.

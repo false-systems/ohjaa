@@ -5920,4 +5920,153 @@ mod tests {
             .iter()
             .any(|gap| gap.reason == "legacy: no decision envelope"));
     }
+
+    // ---- the standing invariants (O-2, O-9) --------------------------------
+
+    /// Every file under `root`, relative, sorted.
+    fn files_under(root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        stack.push(path);
+                    } else {
+                        out.push(
+                            path.strip_prefix(root)
+                                .unwrap()
+                                .to_string_lossy()
+                                .into_owned(),
+                        );
+                    }
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn the_projector_writes_no_index_and_rederives_from_head_every_run() {
+        // O-9: no persistent index. Projecting writes no file anywhere —
+        // no cache, no index, no daemon state.
+        let sandbox = Sandbox::new("no-index");
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        sandbox.accept("a", date("2026-09-24")).unwrap();
+        let home_before = files_under(&sandbox.dirs.home);
+        let state_before = files_under(&sandbox.dirs.state);
+        for _ in 0..2 {
+            let loaded = load(&sandbox.dirs).unwrap();
+            assert_eq!(loaded.nodes.len(), 1);
+            let projected = project_current(&capture(&sandbox.dirs, false));
+            assert_eq!(projected.value.nodes.len(), 1);
+        }
+        assert_eq!(
+            files_under(&sandbox.dirs.home),
+            home_before,
+            "projecting writes no index or cache"
+        );
+        assert_eq!(files_under(&sandbox.dirs.state), state_before);
+        // The projector re-derives from HEAD every run: a new commit is
+        // reflected immediately, with nothing to invalidate.
+        sandbox.propose(sandbox.proposal(Scope::Mine, "b")).unwrap();
+        sandbox.accept("b", date("2026-09-25")).unwrap();
+        assert_eq!(load(&sandbox.dirs).unwrap().nodes.len(), 2);
+        // And a working-tree edit without a commit changes nothing
+        // delivered: what HEAD holds is what is read.
+        let before = load(&sandbox.dirs).unwrap();
+        let a_before = before.get("a").unwrap().node.clone();
+        std::fs::write(sandbox.dirs.mine.join("a.md"), node_text("a-edited")).unwrap();
+        let after = load(&sandbox.dirs).unwrap();
+        assert_eq!(after.get("a").unwrap().node, a_before);
+        assert_eq!(after.unreviewed.len(), 1);
+    }
+
+    #[test]
+    fn a_decision_writes_only_within_the_allowed_set() {
+        // O-9: no new files outside {home git objects, decisions/,
+        // applied.toml, occurrences/, state proposals}.
+        let sandbox = Sandbox::new("allowed-set");
+        let home_before = files_under(&sandbox.dirs.home);
+        let state_before = files_under(&sandbox.dirs.state);
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        // The proposal itself lives in the state dir (O-2), nothing in the
+        // home yet.
+        let state_after_proposal = files_under(&sandbox.dirs.state);
+        assert_eq!(state_after_proposal.len(), state_before.len() + 1);
+        assert!(state_after_proposal
+            .iter()
+            .any(|path| path.starts_with("proposals/mine/")));
+        // The home gains only the proposal's occurrence (in the allowed
+        // set), never a node file or an envelope (O-2).
+        for path in files_under(&sandbox.dirs.home) {
+            assert!(
+                home_before.contains(&path) || path.starts_with("occurrences/"),
+                "unexpected file in the home after a proposal: {path}"
+            );
+        }
+        assert!(!sandbox.dirs.home.join("decisions").exists());
+        sandbox.accept("a", date("2026-09-24")).unwrap();
+        let home_after = files_under(&sandbox.dirs.home);
+        let state_after = files_under(&sandbox.dirs.state);
+        for path in &home_after {
+            // The knowledge scopes are pre-existing categories; the
+            // ratified set (O-9) bounds what else may appear.
+            let allowed = path.starts_with(".git/")
+                || path.starts_with("mine/")
+                || path.starts_with("machine/")
+                || path.starts_with("lessons/")
+                || path.starts_with("decisions/")
+                || path.starts_with("occurrences/")
+                || path == "applied.toml"
+                || home_before.contains(path);
+            assert!(allowed, "unexpected new file in the home: {path}");
+        }
+        assert!(
+            home_after
+                .iter()
+                .any(|path| path.starts_with("decisions/mine/sha256:")),
+            "the decision envelope is in the home: {home_after:?}"
+        );
+        assert!(
+            home_after.iter().any(|path| path == "mine/a.md"),
+            "the node file is in the home: {home_after:?}"
+        );
+        // The state dir holds only proposals (O-2): the decided proposal
+        // left it, and nothing else appeared.
+        for path in &state_after {
+            assert!(
+                path.starts_with("proposals/"),
+                "unexpected file in the state dir: {path}"
+            );
+        }
+        assert!(state_after.len() <= state_after_proposal.len());
+    }
+
+    #[test]
+    fn proposals_stay_in_the_state_dir_with_no_envelopes() {
+        // O-2: proposals wait in the state dir, non-authoritative, and no
+        // envelope is written for them in this slice.
+        let sandbox = Sandbox::new("proposals-state");
+        let path = sandbox
+            .propose(sandbox.proposal(Scope::Mine, "wait"))
+            .unwrap();
+        assert!(
+            path.starts_with(&sandbox.dirs.proposals),
+            "a proposal waits in the state dir: {}",
+            path.display()
+        );
+        assert!(!path.starts_with(&sandbox.dirs.home));
+        // No envelope anywhere for a proposal: the home holds no
+        // decisions folder at all.
+        assert!(!sandbox.dirs.home.join("decisions").exists());
+        // Non-authoritative: the proposal is not delivered.
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert!(loaded.nodes.is_empty(), "{:?}", loaded.nodes);
+        let projected = project_current(&capture(&sandbox.dirs, false));
+        assert!(projected.value.nodes.is_empty());
+        assert!(projected.subjects.is_empty());
+    }
 }
