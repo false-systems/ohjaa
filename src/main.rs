@@ -11,6 +11,7 @@
 mod apply;
 mod doctor;
 mod duplicates;
+mod export;
 mod flat_toml;
 mod gitconfig;
 mod harness;
@@ -370,6 +371,38 @@ enum Cmd {
         "  4  drift: a line marked DRIFT says what, and what fixes it"
     ))]
     Doctor,
+    /// Write the sessions ohjaa can see right now as an `ohjaa-sessions.v1`
+    /// document: the linked-session-records file a consumer reads with
+    /// `--input` (vessa does). Read-only; it changes nothing but the file
+    /// it is pointed at.
+    #[command(after_help = concat!(
+        "Exit codes:\n  \
+        0  written, and every scan was whole\n  \
+        1  it could not run, or the file could not be written\n",
+        "  2  wrong usage: an argument that is not what it names\n",
+        "  4  written, but not whole: a scan could not look, or looked only in\n     \
+           part, or a --scope lies in no repository; each gap is named in the\n     \
+           file's `unreadable`, on stderr, and here\n\
+        \n\
+        The scans are the ones `ohjaa brief` makes: the clone this folder belongs\n\
+        to, each `--scope` clone, each once, and the sessions outside any\n\
+        repository, all through `toimija sessions --json`. The records name\n\
+        only what ohjaa read there: each session's id and agent, exactly as\n\
+        toimija reports them — no worktree, no intent, no transcript words.\n\
+        The `unreadable` gaps are diagnostics in ohjaa's own words and may\n\
+        name the path asked or the file that failed. A consumer links a\n\
+        record by an exact agent and session id match and says what matches\n\
+        nothing; a linked id is correlation, never proof of intent, progress,\n\
+        or causation. The format is specified in docs/ohjaa-sessions.v1.md."
+    ))]
+    ExportSessions {
+        /// Also scan the clone this repository belongs to (repeatable).
+        #[arg(long, value_name = "PATH")]
+        scope: Vec<String>,
+        /// The file to write the document to.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+    },
 }
 
 /// The exit codes of a person's decision.
@@ -2267,6 +2300,9 @@ fn main() {
             }
         }
         Cmd::Doctor => doctor::doctor(),
+        Cmd::ExportSessions { scope, file } => {
+            dirs().and_then(|dirs| export::export_sessions(&dirs, scope, file))
+        }
     };
     match result {
         Ok(code) => std::process::exit(code),

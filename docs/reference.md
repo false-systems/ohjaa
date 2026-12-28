@@ -102,6 +102,7 @@ concepts mean.
 | `ohjaa check` | Validates every node, and flags what may no longer hold. `--strict`, `--budget`. |
 | `ohjaa lessons [<path>]` | Writes the repository's lessons into the `AGENTS.md` of the working copy it runs in, or the one `<path>` is in, for you to commit. `--dry-run`. |
 | `ohjaa brief` | Prints the briefing for the repository it runs in. `--scope`, `--agent`, `--knowledge-only`, `--write`. |
+| `ohjaa export-sessions <file>` | Writes the sessions ohjaa can see right now as an `ohjaa-sessions.v1` document — linked session records with explicit coverage — for a consumer to read with `--input`. `--scope`. Read-only; it changes nothing but the file it is pointed at. [Spec](ohjaa-sessions.v1.md). |
 
 Exit codes mean the same everywhere: `0` done; `1` it could not run, or
 `check` found errors; `2` wrong usage; `3` refused; `4` done in part, or
@@ -829,7 +830,12 @@ is each in full, with what ohjaa keeps where.
   repository's knowledge; an outside target or incomplete target coverage
   detected before publication is refused with exit 4 and is not published.
   Either successful write is a working-copy change, read and committed like
-  any other. No hook or config of a repository is written. The
+  any other. A third command writes a file where it is pointed, anywhere,
+  and checks for no person either: `ohjaa export-sessions <file>` writes an
+  `ohjaa-sessions.v1` document of the sessions ohjaa can see, derived when
+  asked, whose records name only session ids and agents — no worktree, no
+  intent, no transcript words (its `unreadable` gaps are diagnostics and may
+  name the path asked or the file that failed). No hook or config of a repository is written. The
   [pathname-race limitation](#pathname-and-cleanup-limits) applies to these
   checks.
 - **Ohjaa checks nothing and refuses nothing for the workflow.** The checks
@@ -906,6 +912,9 @@ Git is slow to start, so ohjaa counts the git processes it starts.
   when the layout does not say. Each `brief --write` target also resolves its
   own repository with git (one lookup for an existing parent), never from the
   command's cwd; the target repository's knowledge is then read separately.
+- `export-sessions` finds the repository from its layout like `brief`, asks
+  git once per `--scope` path, and reads no knowledge: the sessions are
+  toimija's answer, not git's.
 
 `tests/config_home.rs` holds these budgets.
 

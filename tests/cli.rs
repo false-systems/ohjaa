@@ -3658,3 +3658,310 @@ fn leon_reports_json_usage_without_polluting_stdout() {
         .unwrap()
         .contains("Exit codes: 0 done; 1 failed; 2 wrong usage; 3 refused; 4 partial; 75 busy."));
 }
+
+/// `export-sessions` writes the `ohjaa-sessions.v1` document a consumer
+/// reads: every session the scans list, each once, named only by its id and
+/// agent, with the coverage said in `unreadable`.
+#[test]
+fn export_sessions_writes_the_document_a_consumer_reads() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("export-sessions");
+    let repo = fixture.make_git_repo("widget");
+    fixture.set_sessions(&sessions_json(
+        r#"{"id":"1-1","agent":["codex"],"worktree":"/tmp/widget"},
+           {"id":"2-2","agent":["claude"],"worktree":"/tmp/widget"}"#,
+        "available",
+    ));
+    // The outside scan lists one session of its own, and one the repo scan
+    // already listed: said once.
+    fixture.set_outside_sessions(&sessions_json(
+        r#"{"id":"2-2","agent":["claude"],"worktree":"/tmp/widget"},
+           {"id":"3-3","agent":["pi"],"worktree":"/tmp/notes"}"#,
+        "available",
+    ));
+    let out = fixture.dir.join("sessions-out.json");
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .arg("export-sessions")
+            .arg(&out)
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("wrote 3 session record(s)"), "{stderr}");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(value["schema"], "ohjaa-sessions.v1");
+    assert_eq!(value["unreadable"], serde_json::json!([]));
+    let sessions = value["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 3, "{value}");
+    let first = &sessions[0];
+    assert_eq!(first["id"], "1-1");
+    assert_eq!(first["agent"], "codex");
+    assert_eq!(first["usage"][0]["agent"], "codex");
+    assert_eq!(first["usage"][0]["session_id"], "1-1");
+    // The read scope is only these fields: no worktree, no intent, no words.
+    let mut keys: Vec<&str> = first
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["agent", "id", "usage"], "{first}");
+    assert!(
+        !value.to_string().contains("/tmp/widget"),
+        "no worktree path leaves the document: {value}"
+    );
+    // One `toimija sessions` for the clone, and one for outside any repo.
+    let calls = fs::read_to_string(fixture.dir.join("calls.txt")).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|call| call.ends_with("|sessions --json"))
+            .count(),
+        1,
+        "{calls}"
+    );
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|call| call.ends_with("|sessions --json --outside-repos"))
+            .count(),
+        1,
+        "{calls}"
+    );
+    fixture.cleanup();
+}
+
+/// A scan that looked only in part is said in the document's `unreadable`,
+/// on stderr, and in the exit code — never rendered as an empty result.
+#[test]
+fn export_sessions_says_partial_coverage_and_exits_4() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("export-partial");
+    let repo = fixture.make_git_repo("widget");
+    fixture.set_sessions(
+        r#"{"sessions":[{"id":"1-1","agent":["codex"],"worktree":"/tmp/widget"}],
+            "warnings":[],"coverage":{"status":"degraded",
+            "reason":"1 session marker(s) unreadable"}}"#,
+    );
+    let out = fixture.dir.join("sessions-out.json");
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .arg("export-sessions")
+            .arg(&out)
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(stderr.contains("the export is partial"), "{stderr}");
+    assert!(
+        stderr.contains("1 session marker(s) unreadable"),
+        "{stderr}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(value["sessions"].as_array().unwrap().len(), 1, "{value}");
+    let unreadable = value["unreadable"].as_array().unwrap();
+    assert_eq!(unreadable.len(), 1, "{value}");
+    assert!(
+        unreadable[0]
+            .as_str()
+            .unwrap()
+            .contains("1 session marker(s) unreadable"),
+        "{value}"
+    );
+    fixture.cleanup();
+}
+
+/// A scan that could not look at all is named in `unreadable` and exits 4;
+/// what the other scans read is still written, and nothing unread is
+/// rendered as absent.
+#[test]
+fn export_sessions_names_a_scan_that_could_not_look() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("export-failed");
+    // The stub fails every invocation whose cwd names *broken*.
+    let repo = fixture.make_git_repo("broken-widget");
+    fixture.set_outside_sessions(&sessions_json(
+        r#"{"id":"3-3","agent":["pi"],"worktree":"/tmp/notes"}"#,
+        "available",
+    ));
+    let out = fixture.dir.join("sessions-out.json");
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .arg("export-sessions")
+            .arg(&out)
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(stderr.contains("boom: not a Git repository"), "{stderr}");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    // The outside session is still written; the failed scan is named.
+    assert_eq!(value["sessions"].as_array().unwrap().len(), 1, "{value}");
+    assert_eq!(value["sessions"][0]["id"], "3-3", "{value}");
+    let unreadable = value["unreadable"].as_array().unwrap();
+    assert!(
+        unreadable
+            .iter()
+            .any(|gap| gap.as_str().unwrap().contains("boom: not a Git repository")),
+        "{value}"
+    );
+    fixture.cleanup();
+}
+
+/// A `--scope` that lies in no repository is said, in the document and on
+/// stderr, and the export is partial; an old toimija that rejects
+/// `--outside-repos` is named the same way.
+#[test]
+fn export_sessions_names_an_unscoped_scope_and_an_old_toimija() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("export-unscoped");
+    let repo = fixture.make_git_repo("widget");
+    let plain = fixture.dir.join("plain-folder");
+    fs::create_dir_all(&plain).unwrap();
+    let out = fixture.dir.join("sessions-out.json");
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .arg("export-sessions")
+            .arg("--scope")
+            .arg(&plain)
+            .arg(&out)
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("is not inside a Git repository"),
+        "{stderr}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    assert!(
+        value["unreadable"].as_array().unwrap().iter().any(|gap| gap
+            .as_str()
+            .unwrap()
+            .contains("is not inside a Git repository")),
+        "{value}"
+    );
+
+    // An old toimija that rejects --outside-repos: the outside scan is a
+    // named gap, not a silent absence.
+    let fixture = Fixture::new("export-old-toimija");
+    let repo = fixture.make_git_repo("widget");
+    let out = fixture.dir.join("sessions-out.json");
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .env("OHJAA_STUB_NO_OUTSIDE", "1")
+            .arg("export-sessions")
+            .arg(&out)
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("cannot list sessions outside repositories"),
+        "{stderr}"
+    );
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    assert!(
+        value["unreadable"].as_array().unwrap().iter().any(|gap| gap
+            .as_str()
+            .unwrap()
+            .contains("cannot list sessions outside repositories")),
+        "{value}"
+    );
+    fixture.cleanup();
+}
+
+/// Wrong usage is exit 2: the file to write is named, or the command is not
+/// run at all.
+#[test]
+fn export_sessions_wrong_usage_exits_2() {
+    let fixture = Fixture::new("export-usage");
+    let (_, _, code) = output_of(fixture.ohjaa().arg("export-sessions"));
+    assert_eq!(code, Some(2));
+    fixture.cleanup();
+}
+
+/// A bare relative file name is made absolute against the current directory:
+/// the write anchors at the target's parent, and a bare name has none until
+/// it is made absolute.
+#[test]
+fn export_sessions_accepts_a_bare_relative_file_name() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("export-bare-name");
+    let repo = fixture.make_git_repo("widget");
+    fixture.set_sessions(&sessions_json(
+        r#"{"id":"1-1","agent":["codex"],"worktree":"/tmp/widget"}"#,
+        "available",
+    ));
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["export-sessions", "sessions.json"])
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let written = repo.join("sessions.json");
+    assert!(written.exists(), "{stderr}");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&written).unwrap()).unwrap();
+    assert_eq!(value["schema"], "ohjaa-sessions.v1", "{value}");
+    assert_eq!(value["sessions"].as_array().unwrap().len(), 1, "{value}");
+    fixture.cleanup();
+}
+
+/// A degraded scan that explains itself only through warnings keeps its
+/// diagnostics: every warning is named, so an unrelated warning first does
+/// not hide the unreadable-marker diagnostic behind it.
+#[test]
+fn export_sessions_keeps_a_degraded_scans_warnings_as_its_reason() {
+    if !git_available() {
+        return;
+    }
+    let fixture = Fixture::new("export-warning-reason");
+    let repo = fixture.make_git_repo("widget");
+    fixture.set_sessions(
+        r#"{"sessions":[],
+            "warnings":["two sessions share a branch",
+              "session marker unreadable: /x/session.json (read error: permission denied)"],
+            "coverage":{"status":"degraded"}}"#,
+    );
+    let out = fixture.dir.join("sessions-out.json");
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .arg("export-sessions")
+            .arg(&out)
+            .current_dir(&repo),
+    );
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    let unreadable = value["unreadable"].as_array().unwrap();
+    assert_eq!(unreadable.len(), 1, "{value}");
+    let gap = unreadable[0].as_str().unwrap();
+    assert!(gap.contains("two sessions share a branch"), "{value}");
+    assert!(
+        gap.contains("session marker unreadable: /x/session.json"),
+        "{value}"
+    );
+    assert!(!gap.contains("gave no reason"), "{value}");
+    fixture.cleanup();
+}
