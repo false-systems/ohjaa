@@ -2440,6 +2440,15 @@ mod tests {
             .env("HOME", root.join("home"))
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_STATE_HOME", root.join("state"))
+            // WP-09 review round 3: whatever the parent's environment holds,
+            // every agent folder and the shell's startup file stay under the
+            // fixture's HOME — the real `apply` this scenario runs must
+            // never reach the person's own files.
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env_remove("PI_CODING_AGENT_DIR")
+            .env_remove("OPENCODE_CONFIG_DIR")
+            .env_remove("ZDOTDIR")
             .status()
             .unwrap();
         let _ = std::fs::remove_dir_all(&root);

@@ -146,12 +146,19 @@ pub struct Changes {
     pub added: Vec<String>,
     pub changed: Vec<String>,
     pub removed: Vec<String>,
+    /// Accepted lines that could not be written: no visible place was left
+    /// (the file ends inside a fenced block or an HTML comment). Never
+    /// claimed as added; the caller says them and exits incomplete.
+    pub refused: Vec<String>,
 }
 
 impl Changes {
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+        self.added.is_empty()
+            && self.changed.is_empty()
+            && self.removed.is_empty()
+            && self.refused.is_empty()
     }
 }
 
@@ -340,6 +347,8 @@ pub fn with_lessons(
         };
         if written {
             changes.added = missing.iter().map(|(id, _)| id.clone()).collect();
+        } else {
+            changes.refused = missing.iter().map(|(id, _)| id.clone()).collect();
         }
     }
     let text = out
@@ -593,18 +602,28 @@ pub fn write(at: &Path, dry_run: bool) -> Result<i32> {
         }
     };
     let (text, changes) = with_lessons(&existing, &lines, &gone);
-    let code = if broken.is_empty() && unreviewed.is_empty() {
+    let code = if broken.is_empty() && unreviewed.is_empty() && changes.refused.is_empty() {
         0
     } else {
         crate::INCOMPLETE
     };
+    // WP-09 review round 3: a line no visible place was left for is said,
+    // never reported as held. The file ends inside a fenced block or an
+    // HTML comment, so writing there would be invisible to readers and
+    // duplicated on every run.
+    for id in &changes.refused {
+        eprintln!(
+            "ohjaa lessons: the line of `{id}` is not written: {} ends inside a fenced block or an HTML comment, so no visible place to write it is left; close the fence or comment and run `ohjaa lessons` again",
+            agents_md.display()
+        );
+    }
     if text == existing {
         if lines.is_empty() && changes.removed.is_empty() {
             println!(
                 "ohjaa lessons: no lesson is accepted for {}; nothing to write",
                 root.display()
             );
-        } else {
+        } else if changes.refused.is_empty() {
             println!(
                 "ohjaa lessons: nothing to change: {} holds this repository's lessons ({})",
                 agents_md.display(),
@@ -868,6 +887,11 @@ mod tests {
             assert!(
                 changes.added.is_empty(),
                 "nothing is claimed as added: {open:?}"
+            );
+            assert_eq!(
+                changes.refused,
+                vec!["rust"],
+                "the refusal is recorded, not silent: {open:?}"
             );
         }
     }
