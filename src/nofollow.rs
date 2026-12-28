@@ -922,6 +922,20 @@ fn dev_ino(stat: &libc::stat) -> (u64, u64) {
     }
 }
 
+/// The permission bits of a stat, per platform as dev_ino: macOS has
+/// `mode_t` as u16 (the cast is needed), Linux as u32 (it is not).
+#[cfg(unix)]
+fn mode_of(stat: &libc::stat) -> u32 {
+    #[cfg(target_os = "macos")]
+    {
+        (stat.st_mode & 0o7777) as u32
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        stat.st_mode & 0o7777
+    }
+}
+
 /// The same for a `std::fs::Metadata` (already `u64` on both platforms).
 #[cfg(unix)]
 fn dev_ino_of(meta: &std::fs::Metadata) -> (u64, u64) {
@@ -939,7 +953,7 @@ fn entry_meta_from_stat(stat: &libc::stat) -> EntryMeta {
     };
     EntryMeta {
         kind,
-        mode: (stat.st_mode & 0o7777) as u32,
+        mode: mode_of(stat),
         identity: Some(dev_ino(stat)),
     }
 }
