@@ -566,26 +566,152 @@ fn lesson_folders(lessons: &Path) -> std::result::Result<(Vec<PathBuf>, Vec<Brok
     Ok((folders, unknown))
 }
 
-fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
-    let mut loaded = Loaded {
-        own: dirs.repo_clone(),
-        ..Loaded::default()
-    };
+/// The D-03 state vocabulary (X-3): what the fact is — `state` describes the
+/// fact, never the read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// The source was asked and authoritatively has no such record: the home
+    /// has no history at all.
+    Absent,
+    /// An authoritative, readable answer of zero nodes.
+    Empty,
+    /// At least one node is delivered.
+    Readable,
+    /// No node is delivered, but files wait for a person's decision.
+    Pending,
+    /// The value cannot be asserted from what was read.
+    Unknown,
+}
+
+/// The D-03 coverage vocabulary (X-3): what the read was — `coverage`
+/// describes the read, never the fact. `Complete` is the projector's
+/// assertion, never a consumer's inference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coverage {
+    Complete,
+    Partial,
+    Failed,
+}
+
+/// The structured gap kinds of the contract's vocabulary (envelope.v1.md §4).
+/// Which kind maps to which ohjaa situation is this projector's choice — the
+/// per-consumer mapping is the contract's open OQ-6. All six kinds of the
+/// vocabulary are declared here; the node-file projector constructs three,
+/// and the envelope-reading projector (O-7/O-8) the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // variants the node-file projector does not construct yet
+pub enum GapKind {
+    Unreadable,
+    Unsupported,
+    Conflicting,
+    Unavailable,
+    Invalid,
+    Incomplete,
+}
+
+/// A structured gap (D-03): what could not be read or decided. Safe
+/// identifiers only (X-6) — a home-relative path, never an absolute path,
+/// and no raw text; the detailed local diagnostic stays in [`Broken`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gap {
+    pub kind: GapKind,
+    /// The home-relative path of the file or folder the gap is about; "."
+    /// for the home's history itself.
+    pub path: String,
+    /// What happened, in the projector's own safe words.
+    pub reason: &'static str,
+    /// Whether the gap affects what is delivered now.
+    pub affects_current: bool,
+}
+
+/// One input file's content identity: what HEAD holds of it and what the
+/// folder holds now, each by SHA-256.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputFile {
+    /// The home-relative path.
+    pub path: String,
+    pub head: Option<String>,
+    pub now: Option<String>,
+}
+
+/// The exact inputs a projection read, by content identity (D-03's
+/// `input_snapshot`): two projections can be compared input for input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputIdentity {
+    /// Whether the home has a history at all.
+    pub history: bool,
+    pub files: Vec<InputFile>,
+}
+
+/// The exact inputs a projection of the current knowledge read (O-3): what
+/// the home's HEAD holds of the knowledge folders, what the folders hold
+/// now, and what could not be read. Captured by the adapter ([`capture`]);
+/// [`project_current`] is pure over it, so a test can build one by hand.
+pub struct InputSnapshot {
+    /// The home the inputs were read from, for home-relative identities.
+    pub home: PathBuf,
+    /// Whether the home has a history at all (no `.git`, or none with HEAD).
+    pub born: bool,
+    /// The clone the command runs in, when it runs in one.
+    pub own: Option<PathBuf>,
+    /// The scope folders read, in briefing order.
+    pub folders: Vec<(Scope, PathBuf)>,
+    /// Every other repository's lessons folder read beside them.
+    pub others: Vec<PathBuf>,
+    /// What the `lessons/` listing itself could not tell, already said.
+    pub elsewhere_listing_broken: Vec<Broken>,
+    /// Each file read, as HEAD holds it and as the folder holds it now.
+    pub files: Vec<history::File>,
+    /// Each folder that could not be listed, and why.
+    pub unreadable: Vec<(PathBuf, String)>,
+    /// Each link met; nothing is read through one.
+    pub links: Vec<PathBuf>,
+    /// Why what the home's history holds could not be read at all.
+    pub unread: Option<String>,
+}
+
+/// The D-03 result shape (X-3) of projecting the current knowledge: the
+/// readable value, the state of the fact, the coverage of the read, the
+/// structured gaps, the exact inputs used, and the projector's version.
+/// Today's surfaces consume only `value` — the compatibility projector
+/// ([`load`]) — so coverage and state ride on this new shape alone (X-2,
+/// X-3); no existing artifact changes (v1 documents frozen). The D-03
+/// fields are pinned by the projector's tests and read by the
+/// envelope-reading projector (O-7/O-8); no v1 surface consumes them yet.
+#[allow(dead_code)] // the D-03 fields ride on the new shape alone (X-3)
+pub struct Projected {
+    pub value: Loaded,
+    pub state: State,
+    pub coverage: Coverage,
+    pub gaps: Vec<Gap>,
+    pub input_snapshot: InputIdentity,
+    pub producer_version: &'static str,
+}
+
+/// The projector's version, recorded beside every projection (D-03).
+pub const PROJECTOR_VERSION: &str =
+    concat!("ohjaa-knowledge-projector/", env!("CARGO_PKG_VERSION"));
+
+/// Capture the inputs of a projection: the folders to read, what the
+/// `lessons/` listing tells, and what the home's history holds of them —
+/// the IO half of [`load_with`], which [`project_current`] then projects.
+/// A read that fails is captured as [`InputSnapshot::unread`], as today's
+/// loader says it, never as an empty result.
+fn capture(dirs: &Dirs, everywhere: bool) -> InputSnapshot {
     let folders: Vec<(Scope, PathBuf)> = SCOPES
         .into_iter()
         .filter_map(|scope| dirs.scope_dir(scope).map(|dir| (scope, dir)))
         .collect();
     let mut others: Vec<PathBuf> = Vec::new();
+    let mut elsewhere_listing_broken: Vec<Broken> = Vec::new();
     if everywhere {
         match lesson_folders(&dirs.lessons) {
             Ok((found, unknown)) => {
                 let not_own = |dir: &PathBuf| !folders.iter().any(|(_, own)| own == dir);
                 others.extend(found.into_iter().filter(not_own));
-                loaded
-                    .elsewhere_broken
-                    .extend(unknown.into_iter().filter(|b| not_own(&b.path)));
+                elsewhere_listing_broken.extend(unknown.into_iter().filter(|b| not_own(&b.path)));
             }
-            Err(why) => loaded.elsewhere_broken.push(Broken {
+            Err(why) => elsewhere_listing_broken.push(Broken {
                 path: dirs.lessons.clone(),
                 reason: format!(
                     "cannot be listed ({why}): whether a repository's lessons wait for a \
@@ -595,10 +721,27 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             }),
         }
     }
-    let dirs_only: Vec<PathBuf> = folders
+    // Whether the home has a history at all: the same check
+    // `history::Repository` makes before it reads.
+    let dot_git = dirs.home.join(".git");
+    let born = dot_git.is_file() || dot_git.join("HEAD").exists();
+    let mut snapshot = InputSnapshot {
+        home: dirs.home.clone(),
+        born,
+        own: dirs.repo_clone(),
+        folders,
+        others,
+        elsewhere_listing_broken,
+        files: Vec::new(),
+        unreadable: Vec::new(),
+        links: Vec::new(),
+        unread: None,
+    };
+    let dirs_only: Vec<PathBuf> = snapshot
+        .folders
         .iter()
         .map(|(_, dir)| dir.clone())
-        .chain(others.iter().cloned())
+        .chain(snapshot.others.iter().cloned())
         .collect();
     let home = Repository(&dirs.home);
     let parent = everywhere.then_some(dirs.lessons.as_path());
@@ -610,8 +753,8 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
     } = match history::read_beside(home, &dirs_only, parent) {
         Ok(snapshot) => snapshot,
         Err(error) => {
-            loaded.unread = Some(format!("{error:#}"));
-            return Ok(loaded);
+            snapshot.unread = Some(format!("{error:#}"));
+            return snapshot;
         }
     };
     // A repository's folder the history holds and the home no longer does,
@@ -620,7 +763,12 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
     let removed: Vec<PathBuf> = held_folders
         .into_iter()
         .filter(|dir| !dirs_only.contains(dir))
-        .filter(|dir| !loaded.elsewhere_broken.iter().any(|b| b.path == *dir))
+        .filter(|dir| {
+            !snapshot
+                .elsewhere_listing_broken
+                .iter()
+                .any(|b| b.path == *dir)
+        })
         .collect();
     if !removed.is_empty() {
         match history::read(home, &removed) {
@@ -628,30 +776,82 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
                 files.extend(more.files);
                 unreadable.extend(more.unreadable);
                 links.extend(more.links);
-                others.extend(removed);
+                snapshot.others.extend(removed);
             }
             Err(error) => {
-                loaded.unread = Some(format!("{error:#}"));
-                return Ok(loaded);
+                snapshot.unread = Some(format!("{error:#}"));
+                return snapshot;
             }
         }
     }
-    let unread_folders = unreadable.into_iter().map(|(dir, why)| Broken {
+    snapshot.files = files;
+    snapshot.unreadable = unreadable;
+    snapshot.links = links;
+    snapshot
+}
+
+/// Project the current knowledge from an input snapshot (O-3): the pure
+/// half of [`load_with`]. What HEAD holds is what is read; a file not as
+/// HEAD holds it is [`Unreviewed`]; a history that cannot be read is said,
+/// and none of its files is read. The D-03 fields are computed alongside:
+/// `state` from what is delivered, `coverage` from the gaps, each gap with
+/// safe identifiers only (X-6).
+pub fn project_current(snapshot: &InputSnapshot) -> Projected {
+    let mut loaded = Loaded {
+        own: snapshot.own.clone(),
+        elsewhere_broken: snapshot.elsewhere_listing_broken.clone(),
+        ..Loaded::default()
+    };
+    let relative = |path: &Path| {
+        path.strip_prefix(&snapshot.home)
+            .map(|rel| rel.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
+    };
+    let mut gaps: Vec<Gap> = Vec::new();
+    if let Some(why) = &snapshot.unread {
+        loaded.unread = Some(why.clone());
+        gaps.push(Gap {
+            kind: GapKind::Unreadable,
+            path: ".".to_owned(),
+            reason: "the home's history cannot be read",
+            affects_current: true,
+        });
+        return Projected {
+            state: State::Unknown,
+            coverage: Coverage::Failed,
+            gaps,
+            input_snapshot: InputIdentity {
+                history: snapshot.born,
+                files: Vec::new(),
+            },
+            value: loaded,
+            producer_version: PROJECTOR_VERSION,
+        };
+    }
+    let unread_folders = snapshot.unreadable.iter().map(|(dir, why)| Broken {
         reason: format!(
             "cannot be read ({why}): what the home's history holds of it is read, and \
              whether a file there is an edit no decision made cannot be told"
         ),
-        path: dir,
+        path: dir.clone(),
         kind: Unread::Folder,
     });
-    let link_entries = links.into_iter().map(|link| Broken {
-        path: link,
+    let link_entries = snapshot.links.iter().map(|link| Broken {
+        path: link.clone(),
         reason: LINK_REASON.to_owned(),
         kind: Unread::Link,
     });
     for broken in unread_folders.chain(link_entries) {
         // Another repository's, or of the knowledge read here.
-        if others.iter().any(|dir| broken.path.starts_with(dir)) {
+        if snapshot
+            .others
+            .iter()
+            .any(|dir| broken.path.starts_with(dir))
+        {
             loaded.elsewhere_broken.push(broken);
         } else if !loaded.broken.iter().any(|b| b.path == broken.path) {
             loaded.broken.push(broken);
@@ -669,7 +869,7 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             head: file.head.clone(),
         })
     };
-    for folder in &others {
+    for folder in &snapshot.others {
         let name = folder.file_name().unwrap_or_default().to_string_lossy();
         let mut there = Elsewhere {
             clone: decode_repo(&name),
@@ -678,7 +878,8 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             proposed: Vec::new(),
             unreviewed: Vec::new(),
         };
-        for file in files
+        for file in snapshot
+            .files
             .iter()
             .filter(|file| file.path.parent() == Some(folder))
         {
@@ -711,8 +912,12 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
         }
         loaded.elsewhere.push(there);
     }
-    for (scope, dir) in &folders {
-        for file in files.iter().filter(|file| file.path.parent() == Some(dir)) {
+    for (scope, dir) in &snapshot.folders {
+        for file in snapshot
+            .files
+            .iter()
+            .filter(|file| file.path.parent() == Some(dir))
+        {
             let path = file.path.clone();
             // What HEAD holds is what is read: the file, when it is as HEAD
             // holds it, or HEAD's own text.
@@ -738,7 +943,112 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             loaded.unreviewed.extend(unreviewed(*scope, file));
         }
     }
-    Ok(loaded)
+    // The D-03 fields: the gaps of the read, with safe identifiers only.
+    for broken in &loaded.broken {
+        gaps.push(Gap {
+            kind: match broken.kind {
+                Unread::Link => GapKind::Unavailable,
+                _ => GapKind::Unreadable,
+            },
+            path: relative(&broken.path),
+            reason: match broken.kind {
+                Unread::File => "cannot be read as a node",
+                Unread::Folder => "cannot be listed",
+                Unread::Link => "a link, which is not read",
+            },
+            affects_current: true,
+        });
+    }
+    for broken in &loaded.elsewhere_broken {
+        gaps.push(Gap {
+            kind: match broken.kind {
+                Unread::Link => GapKind::Unavailable,
+                _ => GapKind::Unreadable,
+            },
+            path: relative(&broken.path),
+            reason: match broken.kind {
+                Unread::File => "cannot be read as a node",
+                Unread::Folder => "cannot be listed",
+                Unread::Link => "a link, which is not read",
+            },
+            affects_current: false,
+        });
+    }
+    for edit in &loaded.unreviewed {
+        gaps.push(Gap {
+            kind: GapKind::Conflicting,
+            path: relative(&edit.path),
+            reason: match edit.change {
+                Change::New => "a file no decision committed",
+                Change::Changed => "an edit no decision made",
+                Change::Deleted => "a file deleted by hand",
+            },
+            affects_current: true,
+        });
+    }
+    for there in &loaded.elsewhere {
+        for edit in &there.unreviewed {
+            gaps.push(Gap {
+                kind: GapKind::Conflicting,
+                path: relative(&edit.path),
+                reason: match edit.change {
+                    Change::New => "a file no decision committed",
+                    Change::Changed => "an edit no decision made",
+                    Change::Deleted => "a file deleted by hand",
+                },
+                affects_current: false,
+            });
+        }
+    }
+    let state = if !loaded.nodes.is_empty() {
+        State::Readable
+    } else if !loaded.unreviewed.is_empty() {
+        State::Pending
+    } else if !snapshot.born {
+        State::Absent
+    } else {
+        State::Empty
+    };
+    let coverage = if gaps.is_empty() {
+        Coverage::Complete
+    } else {
+        Coverage::Partial
+    };
+    let input_snapshot = InputIdentity {
+        history: snapshot.born,
+        files: snapshot
+            .files
+            .iter()
+            .map(|file| InputFile {
+                path: relative(&file.path),
+                head: file
+                    .head
+                    .as_ref()
+                    .map(|bytes| crate::envelope::content_digest(bytes)),
+                now: file
+                    .now
+                    .as_ref()
+                    .and_then(|now| now.as_ref().ok())
+                    .map(|bytes| crate::envelope::content_digest(bytes)),
+            })
+            .collect(),
+    };
+    Projected {
+        value: loaded,
+        state,
+        coverage,
+        gaps,
+        input_snapshot,
+        producer_version: PROJECTOR_VERSION,
+    }
+}
+
+fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
+    // The compatibility projector (O-3): capture the inputs, project them
+    // purely, and deliver today's `Loaded` exactly as before — the D-03
+    // state, coverage and gaps ride on the new [`Projected`] shape alone
+    // (X-2, X-3), so no existing surface changes.
+    Ok(project_current(&capture(dirs, everywhere)).value)
 }
 
 // ---- time -------------------------------------------------------------------
@@ -4791,5 +5101,208 @@ mod tests {
             status.success(),
             "the child assertion under umask 022 failed: {status}"
         );
+    }
+
+    // ---- the pure projector (O-3) ----------------------------------------
+
+    /// A node file's text, as a decision leaves it.
+    fn node_text(id: &str) -> Vec<u8> {
+        format!(
+            "+++\nid = \"{id}\"\nkind = \"decision\"\nstatus = \"current\"\n\
+             as_of = 2026-09-20\norigin = [\"a test\"]\n+++\nKnowledge {id}.\n"
+        )
+        .into_bytes()
+    }
+
+    /// A hand-built input snapshot over `home`, with the given files.
+    fn snapshot(home: &Path, born: bool, files: Vec<history::File>) -> InputSnapshot {
+        InputSnapshot {
+            home: home.to_path_buf(),
+            born,
+            own: None,
+            folders: vec![(Scope::Mine, home.join("mine"))],
+            others: Vec::new(),
+            elsewhere_listing_broken: Vec::new(),
+            files,
+            unreadable: Vec::new(),
+            links: Vec::new(),
+            unread: None,
+        }
+    }
+
+    fn file(home: &Path, name: &str, head: Option<&[u8]>, now: Option<&[u8]>) -> history::File {
+        history::File {
+            path: home.join("mine").join(name),
+            head: head.map(<[u8]>::to_vec),
+            now: now.map(|bytes| Ok(bytes.to_vec())),
+        }
+    }
+
+    #[test]
+    fn the_projector_is_pure_and_states_the_fact_and_the_read_apart() {
+        let home = Path::new("/h");
+        // No history at all, no files: the record is absent, the read complete.
+        let projected = project_current(&snapshot(home, false, Vec::new()));
+        assert_eq!(projected.state, State::Absent);
+        assert_eq!(projected.coverage, Coverage::Complete);
+        assert!(projected.gaps.is_empty());
+        assert!(projected.value.nodes.is_empty());
+        // A history holding zero nodes: an answered zero, not an absence.
+        let projected = project_current(&snapshot(home, true, Vec::new()));
+        assert_eq!(projected.state, State::Empty);
+        assert_eq!(projected.coverage, Coverage::Complete);
+        // One committed node, as the folder holds it: readable, complete.
+        let text = node_text("a");
+        let projected = project_current(&snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&text))],
+        ));
+        assert_eq!(projected.state, State::Readable);
+        assert_eq!(projected.coverage, Coverage::Complete);
+        assert!(projected.gaps.is_empty());
+        assert_eq!(projected.value.nodes.len(), 1);
+        assert_eq!(projected.producer_version, PROJECTOR_VERSION);
+    }
+
+    #[test]
+    fn the_projector_says_each_gap_with_safe_identifiers() {
+        let home = Path::new("/h");
+        let text = node_text("a");
+        // An edit no decision made: delivered as HEAD holds it, said as a
+        // conflict, and the coverage partial — never read as it is now.
+        let edited = node_text("a-edited");
+        let projected = project_current(&snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&edited))],
+        ));
+        assert_eq!(projected.state, State::Readable);
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.value.nodes.len(), 1);
+        assert_eq!(projected.value.nodes[0].node.id, "a");
+        assert_eq!(projected.value.unreviewed.len(), 1);
+        assert_eq!(
+            projected.gaps,
+            vec![Gap {
+                kind: GapKind::Conflicting,
+                path: "mine/a.md".to_owned(),
+                reason: "an edit no decision made",
+                affects_current: true,
+            }]
+        );
+        // A file no decision committed, with no history yet: pending.
+        let projected = project_current(&snapshot(
+            home,
+            false,
+            vec![file(home, "b.md", None, Some(&text))],
+        ));
+        assert_eq!(projected.state, State::Pending);
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.gaps[0].kind, GapKind::Conflicting);
+        assert_eq!(projected.gaps[0].reason, "a file no decision committed");
+        // A committed file that cannot be read as a node: unreadable, said.
+        let projected = project_current(&snapshot(
+            home,
+            true,
+            vec![file(home, "odd.md", Some(b"\xff\xfe"), Some(b"\xff\xfe"))],
+        ));
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.value.nodes.len(), 0);
+        assert_eq!(projected.gaps[0].kind, GapKind::Unreadable);
+        assert_eq!(projected.gaps[0].path, "mine/odd.md");
+        // A link: unavailable, never read through.
+        let mut with_link = snapshot(home, true, Vec::new());
+        with_link.links = vec![home.join("mine/link.md")];
+        let projected = project_current(&with_link);
+        assert_eq!(projected.gaps[0].kind, GapKind::Unavailable);
+        assert_eq!(projected.gaps[0].path, "mine/link.md");
+        // A folder that cannot be listed: unreadable.
+        let mut with_folder = snapshot(home, true, Vec::new());
+        with_unreadable_folder(&mut with_folder, home);
+        let projected = project_current(&with_folder);
+        assert_eq!(projected.gaps[0].kind, GapKind::Unreadable);
+        assert_eq!(projected.gaps[0].path, "mine");
+        // A history that cannot be read at all: unknown and failed, never
+        // an empty result.
+        let mut unread = snapshot(home, true, Vec::new());
+        unread.unread = Some("its HEAD does not resolve to a commit".to_owned());
+        let projected = project_current(&unread);
+        assert_eq!(projected.state, State::Unknown);
+        assert_eq!(projected.coverage, Coverage::Failed);
+        assert_eq!(projected.gaps.len(), 1);
+        assert_eq!(projected.gaps[0].path, ".");
+        assert!(projected.value.nodes.is_empty());
+        assert!(projected.value.unread.is_some());
+        // No gap names an absolute path (X-6).
+        for gap in &projected.gaps {
+            assert!(!gap.path.starts_with('/'), "{:?}", gap);
+        }
+    }
+
+    fn with_unreadable_folder(snapshot: &mut InputSnapshot, home: &Path) {
+        snapshot.unreadable = vec![(home.join("mine"), "cannot be listed".to_owned())];
+    }
+
+    #[test]
+    fn the_input_snapshot_identifies_the_exact_inputs_by_content() {
+        let home = Path::new("/h");
+        let text = node_text("a");
+        let files = vec![file(home, "a.md", Some(&text), Some(&text))];
+        let one = project_current(&snapshot(home, true, files.clone()));
+        let two = project_current(&snapshot(home, true, files));
+        assert_eq!(
+            one.input_snapshot, two.input_snapshot,
+            "same inputs, same identity"
+        );
+        assert!(one.input_snapshot.history);
+        assert_eq!(one.input_snapshot.files.len(), 1);
+        assert_eq!(one.input_snapshot.files[0].path, "mine/a.md");
+        assert_eq!(
+            one.input_snapshot.files[0].head,
+            Some(crate::envelope::content_digest(&text))
+        );
+        // A changed input changes the identity.
+        let edited = node_text("a-edited");
+        let three = project_current(&snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&edited))],
+        ));
+        assert_ne!(one.input_snapshot, three.input_snapshot);
+        assert_ne!(
+            one.input_snapshot.files[0].now,
+            three.input_snapshot.files[0].now
+        );
+    }
+
+    #[test]
+    fn the_compatibility_projector_delivers_what_the_pure_one_projects() {
+        // O-3: `load` is the compatibility projector calling
+        // `project_current`; on a real home the two agree exactly, and the
+        // D-03 fields say what the read was.
+        let sandbox = Sandbox::new("projector");
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        sandbox.accept("a", date("2026-09-24")).unwrap();
+        let captured = capture(&sandbox.dirs, false);
+        let projected = project_current(&captured);
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(projected.value.nodes, loaded.nodes);
+        assert_eq!(projected.value.files, loaded.files);
+        assert_eq!(projected.value.broken.len(), loaded.broken.len());
+        assert_eq!(projected.value.unreviewed.len(), loaded.unreviewed.len());
+        assert_eq!(projected.state, State::Readable);
+        assert_eq!(projected.coverage, Coverage::Complete);
+        assert!(projected.gaps.is_empty(), "{:?}", projected.gaps);
+        // An edit by hand: the compatibility projector still delivers HEAD's
+        // node, and the pure one says the conflict.
+        let file = sandbox.dirs.mine.join("a.md");
+        std::fs::write(&file, node_text("a-edited")).unwrap();
+        let projected = project_current(&capture(&sandbox.dirs, false));
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(projected.value.nodes, loaded.nodes);
+        assert_eq!(projected.value.nodes[0].node.id, "a");
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.gaps[0].kind, GapKind::Conflicting);
     }
 }

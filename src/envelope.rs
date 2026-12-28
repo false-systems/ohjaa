@@ -165,6 +165,12 @@ pub fn valid_id(text: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// The bare SHA-256 of `bytes` as `sha256:<64 lowercase hex>`, for content
+/// identities that are not envelope ids (an input snapshot's file hashes).
+pub fn content_digest(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
 /// The domain-separated identity (OQ-2+OQ-3): `sha256:<64 lowercase hex>`
 /// over `domain ‖ 0x00 ‖ canonical bytes` of the value **without** its `id`
 /// field; `previous`, `coverage` and attestation sit inside the hashed bytes.
@@ -172,7 +178,7 @@ pub fn identity(domain: &str, value: &Value) -> Result<String, String> {
     let mut bytes = domain.as_bytes().to_vec();
     bytes.push(0);
     bytes.extend(canonical(&without_id(value))?);
-    Ok(format!("sha256:{:x}", Sha256::digest(&bytes)))
+    Ok(content_digest(&bytes))
 }
 
 /// Read a stored envelope: strict decode, the schema match, a well-formed id,
