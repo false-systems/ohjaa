@@ -11,6 +11,7 @@
 mod apply;
 mod doctor;
 mod duplicates;
+mod envelope;
 mod export;
 mod flat_toml;
 mod gitconfig;

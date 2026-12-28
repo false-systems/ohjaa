@@ -1005,6 +1005,9 @@ fn the_homes_history_never_takes_a_stray_file() {
         "notes.txt",
         "repos/acme/widget/repo.toml",
         "git/config",
+        // O-1: strays inside the decision envelopes' folder are left out too.
+        "decisions/mine/.DS_Store",
+        "decisions/mine/lima.json.tmp",
     ];
     let stray = |path: &str| {
         let path = config.join(path);
@@ -1036,6 +1039,23 @@ fn the_homes_history_never_takes_a_stray_file() {
     assert!(fs::read_to_string(config.join(".git/info/exclude"))
         .unwrap()
         .contains("!/mine/"));
+    // O-1: the allowlist lets the decision envelopes in, so a decision's
+    // commit can take them — git add refuses a path its excludes name, which
+    // would silently keep every envelope out of the home's history.
+    let envelope = format!("decisions/mine/sha256:{}.json", "0".repeat(64));
+    let path = config.join(&envelope);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "{}\n").unwrap();
+    sandbox.git(&config, &["add", "-A", "--", &envelope]);
+    sandbox.git(
+        &config,
+        &["commit", "-q", "-m", "accept lima", "--", &envelope],
+    );
+    let tracked = sandbox.git(&config, &["ls-files"]);
+    assert!(
+        tracked.lines().any(|line| line == envelope),
+        "the envelope is tracked: {tracked}"
+    );
 }
 
 /// #65's re-review: a home that is a linked worktree of another repository

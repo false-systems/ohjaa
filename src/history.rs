@@ -178,6 +178,11 @@ pub fn read(repository: Repository, folders: &[PathBuf]) -> Result<Snapshot> {
     read_beside(repository, folders, None)
 }
 
+/// As [`read`], taking the files [`Kind`] accepts instead of node files.
+pub fn read_kind(repository: Repository, folders: &[PathBuf], kind: Kind) -> Result<Snapshot> {
+    read_beside_kind(repository, folders, None, kind)
+}
+
 /// As [`read`], and, in the same process, the folders HEAD holds in
 /// `parent` ([`Snapshot::held_folders`]): those a folder of it no longer
 /// holds on disk included.
@@ -185,6 +190,17 @@ pub fn read_beside(
     repository: Repository,
     folders: &[PathBuf],
     parent: Option<&Path>,
+) -> Result<Snapshot> {
+    read_beside_kind(repository, folders, parent, Kind::Node)
+}
+
+/// As [`read_beside`], taking the files [`Kind`] accepts instead of node
+/// files.
+pub fn read_beside_kind(
+    repository: Repository,
+    folders: &[PathBuf],
+    parent: Option<&Path>,
+    kind: Kind,
 ) -> Result<Snapshot> {
     let root = repository.root();
     let mut unreadable: Vec<(PathBuf, String)> = Vec::new();
@@ -202,7 +218,7 @@ pub fn read_beside(
             on_disk.push(Vec::new());
             continue;
         }
-        match names_in(dir) {
+        match names_in(dir, kind) {
             Ok((names, file_links)) => {
                 for name in file_links {
                     links.push(dir.join(&name));
@@ -289,7 +305,7 @@ pub fn read_beside(
             .flatten()
             .filter(|object| object.kind == "tree");
         let held = tree
-            .map(|tree| tree_names(&tree))
+            .map(|tree| tree_names(&tree, kind))
             .transpose()?
             .unwrap_or_default();
         let mut folder: Vec<File> = Vec::new();
@@ -407,10 +423,10 @@ fn unborn(
         .collect()
 }
 
-/// The node file names of the folder `dir`, sorted, and apart those that
-/// are links; none when there is no such folder, and why when it cannot be
-/// listed.
-fn names_in(dir: &Path) -> std::result::Result<(Vec<String>, Vec<String>), String> {
+/// The file names of the folder `dir` that `kind` accepts, sorted, and apart
+/// those that are links; none when there is no such folder, and why when it
+/// cannot be listed.
+fn names_in(dir: &Path, kind: Kind) -> std::result::Result<(Vec<String>, Vec<String>), String> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -425,14 +441,14 @@ fn names_in(dir: &Path) -> std::result::Result<(Vec<String>, Vec<String>), Strin
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if !node_name(&name) {
+        if !kind.accepts(&name) {
             continue;
         }
         // What the entry itself is: a link is never followed.
-        let kind = entry.file_type().map_err(|error| error.to_string())?;
-        if kind.is_symlink() {
+        let file_type = entry.file_type().map_err(|error| error.to_string())?;
+        if file_type.is_symlink() {
             links.push(name);
-        } else if kind.is_file() {
+        } else if file_type.is_file() {
             names.push(name);
         }
     }
@@ -448,13 +464,37 @@ pub fn node_name(name: &str) -> bool {
     name.ends_with(".md") && !name.starts_with('.') && !name.contains('\n')
 }
 
-/// The node file names a tree object holds: each blob entry (a file, plain
-/// or executable) whose name can be a node's.
-fn tree_names(tree: &Object) -> Result<Vec<String>> {
+/// Whether `name` can be an envelope's file name: a `*.json` whose name does
+/// not begin with a dot. An envelope's name is its id
+/// ([`crate::envelope::file_name`]).
+pub fn envelope_name(name: &str) -> bool {
+    name.ends_with(".json") && !name.starts_with('.') && !name.contains('\n')
+}
+
+/// Which files of a folder a read takes: the node files, or the decision
+/// envelopes (CL-02-O O-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Node,
+    Envelope,
+}
+
+impl Kind {
+    fn accepts(self, name: &str) -> bool {
+        match self {
+            Kind::Node => node_name(name),
+            Kind::Envelope => envelope_name(name),
+        }
+    }
+}
+
+/// The file names a tree object holds that `kind` accepts: each blob entry
+/// (a file, plain or executable) whose name qualifies.
+fn tree_names(tree: &Object, kind: Kind) -> Result<Vec<String>> {
     Ok(
         tree_entries(tree, |mode| matches!(mode, "100644" | "100755"))?
             .into_iter()
-            .filter(|name| node_name(name))
+            .filter(|name| kind.accepts(name))
             .collect(),
     )
 }
@@ -571,12 +611,16 @@ mod tests {
             bytes,
             id_len: 20,
         };
-        assert_eq!(tree_names(&tree).unwrap(), ["a.md", "b.md"]);
+        assert_eq!(tree_names(&tree, Kind::Node).unwrap(), ["a.md", "b.md"]);
+        assert_eq!(
+            tree_names(&tree, Kind::Envelope).unwrap(),
+            Vec::<String>::new()
+        );
         let cut = Object {
             bytes: tree.bytes[..tree.bytes.len() - 3].to_vec(),
             ..tree
         };
-        assert!(tree_names(&cut).is_err());
+        assert!(tree_names(&cut, Kind::Node).is_err());
     }
 
     #[test]

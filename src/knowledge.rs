@@ -181,6 +181,21 @@ pub fn accepted_dir(lessons: &Path, repo: &Path) -> PathBuf {
     lessons.join(encode_repo(&clone_key(repo)))
 }
 
+/// Where the decision envelopes of `scope` live in the home (CL-02-O O-1,
+/// ratified 2026-12-28): `decisions/<scope>/`, and for repo knowledge
+/// `decisions/repo/<clone-key>/`, the clone key encoded as [`accepted_dir`]
+/// encodes it — mirroring where proposals wait ([`Dirs::proposal_dir`]).
+/// The clone key stays in the path, never in the envelope's contents (X-6).
+pub fn decision_dir(home: &Path, scope: Scope, repo: Option<&Path>) -> Result<PathBuf> {
+    let dir = home.join("decisions").join(scope.name());
+    Ok(match scope {
+        Scope::Repo => dir.join(encode_repo(&clone_key(
+            repo.context("a repo decision needs the repository it belongs to")?,
+        ))),
+        _ => dir,
+    })
+}
+
 /// A repository path as one directory name: `/a/b` → `a%2Fb` (and `%` → `%25`).
 fn encode_repo(repo: &Path) -> String {
     repo.to_string_lossy()
@@ -2341,6 +2356,124 @@ fn decidable(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
     Ok(loaded)
 }
 
+/// The head envelope ids of the subject `node_id` of `scope` in `folder`, as
+/// the home's HEAD holds them: the ids no other envelope of the same subject
+/// names in its `previous` ([`crate::envelope::heads_for`]). What HEAD holds
+/// is what is delivered, so an uncommitted hand-made file is not linked
+/// forward; a corrupt envelope is not linked either — the projector
+/// quarantines it (O-8) — and sibling heads are all returned, so a new
+/// decision merges them rather than picking a winner (ARC-005). One
+/// `git cat-file --batch` process; a home with no history yet holds none.
+fn head_heads(home: &Path, folder: &Path, node_id: &str, scope: Scope) -> Result<Vec<String>> {
+    let snapshot = history::read_kind(
+        Repository(home),
+        &[folder.to_path_buf()],
+        history::Kind::Envelope,
+    )?;
+    let subject = format!("knowledge-node:{}:{}", scope.name(), node_id);
+    let mut seen = Vec::new();
+    for file in &snapshot.files {
+        let Some(head) = &file.head else {
+            continue;
+        };
+        if let Ok(value) = crate::envelope::verify(head, crate::envelope::DECISION_SCHEMA) {
+            if let Some(envelope) = crate::envelope::seen(&value) {
+                seen.push(envelope);
+            }
+        }
+    }
+    Ok(crate::envelope::heads_for(&seen, &subject))
+}
+
+/// Publish an envelope without replacing an existing destination: the store
+/// is content-addressed (the file name is the content identity), so an
+/// existing file of the same name must hold the same bytes — a different one
+/// is refused, never clobbered, and quarantine never rewrites history.
+fn publish_envelope(dirs: &Dirs, path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Read as _;
+    let (parent, name) = open_parent(dirs, path, true)?;
+    if crate::nofollow::publish_in(
+        &parent,
+        &name,
+        path,
+        bytes,
+        false,
+        crate::nofollow::PublishMode::FromDestination,
+    )? {
+        return Ok(());
+    }
+    let existing = match parent.read_at(&name) {
+        Ok(Some(mut handle)) => {
+            let mut existing = Vec::new();
+            handle
+                .read_to_end(&mut existing)
+                .with_context(|| format!("cannot read {}", path.display()))?;
+            existing
+        }
+        _ => {
+            return Err(NotDone(format!(
+                "nothing is decided: {} changed while it was being written",
+                path.display()
+            ))
+            .into())
+        }
+    };
+    if existing == bytes {
+        Ok(())
+    } else {
+        Err(NotDone(format!(
+            "nothing is decided: {} holds bytes that are not its name's content identity",
+            path.display()
+        ))
+        .into())
+    }
+}
+
+/// Write the decision's envelope (CL-02-O O-1) and return its path, for the
+/// caller to add to the outcome's `committed`: the envelope is committed in
+/// the same `home::commit --only` list as the node write — omitting it would
+/// silently exclude it from the home's history. (It goes into `committed`
+/// directly, as a removal of a home-held file does, so the decision's said
+/// output is unchanged.) `None` when the decision changed nothing in the
+/// home: a rejected proposal that never lived there leaves no knowledge to
+/// record (O-2). The envelope carries safe identifiers only (X-6) — no
+/// absolute paths, no raw text, no machine names — and links the current
+/// heads of its subject forward, inside the hashed bytes (OQ-3).
+fn record_decision(dirs: &Dirs, action: &str, outcome: &Outcome) -> Result<Option<PathBuf>> {
+    let touches_home = outcome
+        .written
+        .iter()
+        .chain(&outcome.removed)
+        .any(|path| path.starts_with(&dirs.home));
+    if !touches_home {
+        return Ok(None);
+    }
+    let Some(decided) = &outcome.decided else {
+        return Ok(None);
+    };
+    let dir = decision_dir(&dirs.home, decided.scope, outcome.repo.as_deref())?;
+    let previous = head_heads(&dirs.home, &dir, &decided.node.id, decided.scope)?;
+    let now = crate::envelope::now_rfc3339();
+    let (value, bytes) = crate::envelope::decision_envelope(&crate::envelope::Decision {
+        action,
+        node: &decided.node,
+        scope: decided.scope,
+        previous,
+        observed_at: &now,
+        recorded_at: &now,
+    })
+    .map_err(|why| anyhow::anyhow!("the decision envelope could not be built: {why}"))?;
+    let id = value
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .context("the decision envelope has no id")?
+        .to_owned();
+    let path = dir.join(crate::envelope::file_name(&id));
+    refuse_links(dirs, [path.as_path()])?;
+    publish_envelope(dirs, &path, &bytes)?;
+    Ok(Some(path))
+}
+
 /// Make a pending node current, as of `today`. Nodes it supersedes become
 /// `superseded` in the same step; if the result would not hold, nothing changes.
 pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
@@ -2463,6 +2596,9 @@ pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
         scope: pending.scope,
         node,
     });
+    if let Some(envelope) = record_decision(dirs, "accept", &outcome)? {
+        outcome.committed.push(envelope);
+    }
     Ok(outcome.record(dirs))
 }
 
@@ -2498,16 +2634,21 @@ pub fn reject(dirs: &Dirs, which: Which) -> Result<Outcome> {
             }
         }
     }
+    if let Some(envelope) = record_decision(dirs, "reject", &outcome)? {
+        outcome.committed.push(envelope);
+    }
     Ok(outcome.record(dirs))
 }
 
 /// Change one current node in place: retire it, or re-confirm it as of
 /// today. `retiring` may also retire a superseded node that nothing replaces
-/// now, its every successor retired ([`ends_in_nothing`]).
+/// now, its every successor retired ([`ends_in_nothing`]). `action` names the
+/// decision for its envelope (`retire` or `confirm`).
 fn amend(
     dirs: &Dirs,
     id: &str,
     retiring: bool,
+    action: &str,
     change: impl FnOnce(&mut Node) -> Result<()>,
 ) -> Result<Outcome> {
     let loaded = decidable(dirs, false)?;
@@ -2531,7 +2672,7 @@ fn amend(
     // A file deleted by hand is written back, as decided; missing
     // directories are created in the no-follow walk itself.
     write_atomic(dirs, &path, &fk::to_text(&node))?;
-    Ok(Outcome {
+    let mut outcome = Outcome {
         written: vec![path],
         repo,
         decided: Some(Located {
@@ -2539,8 +2680,11 @@ fn amend(
             node,
         }),
         ..Outcome::default()
+    };
+    if let Some(envelope) = record_decision(dirs, action, &outcome)? {
+        outcome.committed.push(envelope);
     }
-    .record(dirs))
+    Ok(outcome.record(dirs))
 }
 
 /// Knowledge that no longer applies and has no successor. Kept, never deleted.
@@ -2548,7 +2692,7 @@ pub fn retire(dirs: &Dirs, id: &str, why: &str, today: Date) -> Result<Outcome> 
     if why.trim().is_empty() {
         bail!("say why it no longer applies: retired knowledge keeps its why");
     }
-    amend(dirs, id, true, |node| {
+    amend(dirs, id, true, "retire", |node| {
         node.status = Status::Retired;
         node.origin
             .push(format!("{today}: retired: {}", why.trim()));
@@ -2558,7 +2702,7 @@ pub fn retire(dirs: &Dirs, id: &str, why: &str, today: Date) -> Result<Outcome> 
 
 /// A person re-confirms that a node still holds.
 pub fn confirm(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
-    amend(dirs, id, false, |node| {
+    amend(dirs, id, false, "confirm", |node| {
         node.as_of = today;
         Ok(())
     })
@@ -2645,6 +2789,49 @@ mod tests {
 
         fn confirm(&self, id: &str, today: Date) -> Result<Outcome> {
             confirm(&self.dirs, id, today).map(|outcome| self.commit(outcome))
+        }
+
+        /// The outcome's committed paths apart from its decision envelope:
+        /// the node files the decision changed. The envelope rides in the
+        /// same commit (O-1) and is asserted by [`Sandbox::envelope`].
+        fn node_committed(&self, outcome: &Outcome) -> Vec<PathBuf> {
+            let decisions = self.dirs.home.join("decisions");
+            outcome
+                .committed
+                .iter()
+                .filter(|path| !path.starts_with(&decisions))
+                .cloned()
+                .collect()
+        }
+
+        /// The outcome's decision envelope: exactly one path under
+        /// `decisions/` when the decision changed the home, none otherwise
+        /// (O-2), with its verified value. The file's bytes verify against
+        /// its name's content identity, and the path is that identity
+        /// (content-addressed).
+        fn envelope(&self, outcome: &Outcome) -> Option<(PathBuf, serde_json::Value)> {
+            let decisions = self.dirs.home.join("decisions");
+            let envelopes: Vec<PathBuf> = outcome
+                .committed
+                .iter()
+                .filter(|path| path.starts_with(&decisions))
+                .cloned()
+                .collect();
+            assert!(
+                envelopes.len() <= 1,
+                "one decision writes one envelope: {envelopes:?}"
+            );
+            let path = envelopes.into_iter().next()?;
+            let bytes = std::fs::read(&path).unwrap();
+            let value = crate::envelope::verify(&bytes, crate::envelope::DECISION_SCHEMA)
+                .unwrap_or_else(|why| panic!("{} does not verify: {why}", path.display()));
+            let id = value["id"].as_str().unwrap();
+            assert_eq!(
+                path.file_name().unwrap().to_string_lossy(),
+                crate::envelope::file_name(id),
+                "the file is named by its content identity"
+            );
+            Some((path, value))
         }
 
         fn proposal(&self, scope: Scope, id: &str) -> Proposal {
@@ -3156,12 +3343,18 @@ mod tests {
         // then put back to the hand's text, both outcomes the same.
         let edited = std::fs::read_to_string(lesson(&other, "own-there")).unwrap();
         let mut decisions = Vec::new();
+        let mut envelopes = Vec::new();
         for dirs in [&in_other, &outside] {
             let outcome = accept(dirs, Which::Id("own-there"), today).unwrap();
+            envelopes.push(
+                sandbox
+                    .envelope(&outcome)
+                    .expect("the accept wrote its decision envelope (O-1)"),
+            );
             decisions.push((
                 outcome.written.clone(),
                 outcome.removed.clone(),
-                outcome.committed.clone(),
+                sandbox.node_committed(&outcome),
                 outcome.repo.clone(),
                 outcome.decided.clone(),
                 decision_message("accept", "own-there", &outcome, None),
@@ -3171,6 +3364,11 @@ mod tests {
         }
         assert_eq!(decisions[0], decisions[1]);
         assert_eq!(decisions[1].2, [lesson(&other, "own-there")]);
+        // Both wrote the same envelope for the same subject; their ids may
+        // differ by the recording second, which sits inside the hashed bytes
+        // (OQ-3), so the content apart from the timestamps is compared.
+        assert_eq!(envelopes[0].1["subject"], envelopes[1].1["subject"]);
+        assert_eq!(envelopes[0].1["payload"], envelopes[1].1["payload"]);
         let checkout = |repo: &Path| clone_checkout(&clone_key(repo)).display().to_string();
         assert!(
             decisions[1]
@@ -3188,7 +3386,11 @@ mod tests {
             assert!(format!("{error:#}").contains(&checkout(repo)), "{error:#}");
         }
         let taken = sandbox.commit(accept(&in_other, Which::Id("same"), today).unwrap());
-        assert_eq!(taken.committed, [lesson(&other, "same")]);
+        assert_eq!(sandbox.node_committed(&taken), [lesson(&other, "same")]);
+        assert!(
+            sandbox.envelope(&taken).is_some(),
+            "the accept wrote its decision envelope (O-1)"
+        );
         // Review decides the very file it shows.
         let (waiting, _) = pending(&outside, &load_everywhere(&outside).unwrap()).unwrap();
         let shown = waiting
@@ -3196,7 +3398,11 @@ mod tests {
             .find(|p| p.path == lesson(&here, "same"))
             .unwrap();
         let undone = sandbox.commit(reject(&outside, Which::Shown(shown)).unwrap());
-        assert_eq!(undone.committed, [lesson(&here, "same")]);
+        assert_eq!(sandbox.node_committed(&undone), [lesson(&here, "same")]);
+        assert!(
+            sandbox.envelope(&undone).is_some(),
+            "the reject wrote its decision envelope (O-1)"
+        );
         // Both were accepted alike: what the history holds of the one here
         // is the other's text as it was decided.
         assert_eq!(
@@ -3458,9 +3664,11 @@ mod tests {
             .all(|p| matches!(p.edit, Some((Change::Changed, Some(_))))));
 
         let taken = sandbox.accept("to-take", date("2026-10-01")).unwrap();
-        assert_eq!(taken.committed, [file("to-take")]);
+        assert_eq!(sandbox.node_committed(&taken), [file("to-take")]);
+        assert!(sandbox.envelope(&taken).is_some());
         let undone = sandbox.reject("to-undo").unwrap();
-        assert_eq!(undone.committed, [file("to-undo")]);
+        assert_eq!(sandbox.node_committed(&undone), [file("to-undo")]);
+        assert!(sandbox.envelope(&undone).is_some());
         assert_eq!(std::fs::read_to_string(file("to-undo")).unwrap(), decided);
         let loaded = load(&sandbox.dirs).unwrap();
         assert!(loaded.unreviewed.is_empty(), "{:?}", loaded.unreviewed);
@@ -3490,7 +3698,14 @@ mod tests {
         let outcome = sandbox
             .retire("gone", "no longer", date("2026-09-25"))
             .unwrap();
-        assert_eq!(outcome.committed, std::slice::from_ref(&file));
+        assert_eq!(
+            sandbox.node_committed(&outcome),
+            std::slice::from_ref(&file)
+        );
+        assert!(
+            sandbox.envelope(&outcome).is_some(),
+            "the retire wrote its decision envelope (O-1)"
+        );
         let loaded = load(&sandbox.dirs).unwrap();
         assert_eq!(loaded.get("gone").unwrap().node.status, Status::Retired);
         assert!(loaded.unreviewed.is_empty());
@@ -3603,7 +3818,16 @@ mod tests {
         assert_eq!(loaded.get("old-way").unwrap().node.status, Status::Current);
 
         let outcome = sandbox.accept("new-way", date("2026-09-25")).unwrap();
-        assert_eq!(outcome.committed.len(), 2, "{:?}", outcome.committed);
+        assert_eq!(
+            sandbox.node_committed(&outcome).len(),
+            2,
+            "{:?}",
+            outcome.committed
+        );
+        assert!(
+            sandbox.envelope(&outcome).is_some(),
+            "the accept wrote its decision envelope (O-1)"
+        );
         let loaded = load(&sandbox.dirs).unwrap();
         assert!(loaded.unreviewed.is_empty(), "{:?}", loaded.unreviewed);
         assert_eq!(
@@ -3711,7 +3935,14 @@ mod tests {
         let (waiting, _) = pending(&sandbox.dirs, &loaded).unwrap();
         assert_eq!(waiting.len(), 1, "it still waits");
         let outcome = sandbox.reject("waiting").unwrap();
-        assert_eq!(outcome.committed, std::slice::from_ref(&file));
+        assert_eq!(
+            sandbox.node_committed(&outcome),
+            std::slice::from_ref(&file)
+        );
+        assert!(
+            sandbox.envelope(&outcome).is_some(),
+            "the reject wrote its decision envelope (O-1)"
+        );
         let loaded = load(&sandbox.dirs).unwrap();
         assert!(loaded.nodes.is_empty() && loaded.unreviewed.is_empty());
     }
@@ -4326,8 +4557,18 @@ mod tests {
         sandbox.propose(proposal).unwrap();
         let accepted = sandbox.accept("code-is-rust", date("2026-10-27")).unwrap();
         assert_eq!(
-            accepted.committed,
+            sandbox.node_committed(&accepted),
             [sandbox.dirs.mine.join("code-is-rust.md")]
+        );
+        let (_, accept_value) = sandbox
+            .envelope(&accepted)
+            .expect("the accept wrote its decision envelope (O-1)");
+        assert_eq!(accept_value["payload"]["action"], "accept");
+        assert_eq!(accept_value["subject"]["id"], "code-is-rust");
+        assert_eq!(accept_value["subject"]["scope"], "mine");
+        assert!(
+            accept_value.get("previous").is_none(),
+            "the first decision of a subject has no previous"
         );
         assert_eq!(
             decision_message("accept", "code-is-rust", &accepted, None),
@@ -4342,6 +4583,16 @@ mod tests {
                 date("2026-10-28"),
             )
             .unwrap();
+        // The retire's envelope links the accept's envelope forward: previous
+        // sits inside the hashed bytes (OQ-3), and the chain is one head.
+        let (_, retire_value) = sandbox
+            .envelope(&retired)
+            .expect("the retire wrote its decision envelope (O-1)");
+        assert_eq!(retire_value["payload"]["action"], "retire");
+        assert_eq!(
+            retire_value["previous"],
+            serde_json::json!([accept_value["id"].as_str().unwrap()])
+        );
         assert_eq!(
             decision_message(
                 "retire",
@@ -4368,9 +4619,18 @@ mod tests {
         let shared = sandbox.accept("team", date("2026-10-27")).unwrap();
         let root = sandbox.dirs.repo_root.clone().unwrap();
         assert_eq!(
-            shared.committed,
+            sandbox.node_committed(&shared),
             [accepted_dir(&sandbox.dirs.lessons, &root).join("team.md")],
             "a repository's knowledge is kept in the home, and committed there"
+        );
+        let (repo_envelope, repo_value) = sandbox
+            .envelope(&shared)
+            .expect("the repo accept wrote its decision envelope (O-1)");
+        assert_eq!(repo_value["subject"]["scope"], "repo");
+        assert!(
+            repo_envelope.starts_with(sandbox.dirs.home.join("decisions/repo")),
+            "a repo decision's envelope lives under decisions/repo/<clone-key>/: {}",
+            repo_envelope.display()
         );
         assert_eq!(
             decision_message("accept", "team", &shared, None),
@@ -4432,8 +4692,13 @@ mod tests {
         let outcome = sandbox.reject("shared-x").unwrap();
         assert_eq!(outcome.removed, vec![repo_dir.join("shared-x.md")]);
         assert_eq!(
-            outcome.committed, outcome.removed,
+            sandbox.node_committed(&outcome),
+            outcome.removed,
             "the history held it: its removal is committed"
+        );
+        assert!(
+            sandbox.envelope(&outcome).is_some(),
+            "the reject wrote its decision envelope (O-1)"
         );
         assert!(mine_file.is_file(), "the current knowledge is untouched");
         assert!(load(&sandbox.dirs).unwrap().unreviewed.is_empty());
