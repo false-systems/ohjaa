@@ -2292,6 +2292,56 @@ fn brief_write_refuses_a_link_pointing_at_the_other_repositorys_parent() {
     fixture.cleanup();
 }
 
+/// Review round 3 (look): an external link into a repository subdirectory
+/// hid the repository from the lexical ancestor walk, so a planted link
+/// inside that subdirectory was classified as system zone and redirected
+/// publication into another repository. The real-location classification
+/// removed, this test goes red by writing into repo B.
+#[cfg(unix)]
+#[test]
+fn brief_write_refuses_a_planted_link_reached_through_an_external_link() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-external-link");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let sub = repo_a.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let victim = repo_b.join("AGENTS.md");
+    let original = b"# Repo B\r\nKeep every handwritten byte.\r\n";
+    fs::write(&victim, original).unwrap();
+    // An external link into A's subdirectory, and a planted link inside
+    // that subdirectory pointing at the folder repo B lives in.
+    let external = fixture.dir.join("external");
+    std::os::unix::fs::symlink(&sub, &external).unwrap();
+    let planted = sub.join("planted");
+    std::os::unix::fs::symlink(&fixture.dir, &planted).unwrap();
+    let target = external.join("planted").join("repo-b").join("AGENTS.md");
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("left unchanged"),
+        "the refusal is visible: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&victim).unwrap(),
+        original,
+        "repo B is untouched through the planted link inside A: {stdout}{stderr}"
+    );
+    fixture.cleanup();
+}
+
 #[test]
 fn check_counts_an_unreadable_proposal_as_an_error() {
     if !git_available() {

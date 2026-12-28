@@ -457,10 +457,13 @@ ohjaa brief --write notes/AGENTS.md  # write the knowledge as a block into a fil
   check cannot see where the system resolves it once missing directories are
   created. Every component on the way from the repository root to the target
   is checked for links, so a planted intermediate link below the root is
-  refused rather than followed; links above the root are the system zone
-  (macOS's /var, /tmp) and are resolved, and git must name the same
-  repository the walk found, so a link that redirects the target into another
-  repository makes the two disagree and is refused (review round 1).
+  refused rather than followed; a link the target is reached through is
+  refused when it lies inside a repository, checked at its real location
+  as well as lexically, so an external link into a repository cannot hide
+  a planted link inside it (review rounds 1–3). Links above the root are
+  the system zone (macOS's /var, /tmp) and are resolved, and git must name
+  the same repository the walk found, so a link that redirects the target
+  into another repository makes the two disagree and is refused.
 - The write replaces only ohjaa's owned block and preserves every handwritten
   byte outside it in the non-racing case. The target read uses a no-follow
   open of its final component. With a stable parent directory, publication

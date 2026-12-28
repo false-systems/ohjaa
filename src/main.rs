@@ -399,23 +399,40 @@ fn brief_target_error(file: &Path, why: impl std::fmt::Display) -> anyhow::Error
     .into()
 }
 
-/// Whether `link` lies inside a repository: some lexical ancestor of it
-/// begins one (.git, a directory or a worktree's gitfile). The ancestor
-/// checks may themselves cross links above `link`; that only affects the
-/// classification of nested-link setups, and the git agreement check in
-/// `brief_target` still applies.
+/// Whether `link` lies inside a repository: some ancestor of it begins
+/// one (.git, a directory or a worktree's gitfile), checked both
+/// lexically and at the link's real location — its parent directory
+/// resolved — because the link itself may be reached through another
+/// link (review round 3, look: an external link into a repository
+/// subdirectory hid the repository from the lexical walk, and a planted
+/// link inside it was classified as system zone). The ancestor checks
+/// may themselves cross links; that only affects the classification of
+/// nested-link setups, and the git agreement check in `brief_target`
+/// still applies.
 fn inside_repository(link: &Path) -> bool {
-    let mut at = link.parent();
-    while let Some(dir) = at {
-        if dir.as_os_str().is_empty() {
-            break;
+    fn ancestor_begins_repository(mut at: Option<&Path>) -> bool {
+        while let Some(dir) = at {
+            if dir.as_os_str().is_empty() {
+                break;
+            }
+            if let Ok(meta) = std::fs::symlink_metadata(dir.join(".git")) {
+                if !meta.file_type().is_symlink() {
+                    return true;
+                }
+            }
+            at = dir.parent();
         }
-        if let Ok(meta) = std::fs::symlink_metadata(dir.join(".git")) {
-            if !meta.file_type().is_symlink() {
+        false
+    }
+    if ancestor_begins_repository(link.parent()) {
+        return true;
+    }
+    if let Some(parent) = link.parent() {
+        if let Ok(real) = std::fs::canonicalize(parent) {
+            if ancestor_begins_repository(Some(real.as_path())) {
                 return true;
             }
         }
-        at = dir.parent();
     }
     false
 }
