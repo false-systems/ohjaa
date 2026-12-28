@@ -331,23 +331,13 @@ fn remove_made_folders(file: &Path, made: &Path) {
 /// Write `contents`, or remove the file when it is empty and `remove_empty`.
 fn write_or_remove(path: &Path, contents: &str, remove_empty: bool) -> Result<()> {
     if remove_empty && contents.is_empty() {
-        return match std::fs::remove_file(path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                Err(error).with_context(|| format!("cannot remove {}", path.display()))
-            }
-            _ => Ok(()),
-        };
+        return home::remove_file(path);
     }
     home::write_file(path, contents, None)
 }
 
 fn remove_if_present(path: &Path) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(error).with_context(|| format!("cannot remove {}", path.display()))
-        }
-        _ => Ok(()),
-    }
+    home::remove_file(path)
 }
 
 /// A planned change: what it is (as "would …" and as done), what to record

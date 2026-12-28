@@ -19,6 +19,7 @@ mod home;
 mod instructions;
 mod knowledge;
 mod lessons;
+mod nofollow;
 mod occurrence;
 mod perimeter;
 mod process;
@@ -389,6 +390,13 @@ const DECIDE_EXIT: &str = concat!(
 struct BriefTarget {
     file: PathBuf,
     dirs: Dirs,
+    /// The repository root as resolved and agreed with git, and the
+    /// target's path below it: the anchor the write walks from.
+    root: PathBuf,
+    suffix: PathBuf,
+    /// The root's `(dev, ino)` as discovered; a root swapped before the
+    /// write is refused by the pin.
+    identity: Option<(u64, u64)>,
 }
 
 fn brief_target_error(file: &Path, why: impl std::fmt::Display) -> anyhow::Error {
@@ -583,58 +591,19 @@ fn brief_target(file: &Path) -> Result<BriefTarget> {
             "its repository as named and as git resolves it disagree, and ohjaa writes nothing through it",
         ));
     }
-    let canonical = root.join(suffix);
+    let canonical = root.join(&suffix);
     knowledge::refuse_file_links(&canonical)?;
     let dirs = Dirs::resolve(Some(&root))?;
+    // The root's identity as discovered and agreed with git, pinned for the
+    // write: a root replaced since then is not the repository ohjaa resolved.
+    let identity = nofollow::identity_of(&root);
     Ok(BriefTarget {
         file: canonical,
         dirs,
+        root,
+        suffix,
+        identity,
     })
-}
-
-fn no_follow_open_error(error: &std::io::Error) -> bool {
-    #[cfg(unix)]
-    {
-        error.raw_os_error() == Some(libc::ELOOP)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = error;
-        false
-    }
-}
-
-/// Read a briefing target with a no-follow open of its final component. A
-/// missing file is the empty starting point; a link detected by that open is
-/// a visible exit-4 refusal. Parent pathname swaps are not covered here.
-fn read_brief_target(path: &Path) -> Result<String> {
-    knowledge::refuse_file_links(path)?;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut file = match options.open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(error) if no_follow_open_error(&error) => {
-            return Err(knowledge::NotDone(format!(
-                "not writing {}: {} is a link, and ohjaa writes nothing through it",
-                path.display(),
-                path.display()
-            ))
-            .into());
-        }
-        Err(error) => {
-            return Err(error).with_context(|| format!("cannot read {}", path.display()));
-        }
-    };
-    let mut text = String::new();
-    std::io::Read::read_to_string(&mut file, &mut text)
-        .with_context(|| format!("cannot read {}", path.display()))?;
-    Ok(text)
 }
 
 /// The root of the working copy the command runs in, from its layout: git
@@ -1034,7 +1003,13 @@ fn cmd_brief(
             // D-19: the target names its own repository. In particular, a
             // command launched in A and pointed into B delivers B's knowledge,
             // never A's, and a target outside every repository is refused.
-            let BriefTarget { file, dirs } = brief_target(file)?;
+            let BriefTarget {
+                file,
+                dirs,
+                root,
+                suffix,
+                identity,
+            } = brief_target(file)?;
             let briefed =
                 knowledge_briefing_for(&dirs, &[Scope::Repo], None, false).map_err(|error| {
                     brief_target_error(
@@ -1060,14 +1035,37 @@ fn cmd_brief(
             } else {
                 knowledge
             };
-            let existing = read_brief_target(&file)?;
+            // The write is anchored at the root brief_target resolved and
+            // git agreed with, pinned to the identity discovered then: a
+            // root swapped since is refused. Below the root no link is
+            // followed at any component, at open time; missing directories
+            // are created in the walk itself; and once the parent is held by
+            // descriptor, no pathname swap can redirect the read or the
+            // publish.
+            let anchor = nofollow::Anchor {
+                path: root,
+                identity,
+            }
+            .open()
+            .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
+            let (parent, name) = anchor
+                .walk_to_parent(&suffix, true)
+                .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
+            let existing = match parent
+                .read_at(&name)
+                .map_err(|error| brief_target_error(&file, format!("{error:#}")))?
+            {
+                Some(mut handle) => {
+                    let mut text = String::new();
+                    std::io::Read::read_to_string(&mut handle, &mut text)
+                        .with_context(|| format!("cannot read {}", file.display()))?;
+                    text
+                }
+                None => String::new(),
+            };
             let updated = knowledge::write_block(&existing, &text)
                 .with_context(|| format!("not writing {}", file.display()))?;
-            if let Some(parent) = file.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("cannot create {}", parent.display()))?;
-            }
-            knowledge::write_bytes_atomic(&file, updated.as_bytes())
+            knowledge::write_bytes_atomic_in(&parent, &name, &file, updated.as_bytes())
                 .with_context(|| format!("cannot write {}", file.display()))?;
             eprintln!(
                 "ohjaa: wrote the repository's knowledge into {}",

@@ -181,9 +181,7 @@ impl Acceptance {
 
 fn parent(home: &Path, path: &Path, key: &str, accepted: &Occurrence) -> Option<Occurrence> {
     let id = proposal_id(key, path)?;
-    let path = store::directory(home, false)
-        .ok()?
-        .join(format!("{id}.json"));
+    let path = store::directory(home).ok()?.join(format!("{id}.json"));
     let meta = std::fs::symlink_metadata(&path).ok()?;
     if !meta.is_file() || meta.len() > 65536 {
         return None;

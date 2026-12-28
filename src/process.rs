@@ -205,16 +205,22 @@ impl std::error::Error for Busy {}
 /// Take the lock on `path` (made, with its folder, when missing), waiting
 /// at most `wait` while another process holds it.
 pub fn lock_file(path: &std::path::Path, wait: Duration) -> Result<FileLock> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("cannot create {}", parent.display()))?;
-    }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(path)
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    // Creating the anchor itself is pathname-based, as before; the
+    // no-follow open right after refuses a parent that is a link.
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("cannot create {}", parent.display()))?;
+    let anchor = crate::nofollow::Anchor::unpinned(parent.to_path_buf()).open()?;
+    let name = path
+        .file_name()
+        .with_context(|| format!("{} has no file name", path.display()))?;
+    // The lock file itself is opened no-follow: a link planted at its path
+    // is refused, never followed to a file two ohjaas would not share.
+    let file = anchor
+        .open_file_at(name)
         .with_context(|| format!("cannot open {}", path.display()))?;
     #[cfg(unix)]
     {

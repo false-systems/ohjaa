@@ -129,14 +129,19 @@ ohjaa review
   names the repository of a repo proposal when it is not the current one: a
   folder in it. A path in no repository, and `--repo` with `mine` or
   `machine`, are wrong usage.
-- Proposal publication uses a unique temporary file beside the destination,
-  with a no-follow open of its final component, followed by atomic no-clobber
-  publication while the parent directory remains stable. A link detected in
-  the state tree, at the old temporary name, or at the destination is named
-  and refused with exit 4; the detected link and its target are left alone.
-  Two cooperative writers for the same destination and id have one winner,
-  not a last-writer overwrite. Parent or destination pathname swaps after a
-  check are outside this guarantee; see [Pathname and cleanup limits](#pathname-and-cleanup-limits).
+- Proposal publication is anchored at the state home and walks every
+  component below it without following a link, at open time; missing
+  directories are created in the same walk. The temporary file is uniquely
+  named and opened no-follow, and the publication (atomic no-clobber hard
+  link for a new file, atomic rename for an existing regular file) is
+  dirfd-relative, so no pathname swap of any ancestor can redirect it. A link
+  detected in the state tree, at the old temporary name, at any component
+  below the anchor, or at the destination — before or during publication — is
+  named and refused with exit 4; the detected link and its target are left
+  alone. Two cooperative writers for the same destination and id have one
+  winner, not a last-writer overwrite. See
+  [Pathname and cleanup limits](#pathname-and-cleanup-limits) for what remains
+  pathname-based.
 - `ohjaa review` lists, beside the proposals, each node file the home's
   history does not hold as it is: accepting it makes it what agents get
   (current as of today, unless the file retires the node), and rejecting it
@@ -317,11 +322,10 @@ detected link is offered for a decision. A detected `brief --write`
 destination or temporary link is refused before publication, without
 replacing that detected link or changing its target.
 
-These are point-in-time, path-based checks for planted links and cooperative
-operations, **not comprehensive no-follow protection**. A same-UID racer can
-swap a parent or destination after a check and before a later pathname
-operation. See [Pathname and cleanup limits](#pathname-and-cleanup-limits)
-for the reproduced case and the remaining destination and cleanup races.
+Every write and remove below the home or state anchor is component-wise
+no-follow and dirfd-relative (see [Pathname and cleanup limits](#pathname-and-cleanup-limits));
+the detections above remain as defense in depth and for the read paths, which
+stay pathname-based.
 
 A home whose `.git` is a file (a worktree) keeps the lock in the folder that
 file names. A linked worktree keeps the allowlist there too, as
@@ -466,50 +470,77 @@ ohjaa brief --write notes/AGENTS.md  # write the knowledge as a block into a fil
   the same repository the walk found, so a link that redirects the target
   into another repository makes the two disagree and is refused.
 - The write replaces only ohjaa's owned block and preserves every handwritten
-  byte outside it in the non-racing case. The target read uses a no-follow
-  open of its final component. With a stable parent directory, publication
-  uses a unique same-directory temporary file opened no-follow, then atomic
-  no-clobber publication for a new file or atomic rename for an existing
-  regular file. A temporary or destination link detected before publication
-  is refused with exit 4. These checks do not prevent a parent swap or a
-  destination symlink installed after the final check; see
+  byte outside it in the non-racing case. The write is anchored at the
+  repository root the walk found and git agreed with, pinned to that
+  directory's identity as discovered: a root replaced before the write is
+  refused with exit 4. Below the root, every component is opened without
+  following a link, at open time, and missing directories are created in the
+  same walk; the target read and the publication both go through the held
+  parent directory, so no pathname swap of any ancestor can redirect either.
+  Publication uses a unique same-directory temporary file opened no-follow,
+  then atomic no-clobber publication for a new file or atomic rename for an
+  existing regular file. A temporary or destination link — detected before
+  publication or installed while the temporary file was being written — is
+  refused with exit 4 and left alone; see
   [Pathname and cleanup limits](#pathname-and-cleanup-limits).
 - No keyword matcher drops a decision.
 
 ### Pathname and cleanup limits
 
-The guards above cover detected, planted links and cooperative concurrency;
-they are not a guarantee against every same-UID pathname racer. Independent
-review reproduced a parent swap in 9 runs: changing a brief target's parent
+WP-01's guards were point-in-time pathname checks, and independent review
+reproduced a parent swap against them: changing a brief target's parent
 between a real directory and a symlink to an outside directory won the
-guard/publication window, the outside directory received the full 528-byte
-knowledge block, and `brief --write` exited 0. The reported mechanism is the
-point-in-time canonical/containment checks, the briefing interval,
-`create_dir_all`, final-component-only checks, and `rename`/`hard_link`
-through the swapped parent. The racer needs same-UID parent write access and
-could write the victim directly, so this is not a privilege-boundary crossing;
-it nevertheless makes absolute no-write-through-link wording false.
+guard/publication window and the outside directory received the knowledge
+block. The component-wise no-follow rewrite (#142) closes that class
+structurally for every write and remove:
 
-A destination symlink installed after the final check can be replaced by
-`rename` (its target is not written). `TempCleanup` and explicit cleanup use
-path-based `remove_file`, without inode verification. After `hard_link`
-succeeds, a cleanup `remove_file` failure currently returns `Err` even though
-the destination is already visible; there is no distinct
-published-with-cleanup-warning result yet.
+- Every write is anchored at a trusted root — the config home, the state
+  home, or a repository root resolved and agreed with git earlier in the same
+  run — and every component below the anchor is opened with
+  `openat(O_NOFOLLOW|O_DIRECTORY)`: a link at any component is refused at open
+  time, not by inspection, and missing directories are created with `mkdirat`
+  in the same walk.
+- Once the parent directory is held by descriptor, the temporary file, the
+  destination checks, the publish (`renameat`/`linkat`) and the cleanup
+  (`unlinkat`) are all dirfd-relative: no pathname swap of any ancestor can
+  redirect them. A destination link installed while the temporary file was
+  being written is refused and preserved, never replaced.
+- A repository anchor replaced after discovery — even by a real directory,
+  which `O_NOFOLLOW` alone would not catch — is refused by a dev+ino pin
+  verified when the anchor is opened.
 
-Component-wise `openat`/`renameat`, or Linux `openat2` with `RESOLVE_BENEATH`,
-is a separate **D-15 owner choice**; WP-01 does not commission that rewrite.
-Changing post-publication error semantics also needs an owner gate. The
-compatible proposal is to report the destination as published and emit an
-explicit cleanup warning or distinct partial result, never a generic error
-implying that no write occurred.
+What remains pathname-based, by design:
+
+- Components **above** an anchor resolve by pathname. For ohjaa's own homes
+  that is the person's own config and state directories; for a repository
+  anchor it is the root's own prefix. This is the same-UID boundary WP-01
+  accepted: the racer needs write access to those directories and could write
+  the victim directly, so it is not a privilege-boundary crossing.
+- Creating an anchor itself (a first-run home, a lock's folder) is
+  pathname-based; the no-follow open immediately after still refuses an
+  anchor that is a link.
+- Read paths (node and proposal reads, instruction and lesson discovery, the
+  occurrence prune's directory listing) keep WP-01's point-in-time
+  classification; the prune's removals go through the held directory.
+- The home's git history runs git, which resolves pathnames its own way.
+- Off unix there is no `O_NOFOLLOW` in std; those builds keep the pathname
+  behavior. (The Windows target did not compile at WP-01's merge either —
+  `history.rs` uses `std::os::unix` unconditionally — so this changes no
+  supported platform.)
+
+After `linkat` succeeds, a cleanup `unlinkat` failure can still be returned
+even though the destination is already visible; there is no distinct
+published-with-cleanup-warning result yet. Changing that post-publication
+error semantics needs an owner gate; the compatible proposal is to report the
+destination as published and emit an explicit cleanup warning, never a generic
+error implying that no write occurred.
 
 Two smaller disposition items remain visible. An outside-parent link can be
 reported as “repository cannot be determined” instead of naming the link,
 because repository resolution precedes parent canonicalization. By-id
 decisions fail closed with exit 4 when proposal links make coverage
 ambiguous, including when a link is not proven to hold the requested id.
-These are diagnostic and availability limits, not expanded WP-01 behavior.
+These are diagnostic and availability limits, not expanded behavior.
 
 ### The budget
 
