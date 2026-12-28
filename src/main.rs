@@ -149,9 +149,9 @@ enum Cmd {
         agent: Option<String>,
         /// Write the target repository's knowledge as a generated block into
         /// this file (repeatable), keeping handwritten bytes outside the block
-        /// in the non-racing case. Outside targets, incomplete coverage and
-        /// detected links are exit 4 before publication; pathname-race limits
-        /// are documented in docs/reference.md.
+        /// in the non-racing case. Outside targets, incomplete coverage, a
+        /// path naming `..` and detected links are exit 4 before publication;
+        /// pathname-race limits are documented in docs/reference.md.
         #[arg(long, value_name = "FILE")]
         write: Vec<PathBuf>,
     },
@@ -399,75 +399,112 @@ fn brief_target_error(file: &Path, why: impl std::fmt::Display) -> anyhow::Error
     .into()
 }
 
-/// Resolve a target's parent without following its final component. This
-/// gives a canonical path for the repository containment check on platforms
-/// whose temporary or home paths themselves contain links (macOS's /var, for
-/// example). A link detected in the parent is refused; a later parent swap is
-/// outside this point-in-time check.
-fn canonical_target(path: &Path) -> Result<PathBuf> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .with_context(|| format!("{} has no directory", path.display()))?;
-    let mut ancestor = parent;
-    loop {
-        match std::fs::symlink_metadata(ancestor) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(knowledge::NotDone(format!(
-                    "not writing {}: {} is a link, and ohjaa writes nothing through it",
-                    path.display(),
-                    ancestor.display()
-                ))
-                .into());
-            }
-            Ok(meta) if meta.is_dir() => break,
-            Ok(_) => bail!("{} is not a directory", ancestor.display()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                ancestor = ancestor.parent().with_context(|| {
-                    format!("cannot find an existing parent of {}", path.display())
-                })?;
-            }
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("cannot inspect {}", ancestor.display()));
-            }
-        }
-    }
-    let relative = path
-        .strip_prefix(ancestor)
-        .with_context(|| format!("cannot resolve {}", path.display()))?;
-    Ok(std::fs::canonicalize(ancestor)
-        .with_context(|| format!("cannot resolve {}", ancestor.display()))?
-        .join(relative))
-}
-
 /// Resolve the repository and knowledge dirs of one `brief --write` target.
-/// No cwd repository is consulted. An outside or unresolvable target, or a
-/// canonical parent outside that repository, is refused when detected before
-/// publication; this is not a guarantee against a subsequent pathname swap.
+/// No cwd repository is consulted. The given path must not name `..`: a
+/// lexical containment check cannot see where the system resolves it once
+/// missing directories are created (review round 1, blocking). Every
+/// component on the way from the repository root to the target is then
+/// checked with `symlink_metadata`, so a planted link below the root —
+/// including an intermediate one the nearest-existing-ancestor check used
+/// to sail through — is refused rather than followed (review round 1,
+/// blocking). Links above the root are the system zone (macOS's /var,
+/// /tmp): `canonicalize` resolves them, and git must name the same
+/// repository, so a link that redirects the target into another repository
+/// makes the two disagree and is refused. These are point-in-time checks,
+/// not a guarantee against a pathname swapped after the check.
 fn brief_target(file: &Path) -> Result<BriefTarget> {
     let file = home::absolute(file.to_path_buf());
-    // Do this before git or a read can follow the destination link.
-    knowledge::refuse_file_links(&file)?;
-    let root = gitconfig::repo_of(&file).ok_or_else(|| {
-        brief_target_error(
-            &file,
-            "its repository cannot be determined (the target is outside a repository or git could not resolve it)",
-        )
-    })?;
-    let canonical = canonical_target(&file).map_err(|error| {
-        if error.is::<knowledge::NotDone>() {
-            error
-        } else {
-            brief_target_error(&file, format!("its target cannot be resolved: {error:#}"))
-        }
-    })?;
-    if !canonical.starts_with(&root) {
+    if file
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
         return Err(brief_target_error(
             &file,
-            "its target resolves outside the repository git named",
+            "its path names '..', and ohjaa writes nothing through it; name the target without '..'",
         ));
     }
+    // Do this before git or a read can follow the destination link.
+    knowledge::refuse_file_links(&file)?;
+    let parent = file
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .with_context(|| format!("{} has no directory", file.display()))?;
+    // Walk up to the filesystem root, verifying every prefix's final
+    // component and noting the nearest prefix that begins a repository
+    // (.git, a directory or a worktree's gitfile). A prefix that is a link
+    // is recorded, not yet refused: above the root it is the system zone.
+    let mut links: Vec<PathBuf> = Vec::new();
+    let mut root: Option<PathBuf> = None;
+    let mut at = parent.to_path_buf();
+    loop {
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => links.push(at.clone()),
+            Ok(meta) if meta.is_dir() => {
+                if root.is_none() {
+                    let dotgit = at.join(".git");
+                    if let Ok(meta) = std::fs::symlink_metadata(&dotgit) {
+                        if !meta.file_type().is_symlink() {
+                            root = Some(at.clone());
+                        }
+                    }
+                }
+            }
+            Ok(_) => {
+                return Err(brief_target_error(
+                    &file,
+                    format!("{} is not a directory", at.display()),
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("cannot inspect {}", at.display()))
+                    .map_err(|error| brief_target_error(&file, format!("{error:#}")));
+            }
+        }
+        match at.parent() {
+            Some(next) if !next.as_os_str().is_empty() => at = next.to_path_buf(),
+            _ => break,
+        }
+    }
+    let root_given = root.ok_or_else(|| {
+        brief_target_error(
+            &file,
+            "its repository cannot be determined (the target is outside a repository)",
+        )
+    })?;
+    // A link at or below the root is on the way to the target.
+    if let Some(link) = links.iter().find(|link| link.starts_with(&root_given)) {
+        return Err(brief_target_error(
+            &file,
+            format!(
+                "{} is a link on the way to the target, and ohjaa writes nothing through it",
+                link.display()
+            ),
+        ));
+    }
+    let suffix = file
+        .strip_prefix(&root_given)
+        .with_context(|| format!("cannot resolve {}", file.display()))
+        .map_err(|error| brief_target_error(&file, format!("{error:#}")))?
+        .to_path_buf();
+    let root = std::fs::canonicalize(&root_given)
+        .with_context(|| format!("cannot resolve {}", root_given.display()))
+        .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
+    // Git resolves links its own way; it must name the same repository.
+    let git_root = gitconfig::repo_of(&file).ok_or_else(|| {
+        brief_target_error(
+            &file,
+            "its repository cannot be determined (git could not resolve it)",
+        )
+    })?;
+    if git_root != root {
+        return Err(brief_target_error(
+            &file,
+            "its repository as named and as git resolves it disagree, and ohjaa writes nothing through it",
+        ));
+    }
+    let canonical = root.join(suffix);
     knowledge::refuse_file_links(&canonical)?;
     let dirs = Dirs::resolve(Some(&root))?;
     Ok(BriefTarget {

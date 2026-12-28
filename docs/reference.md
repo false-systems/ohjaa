@@ -452,7 +452,15 @@ ohjaa brief --write notes/AGENTS.md  # write the knowledge as a block into a fil
   B's knowledge. When checked before publication, a target outside a
   repository, or one whose repository or required knowledge coverage cannot
   be determined (including unreadable or unreviewed target knowledge), is
-  refused visibly with exit 4 and is not published.
+  refused visibly with exit 4 and is not published. A target whose path names
+  `..` is refused with exit 4 (name it without `..`): a lexical containment
+  check cannot see where the system resolves it once missing directories are
+  created. Every component on the way from the repository root to the target
+  is checked for links, so a planted intermediate link below the root is
+  refused rather than followed; links above the root are the system zone
+  (macOS's /var, /tmp) and are resolved, and git must name the same
+  repository the walk found, so a link that redirects the target into another
+  repository makes the two disagree and is refused (review round 1).
 - The write replaces only ohjaa's owned block and preserves every handwritten
   byte outside it in the non-racing case. The target read uses a no-follow
   open of its final component. With a stable parent directory, publication

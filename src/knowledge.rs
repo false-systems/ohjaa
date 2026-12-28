@@ -2046,12 +2046,11 @@ fn write_bytes_atomic_mode(path: &Path, bytes: &[u8], replace: bool) -> Result<b
 
     let (temp, mut file) = create_temp(path)?;
     let _cleanup = TempCleanup(temp.clone());
-    file.write_all(bytes)
-        .with_context(|| format!("cannot write {}", temp.display()))?;
-    drop(file);
-
-    // Renaming a new temporary file must not change the destination's
-    // permissions. Read the mode without following a destination link.
+    // The destination's permissions are applied before any content is
+    // written, so the temporary file never holds the destination's bytes
+    // under a more permissive mode than the destination itself (review
+    // round 1, look). The mode is read without following a destination
+    // link, above.
     #[cfg(unix)]
     if let Some(meta) = &existing {
         use std::os::unix::fs::PermissionsExt as _;
@@ -2059,6 +2058,9 @@ fn write_bytes_atomic_mode(path: &Path, bytes: &[u8], replace: bool) -> Result<b
         std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(mode))
             .with_context(|| format!("cannot set the mode of {}", temp.display()))?;
     }
+    file.write_all(bytes)
+        .with_context(|| format!("cannot write {}", temp.display()))?;
+    drop(file);
 
     // The destination may have changed while the temporary file was written.
     // Recheck for a detected link immediately before rename, and do not replace

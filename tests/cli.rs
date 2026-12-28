@@ -2157,6 +2157,95 @@ fn brief_write_never_follows_a_link_at_its_destination() {
     fixture.cleanup();
 }
 
+/// Review round 1 (blocking): a `..` in the target passed the lexical
+/// containment check while the system resolved the escape once missing
+/// directories were created, overwriting another repository's handwritten
+/// file. The `..` refusal removed, this test goes red by writing into
+/// repo B.
+#[test]
+fn brief_write_refuses_a_dotdot_target_and_leaves_the_other_repository_unchanged() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-dotdot");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let victim = repo_b.join("AGENTS.md");
+    let original = b"# Repo B\r\nKeep every handwritten byte.\r\n";
+    fs::write(&victim, original).unwrap();
+    // Lexically inside A; the system resolves it into B once `missing`
+    // is created on the way.
+    let target = repo_a.join("missing/../../repo-b/AGENTS.md");
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("..") && stderr.contains("left unchanged"),
+        "the refusal names the '..': {stderr}"
+    );
+    assert_eq!(
+        fs::read(&victim).unwrap(),
+        original,
+        "repo B's handwritten file is untouched: {stdout}{stderr}"
+    );
+    fixture.cleanup();
+}
+
+/// Review round 1 (blocking): only the nearest existing ancestor was
+/// checked for links, so a planted intermediate link published through it
+/// into another repository without any pathname race. The every-component
+/// check removed, this test goes red by writing into repo B through A's
+/// planted link.
+#[cfg(unix)]
+#[test]
+fn brief_write_refuses_a_planted_intermediate_link() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-intermediate-link");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let existing = repo_b.join("existing");
+    fs::create_dir_all(&existing).unwrap();
+    let victim = existing.join("AGENTS.md");
+    let original = b"# Repo B existing\r\nKeep every handwritten byte.\r\n";
+    fs::write(&victim, original).unwrap();
+    let link = repo_a.join("link");
+    std::os::unix::fs::symlink(&repo_b, &link).unwrap();
+    let target = link.join("existing").join("AGENTS.md");
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("is a link") && stderr.contains("left unchanged"),
+        "the refusal names the link on the way: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&victim).unwrap(),
+        original,
+        "repo B is untouched through A's planted link: {stdout}{stderr}"
+    );
+    fixture.cleanup();
+}
+
 #[test]
 fn check_counts_an_unreadable_proposal_as_an_error() {
     if !git_available() {
