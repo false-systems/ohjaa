@@ -595,6 +595,200 @@ fn an_unwritable_store_does_not_block_a_proposal() {
     fixture.cleanup();
 }
 
+/// D-16 regression for WP-01 O1: the old fixed `<id>.md.tmp` publication
+/// followed this link and overwrote its outside target. The unique no-follow
+/// publisher must refuse the planted temporary link with exit 4, name it on
+/// stderr, preserve both the link and its target, and leave no destination or
+/// temporary publication behind.
+#[test]
+fn no_proposal_is_written_through_a_temporary_file_link() {
+    // A safety invariant must not pass vacuously: without Git this test
+    // fails loudly instead of skipping.
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("propose-tmp-link");
+    let repo = fixture.make_git_repo("work");
+    let proposals = fixture.dir.join("state/ohjaa/proposals/mine");
+    fs::create_dir_all(&proposals).unwrap();
+    let outside = fixture.dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let victim = outside.join("victim.md");
+    let original = "VICTIM-ORIGINAL-BYTES\n";
+    fs::write(&victim, original).unwrap();
+    let destination = proposals.join("audit-link.md");
+    let temporary = proposals.join("audit-link.md.tmp");
+    std::os::unix::fs::symlink(&victim, &temporary).unwrap();
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args([
+                "propose",
+                "--scope",
+                "mine",
+                "--id",
+                "audit-link",
+                "--kind",
+                "fact",
+                "--origin",
+                "audit reproduction",
+                "Replacement body.",
+            ])
+            .current_dir(&repo),
+    );
+
+    assert_eq!(
+        fs::read_to_string(&victim).unwrap(),
+        original,
+        "nothing is written where the temporary file's link points: {stdout}{stderr}"
+    );
+    assert_eq!(
+        code,
+        Some(4),
+        "a proposal whose temporary file is a link is refused under D-16: {stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("is a link") && stderr.contains("audit-link"),
+        "the refusal names the link: {stderr}"
+    );
+    assert!(
+        fs::symlink_metadata(&destination).is_err(),
+        "no proposal and no link is left at the destination"
+    );
+    assert!(
+        fs::symlink_metadata(&temporary).is_ok_and(|meta| meta.file_type().is_symlink()),
+        "the refused temporary link is not destroyed"
+    );
+    assert_eq!(
+        fs::read_dir(&proposals).unwrap().count(),
+        1,
+        "no unique temporary file or proposal is left behind"
+    );
+    fixture.cleanup();
+}
+
+/// D-16 destination variant: a proposal must never replace a linked `<id>.md`.
+/// The refusal is visible with exit 4 and names the link; the link and the
+/// outside bytes it points to remain exactly as they were.
+#[test]
+fn no_proposal_replaces_a_link_at_its_destination() {
+    // A safety invariant must not pass vacuously: without Git this test
+    // fails loudly instead of skipping.
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("propose-dest-link");
+    let repo = fixture.make_git_repo("work");
+    let proposals = fixture.dir.join("state/ohjaa/proposals/mine");
+    fs::create_dir_all(&proposals).unwrap();
+    let outside = fixture.dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let victim = outside.join("victim.md");
+    let original = "VICTIM-ORIGINAL-BYTES\n";
+    fs::write(&victim, original).unwrap();
+    let destination = proposals.join("audit-link.md");
+    std::os::unix::fs::symlink(&victim, &destination).unwrap();
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args([
+                "propose",
+                "--scope",
+                "mine",
+                "--id",
+                "audit-link",
+                "--kind",
+                "fact",
+                "--origin",
+                "audit reproduction",
+                "Replacement body.",
+            ])
+            .current_dir(&repo),
+    );
+
+    // The rename does not follow the destination link, so what it points to
+    // is not written even today; what is missing today is the refusal.
+    assert_eq!(
+        fs::read_to_string(&victim).unwrap(),
+        original,
+        "nothing is written where the destination link points: {stdout}{stderr}"
+    );
+    assert_eq!(
+        code,
+        Some(4),
+        "a proposal whose destination is a link is refused under D-16: {stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("is a link") && stderr.contains("audit-link"),
+        "the refusal names the link: {stderr}"
+    );
+    assert!(
+        fs::symlink_metadata(&destination).is_ok_and(|meta| meta.file_type().is_symlink()),
+        "the destination link is left as it was, not replaced"
+    );
+    assert_eq!(fs::read_link(&destination).unwrap(), victim);
+    assert_eq!(
+        fs::read_dir(&proposals).unwrap().count(),
+        1,
+        "no unique temporary file or proposal is left beside the refused link"
+    );
+    fixture.cleanup();
+}
+
+/// D-16 also covers the state root itself, not just links in the config home.
+/// A linked proposals folder is neither read nor used as a publication path.
+#[test]
+fn no_proposal_is_written_through_a_linked_state_folder() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("propose-state-link");
+    let repo = fixture.make_git_repo("work");
+    let state = fixture.dir.join("state/ohjaa");
+    let proposals = state.join("proposals");
+    let outside = fixture.dir.join("outside-proposals");
+    let (outside_proposal, original) = waiting_proposal(
+        &outside.join("mine"),
+        "audit-link",
+        "OUTSIDE-PROPOSAL-MUST-NOT-BE-READ",
+    );
+    fs::create_dir_all(&state).unwrap();
+    std::os::unix::fs::symlink(&outside, &proposals).unwrap();
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo)
+            .args([
+                "propose",
+                "--scope",
+                "mine",
+                "--id",
+                "audit-link",
+                "--kind",
+                "fact",
+                "--origin",
+                "audit reproduction",
+                "Replacement body.",
+            ])
+            .current_dir(&repo),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("is a link") && stderr.contains("proposals"),
+        "the state link is named: {stderr}"
+    );
+    assert_eq!(fs::read(&outside_proposal).unwrap(), original.as_bytes());
+    assert_eq!(fs::read_link(&proposals).unwrap(), outside);
+    assert!(!stdout.contains("proposed audit-link"), "{stdout}");
+    fixture.cleanup();
+}
+
 /// Knowledge comes from three scopes alone: the repository's, mine and
 /// machine. A team checkout named the way an earlier ohjaa read one (a file
 /// `ours` in the home, or `OHJAA_OURS`) is nothing to this one: its nodes are
@@ -1467,16 +1661,12 @@ fn brief_write_replaces_only_its_own_block() {
     }
     let fixture = Fixture::new("write");
     let repo = fixture.make_git_repo("work");
-    fixture.node(
-        &fixture.dir.join("config/ohjaa/mine"),
-        "rust",
-        "decision",
-        "Rust only.",
-    );
-    let target = fixture.dir.join("home/.claude/CLAUDE.md");
-    fs::create_dir_all(target.parent().unwrap()).unwrap();
-    fs::write(&target, "# Mine\n\nKeep this line.\n").unwrap();
-    for _ in 0..2 {
+    fixture.repo_node(&repo, "rust", "decision", "Rust only.");
+    let target = repo.join("AGENTS.md");
+    let prefix = "# Mine\n\nKeep this line.\n";
+    let tail = "\nHandwritten tail without a final newline";
+    fs::write(&target, prefix).unwrap();
+    for iteration in 0..2 {
         let (_, stderr, code) = output_of(
             fixture
                 .ohjaa()
@@ -1485,12 +1675,17 @@ fn brief_write_replaces_only_its_own_block() {
                 .current_dir(&repo),
         );
         assert_eq!(code, Some(0), "{stderr}");
+        if iteration == 0 {
+            // Put handwritten bytes after the owned block, so the second
+            // write must replace the block in place rather than truncate them.
+            let mut with_tail = fs::read_to_string(&target).unwrap();
+            with_tail.push_str(tail);
+            fs::write(&target, with_tail).unwrap();
+        }
     }
     let written = fs::read_to_string(&target).unwrap();
-    assert!(
-        written.starts_with("# Mine\n\nKeep this line.\n"),
-        "{written}"
-    );
+    assert!(written.starts_with(prefix), "{written}");
+    assert!(written.ends_with(tail), "{written}");
     assert_eq!(
         written.matches("ohjaa:knowledge begin").count(),
         1,
@@ -1713,6 +1908,486 @@ fn a_file_inside_a_repository_gets_only_the_repositorys_knowledge() {
     assert!(
         !written.contains("Answer first.") && !written.contains("Lima is here."),
         "one person's knowledge never lands in a shared file: {written}"
+    );
+    fixture.cleanup();
+}
+
+/// D-19 regression for WP-01 O2: from repository A, `brief --write` into
+/// repository B must resolve B from the target and deliver B's knowledge, not
+/// A's. This is intentionally stricter than the earlier characterization,
+/// which allowed either a refusal or a write; ratified behavior is delivery.
+/// The handwritten prefix outside the owned block must also survive.
+#[test]
+fn a_file_in_another_repository_never_gets_this_repositorys_knowledge() {
+    // A safety invariant must not pass vacuously: without Git this test
+    // fails loudly instead of skipping.
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-cross-repo");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    fixture.repo_node(&repo_b, "b-only", "decision", "REPOSITORY-B-ONLY-KNOWLEDGE");
+
+    // Control: from A, a write into A's own file carries A's knowledge, so
+    // the fixture delivers knowledge at all.
+    let own = repo_a.join("AGENTS.md");
+    let (_, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["brief", "--write"])
+            .arg(&own)
+            .current_dir(&repo_a),
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    let written = fs::read_to_string(&own).unwrap();
+    assert!(
+        written.contains("REPOSITORY-A-ONLY-KNOWLEDGE"),
+        "the control write delivers A's knowledge into A's own file: {written}"
+    );
+
+    // A→B: the target file is B's own.
+    let target = repo_b.join("AGENTS.md");
+    let keep = "# Repo B\n\nKeep this line.\n";
+    fs::write(&target, keep).unwrap();
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "D-19 delivers the target repository's knowledge: {stdout}{stderr}"
+    );
+    let written = fs::read_to_string(&target).unwrap();
+    assert!(
+        written.starts_with(keep),
+        "every handwritten byte before the owned block is preserved: {written}"
+    );
+    assert!(
+        written.contains("REPOSITORY-B-ONLY-KNOWLEDGE"),
+        "a write into B's file carries B's knowledge: {written}"
+    );
+    assert!(
+        !written.contains("REPOSITORY-A-ONLY-KNOWLEDGE"),
+        "A's knowledge never lands in B's file: {stdout}{stderr}{written}"
+    );
+    fixture.cleanup();
+}
+
+/// D-19 does not fall back to the launch repository (or to personal knowledge)
+/// when the target is outside every repository. Refusal happens before even
+/// reading the target, so arbitrary existing bytes remain byte-identical.
+#[test]
+fn brief_write_outside_a_repository_is_refused_and_left_unchanged() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-outside");
+    let repo_a = fixture.make_git_repo("repo-a");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let target = fixture.dir.join("outside.md");
+    let original = b"# Outside\r\nKeep these bytes:\x00\xff";
+    fs::write(&target, original).unwrap();
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("repository") && stderr.contains("left unchanged"),
+        "the outside-target refusal is visible: {stderr}"
+    );
+    assert_eq!(fs::read(&target).unwrap(), original);
+    assert!(!stdout.contains("wrote"), "{stdout}");
+    fixture.cleanup();
+}
+
+/// A target repository whose knowledge is not fully readable is not treated
+/// as an empty or partially deliverable repository. In particular, an
+/// unreviewed edit must not be replaced by a generated block (exit 4).
+#[test]
+fn brief_write_with_incomplete_target_coverage_is_refused_and_left_unchanged() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-coverage");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    fixture.repo_node(&repo_b, "b-only", "decision", "REPOSITORY-B-ONLY-KNOWLEDGE");
+    let accepted = fixture.lessons_of(&repo_b).join("b-only.md");
+    let edited = fs::read_to_string(&accepted)
+        .unwrap()
+        .replace("REPOSITORY-B-ONLY-KNOWLEDGE", "UNREVIEWED-TARGET-EDIT");
+    fs::write(&accepted, edited).unwrap();
+    let target = repo_b.join("AGENTS.md");
+    let original = b"# Repo B\r\nKeep every handwritten byte.\r\n";
+    fs::write(&target, original).unwrap();
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("coverage is incomplete") && stderr.contains("left unchanged"),
+        "the incomplete target coverage is visible: {stderr}"
+    );
+    assert_eq!(fs::read(&target).unwrap(), original);
+    assert!(!stdout.contains("wrote"), "{stdout}");
+    fixture.cleanup();
+}
+
+/// The brief writer has the same temporary-link guard as proposal publication;
+/// its unique temporary name must never turn into a follow of an old fixed name.
+#[test]
+fn brief_write_refuses_a_temporary_file_link() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-tmp-link");
+    let repo = fixture.make_git_repo("work");
+    fixture.repo_node(&repo, "repo-rule", "decision", "REPOSITORY-ONLY-KNOWLEDGE");
+    let outside = fixture.dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let victim = outside.join("victim.md");
+    let original = b"VICTIM-ORIGINAL-BYTES\n";
+    fs::write(&victim, original).unwrap();
+    let target = repo.join("AGENTS.md");
+    let target_original = b"# Handwritten target\n";
+    fs::write(&target, target_original).unwrap();
+    let temporary = repo.join("AGENTS.md.tmp");
+    std::os::unix::fs::symlink(&victim, &temporary).unwrap();
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("is a link") && stderr.contains("AGENTS.md.tmp"),
+        "the temporary link is named: {stderr}"
+    );
+    assert_eq!(fs::read(&victim).unwrap(), original);
+    assert_eq!(fs::read(&target).unwrap(), target_original);
+    assert_eq!(fs::read_link(&temporary).unwrap(), victim);
+    fixture.cleanup();
+}
+
+/// D-16/D-19 destination-link variant: the owned-block publisher must not
+/// follow a target link. It refuses with exit 4 and names the link, while the
+/// outside victim and the link itself remain byte-for-byte and path-for-path
+/// unchanged.
+#[test]
+fn brief_write_never_follows_a_link_at_its_destination() {
+    // A safety invariant must not pass vacuously: without Git this test
+    // fails loudly instead of skipping.
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-link");
+    let repo = fixture.make_git_repo("work");
+    fixture.repo_node(&repo, "repo-rule", "decision", "REPOSITORY-ONLY-KNOWLEDGE");
+    let outside = fixture.dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let victim = outside.join("victim.md");
+    let original = "VICTIM-ORIGINAL-BYTES\n";
+    fs::write(&victim, original).unwrap();
+    let target = repo.join("AGENTS.md");
+    std::os::unix::fs::symlink(&victim, &target).unwrap();
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa()
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo),
+    );
+
+    assert_eq!(
+        fs::read_to_string(&victim).unwrap(),
+        original,
+        "nothing is written where the target link points: {stdout}{stderr}"
+    );
+    assert_eq!(
+        code,
+        Some(4),
+        "a write whose target is a link is refused under D-16: {stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("is a link") && stderr.contains("AGENTS.md"),
+        "the refusal names the link: {stderr}"
+    );
+    assert!(
+        fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_symlink()),
+        "the target link is left as it was"
+    );
+    assert_eq!(fs::read_link(&target).unwrap(), victim);
+    assert!(
+        fs::read_dir(&repo).unwrap().all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".AGENTS.md.ohjaa-")),
+        "no temporary publication file is left behind"
+    );
+    fixture.cleanup();
+}
+
+/// Review round 1 (blocking): a `..` in the target passed the lexical
+/// containment check while the system resolved the escape once missing
+/// directories were created, overwriting another repository's handwritten
+/// file. The `..` refusal removed, this test goes red by writing into
+/// repo B.
+#[test]
+fn brief_write_refuses_a_dotdot_target_and_leaves_the_other_repository_unchanged() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-dotdot");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let victim = repo_b.join("AGENTS.md");
+    let original = b"# Repo B\r\nKeep every handwritten byte.\r\n";
+    fs::write(&victim, original).unwrap();
+    // Lexically inside A; the system resolves it into B once `missing`
+    // is created on the way.
+    let target = repo_a.join("missing/../../repo-b/AGENTS.md");
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("..") && stderr.contains("left unchanged"),
+        "the refusal names the '..': {stderr}"
+    );
+    assert_eq!(
+        fs::read(&victim).unwrap(),
+        original,
+        "repo B's handwritten file is untouched: {stdout}{stderr}"
+    );
+    fixture.cleanup();
+}
+
+/// Review round 1 (blocking): only the nearest existing ancestor was
+/// checked for links, so a planted intermediate link published through it
+/// into another repository without any pathname race. The every-component
+/// check removed, this test goes red by writing into repo B through A's
+/// planted link.
+#[cfg(unix)]
+#[test]
+fn brief_write_refuses_a_planted_intermediate_link() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-intermediate-link");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let existing = repo_b.join("existing");
+    fs::create_dir_all(&existing).unwrap();
+    let victim = existing.join("AGENTS.md");
+    let original = b"# Repo B existing\r\nKeep every handwritten byte.\r\n";
+    fs::write(&victim, original).unwrap();
+    let link = repo_a.join("link");
+    std::os::unix::fs::symlink(&repo_b, &link).unwrap();
+    let target = link.join("existing").join("AGENTS.md");
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("is a link") && stderr.contains("left unchanged"),
+        "the refusal names the link on the way: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&victim).unwrap(),
+        original,
+        "repo B is untouched through A's planted link: {stdout}{stderr}"
+    );
+    fixture.cleanup();
+}
+
+/// Review round 2 (blocking): a link pointing at the other repository's
+/// PARENT let the target discover that repository's .git through the link
+/// and classify the link as above the root, passing git's agreement check.
+/// The reached-through-a-planted-link candidate refusal removed, this test
+/// goes red by writing into repo B through A's link.
+#[cfg(unix)]
+#[test]
+fn brief_write_refuses_a_link_pointing_at_the_other_repositorys_parent() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-link-parent");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let victim = repo_b.join("AGENTS.md");
+    let original = b"# Repo B\r\nKeep every handwritten byte.\r\n";
+    fs::write(&victim, original).unwrap();
+    // A/link points at the folder repo B lives in, so the target reaches
+    // repo B's .git through the link.
+    let link = repo_a.join("link");
+    std::os::unix::fs::symlink(&fixture.dir, &link).unwrap();
+    let target = link.join("repo-b").join("AGENTS.md");
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("left unchanged"),
+        "the refusal is visible: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&victim).unwrap(),
+        original,
+        "repo B is untouched through A's link to its parent: {stdout}{stderr}"
+    );
+    fixture.cleanup();
+}
+
+/// Review round 3 (look): an external link into a repository subdirectory
+/// hid the repository from the lexical ancestor walk, so a planted link
+/// inside that subdirectory was classified as system zone and redirected
+/// publication into another repository. The real-location classification
+/// removed, this test goes red by writing into repo B.
+#[cfg(unix)]
+#[test]
+fn brief_write_refuses_a_planted_link_reached_through_an_external_link() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-external-link");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let sub = repo_a.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let victim = repo_b.join("AGENTS.md");
+    let original = b"# Repo B\r\nKeep every handwritten byte.\r\n";
+    fs::write(&victim, original).unwrap();
+    // An external link into A's subdirectory, and a planted link inside
+    // that subdirectory pointing at the folder repo B lives in.
+    let external = fixture.dir.join("external");
+    std::os::unix::fs::symlink(&sub, &external).unwrap();
+    let planted = sub.join("planted");
+    std::os::unix::fs::symlink(&fixture.dir, &planted).unwrap();
+    let target = external.join("planted").join("repo-b").join("AGENTS.md");
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("left unchanged"),
+        "the refusal is visible: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&victim).unwrap(),
+        original,
+        "repo B is untouched through the planted link inside A: {stdout}{stderr}"
+    );
+    fixture.cleanup();
+}
+
+/// Review round 4 (look): an external link whose own target chain contained
+/// a planted link inside repository A hid it from the single-level
+/// classification, because canonicalization resolves the hidden link without
+/// inspecting it. The chain inspection removed, this test goes red by
+/// writing into repo B.
+#[cfg(unix)]
+#[test]
+fn brief_write_refuses_a_link_whose_target_chain_hides_a_planted_link() {
+    assert!(
+        git_available(),
+        "Git is required; this safety test must not pass vacuously"
+    );
+    let fixture = Fixture::new("brief-write-hidden-chain");
+    let repo_a = fixture.make_git_repo("repo-a");
+    let repo_b = fixture.make_git_repo("repo-b");
+    fixture.repo_node(&repo_a, "a-only", "decision", "REPOSITORY-A-ONLY-KNOWLEDGE");
+    let sub = repo_a.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let victim = repo_b.join("AGENTS.md");
+    let original = b"# Repo B\r\nKeep every handwritten byte.\r\n";
+    fs::write(&victim, original).unwrap();
+    // A planted link inside A's subdirectory pointing at the folder repo B
+    // lives in, and an external link whose target IS that planted link.
+    let planted = sub.join("planted");
+    std::os::unix::fs::symlink(&fixture.dir, &planted).unwrap();
+    let external = fixture.dir.join("external");
+    std::os::unix::fs::symlink(&planted, &external).unwrap();
+    let target = external.join("repo-b").join("AGENTS.md");
+
+    let (stdout, stderr, code) = output_of(
+        fixture
+            .ohjaa_in(&repo_a)
+            .args(["brief", "--write"])
+            .arg(&target)
+            .current_dir(&repo_a),
+    );
+
+    assert_eq!(code, Some(4), "{stdout}{stderr}");
+    assert!(
+        stderr.contains("left unchanged"),
+        "the refusal is visible: {stderr}"
+    );
+    assert_eq!(
+        fs::read(&victim).unwrap(),
+        original,
+        "repo B is untouched through the hidden chain: {stdout}{stderr}"
     );
     fixture.cleanup();
 }

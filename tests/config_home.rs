@@ -1813,7 +1813,10 @@ fn a_history_that_cannot_be_read_is_never_written_as_empty() {
     );
     // Nor is it said, or written, as no knowledge.
     let (repo, _) = sandbox.repo("acme", "widget", &[("AGENTS.md", "# Widget\n")]);
-    let notes = sandbox.dir.join("notes.md");
+    // D-19 resolves knowledge from the target's own repository. Keep this
+    // history-coverage vector inside that repository; outside targets have a
+    // separate explicit refusal regression in tests/cli.rs.
+    let notes = repo.join("notes.md");
     for args in [
         vec!["list"],
         vec!["brief", "--knowledge-only"],
