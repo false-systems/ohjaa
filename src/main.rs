@@ -729,10 +729,21 @@ fn knowledge_briefing_for(
     };
     // Where each of this repository's own nodes stands: in its AGENTS.md as
     // checked out, which the agent reads, or not yet.
-    let standing = scopes
-        .contains(&Scope::Repo)
-        .then(|| lessons::Standing::read(dirs))
-        .flatten();
+    // OHJ-005: an AGENTS.md that cannot be read is said, and the briefing
+    // is partial — never an empty map that reads as "no lessons there".
+    let mut standing_unread = false;
+    let standing = if scopes.contains(&Scope::Repo) {
+        match lessons::Standing::read(dirs) {
+            Ok(standing) => standing,
+            Err(error) => {
+                eprintln!("ohjaa: {error:#}; what this repository's AGENTS.md holds is unknown");
+                standing_unread = true;
+                None
+            }
+        }
+    } else {
+        None
+    };
     let in_file: Vec<&fk::Located> = current
         .iter()
         .copied()
@@ -844,7 +855,7 @@ fn knowledge_briefing_for(
         cut: within.more > 0,
         text: within.text,
         source,
-        partial: !unreviewed.is_empty() || broken,
+        partial: !unreviewed.is_empty() || broken || standing_unread,
         unread: loaded.unread.is_some(),
     })
 }
@@ -994,6 +1005,76 @@ fn scoped_perimeter_text(view: &perimeter::Perimeter, here: &Path) -> String {
     format!("{}\n\nOnly the launch repository, declared scope and sessions reaching them are included.\nOther repositories were not scanned. Use `toimija sessions` in one for who is live there;\nafter expanding scope, use `ohjaa brief --scope <path>`.\nUse the delivered facts instead of repeating discovery. Refresh session observations\nbefore editing if work has moved on since this briefing.\n", perimeter::briefing(view, here))
 }
 
+/// One `brief --write` target: the repository's knowledge written into its
+/// file. `Ok(false)` when coverage was incomplete (said inside, file left
+/// unchanged); `Err` when the target itself could not be resolved, read or
+/// written — the caller skips it, says so, and continues (OHJ-001).
+fn brief_write_target(file: &Path) -> Result<bool> {
+    // D-19: the target names its own repository. In particular, a command
+    // launched in A and pointed into B delivers B's knowledge, never A's,
+    // and a target outside every repository is refused.
+    let BriefTarget {
+        file,
+        dirs,
+        root,
+        suffix,
+        identity,
+    } = brief_target(file)?;
+    let briefed = knowledge_briefing_for(&dirs, &[Scope::Repo], None, false).map_err(|error| {
+        brief_target_error(
+            &file,
+            format!("target repository knowledge coverage cannot be determined: {error:#}"),
+        )
+    })?;
+    // A partial or unreadable target briefing is not safe to publish: the
+    // old file, including every handwritten byte, stays untouched.
+    if briefed.unread || briefed.partial || briefed.cut {
+        eprintln!(
+            "ohjaa: not writing {}: target repository knowledge coverage is incomplete; the file is left unchanged",
+            file.display()
+        );
+        return Ok(false);
+    }
+    let knowledge = briefed.text;
+    let text = if knowledge.is_empty() {
+        "No knowledge recorded yet.".to_owned()
+    } else {
+        knowledge
+    };
+    // The write is anchored at the root brief_target resolved and git
+    // agreed with, pinned to the identity discovered then: a root swapped
+    // since is refused. Below the root no link is followed at any
+    // component, at open time; missing directories are created in the walk
+    // itself; and once the parent is held by descriptor, no pathname swap
+    // can redirect the read or the publish.
+    let anchor = nofollow::Anchor {
+        path: root,
+        identity,
+    }
+    .open()
+    .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
+    let (parent, name) = anchor
+        .walk_to_parent(&suffix, true)
+        .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
+    let existing = match parent
+        .read_at(&name)
+        .map_err(|error| brief_target_error(&file, format!("{error:#}")))?
+    {
+        Some(mut handle) => {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut handle, &mut text)
+                .with_context(|| format!("cannot read {}", file.display()))?;
+            text
+        }
+        None => String::new(),
+    };
+    let updated = knowledge::write_block(&existing, &text)
+        .with_context(|| format!("not writing {}", file.display()))?;
+    knowledge::write_bytes_atomic_in(&parent, &name, &file, updated.as_bytes())
+        .with_context(|| format!("cannot write {}", file.display()))?;
+    Ok(true)
+}
+
 fn cmd_brief(
     knowledge_only: bool,
     write: &[PathBuf],
@@ -1003,77 +1084,20 @@ fn cmd_brief(
     if !write.is_empty() {
         let mut partial = false;
         for file in write {
-            // D-19: the target names its own repository. In particular, a
-            // command launched in A and pointed into B delivers B's knowledge,
-            // never A's, and a target outside every repository is refused.
-            let BriefTarget {
-                file,
-                dirs,
-                root,
-                suffix,
-                identity,
-            } = brief_target(file)?;
-            let briefed =
-                knowledge_briefing_for(&dirs, &[Scope::Repo], None, false).map_err(|error| {
-                    brief_target_error(
-                        &file,
-                        format!(
-                            "target repository knowledge coverage cannot be determined: {error:#}"
-                        ),
-                    )
-                })?;
-            // A partial or unreadable target briefing is not safe to publish:
-            // the old file, including every handwritten byte, stays untouched.
-            if briefed.unread || briefed.partial || briefed.cut {
-                eprintln!(
-                    "ohjaa: not writing {}: target repository knowledge coverage is incomplete; the file is left unchanged",
+            // OHJ-001: a hard target error skips this target and says so;
+            // the remaining targets are still written, and the result is
+            // partial — one bad target never aborts the rest.
+            match brief_write_target(file) {
+                Ok(true) => eprintln!(
+                    "ohjaa: wrote the repository's knowledge into {}",
                     file.display()
-                );
-                partial = true;
-                continue;
-            }
-            let knowledge = briefed.text;
-            let text = if knowledge.is_empty() {
-                "No knowledge recorded yet.".to_owned()
-            } else {
-                knowledge
-            };
-            // The write is anchored at the root brief_target resolved and
-            // git agreed with, pinned to the identity discovered then: a
-            // root swapped since is refused. Below the root no link is
-            // followed at any component, at open time; missing directories
-            // are created in the walk itself; and once the parent is held by
-            // descriptor, no pathname swap can redirect the read or the
-            // publish.
-            let anchor = nofollow::Anchor {
-                path: root,
-                identity,
-            }
-            .open()
-            .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
-            let (parent, name) = anchor
-                .walk_to_parent(&suffix, true)
-                .map_err(|error| brief_target_error(&file, format!("{error:#}")))?;
-            let existing = match parent
-                .read_at(&name)
-                .map_err(|error| brief_target_error(&file, format!("{error:#}")))?
-            {
-                Some(mut handle) => {
-                    let mut text = String::new();
-                    std::io::Read::read_to_string(&mut handle, &mut text)
-                        .with_context(|| format!("cannot read {}", file.display()))?;
-                    text
+                ),
+                Ok(false) => partial = true,
+                Err(error) => {
+                    eprintln!("ohjaa: {error:#}; the remaining targets are still written");
+                    partial = true;
                 }
-                None => String::new(),
-            };
-            let updated = knowledge::write_block(&existing, &text)
-                .with_context(|| format!("not writing {}", file.display()))?;
-            knowledge::write_bytes_atomic_in(&parent, &name, &file, updated.as_bytes())
-                .with_context(|| format!("cannot write {}", file.display()))?;
-            eprintln!(
-                "ohjaa: wrote the repository's knowledge into {}",
-                file.display()
-            );
+            }
         }
         return Ok(if partial { INCOMPLETE } else { 0 });
     }
@@ -1149,7 +1173,15 @@ fn cmd_list(all: bool) -> Result<i32> {
     });
     // Where each of this repository's own current nodes stands: in its
     // AGENTS.md, or not yet.
-    let standing = lessons::Standing::read(&dirs);
+    let mut standing_unread = false;
+    let standing = match lessons::Standing::read(&dirs) {
+        Ok(standing) => standing,
+        Err(error) => {
+            eprintln!("ohjaa: {error:#}; what this repository's AGENTS.md holds is unknown");
+            standing_unread = true;
+            None
+        }
+    };
     for located in &nodes {
         let node = &located.node;
         println!(
@@ -1186,11 +1218,13 @@ fn cmd_list(all: bool) -> Result<i32> {
         eprintln!("ohjaa: not listed as it is: {line}");
     }
     // Something could not be read, or not as it is: listed in part.
-    Ok(if loaded.broken.is_empty() && unreviewed.is_empty() {
-        0
-    } else {
-        INCOMPLETE
-    })
+    Ok(
+        if loaded.broken.is_empty() && unreviewed.is_empty() && !standing_unread {
+            0
+        } else {
+            INCOMPLETE
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1348,6 +1382,8 @@ fn after_decision(
         outcome.committed_in(&home);
         Ok(home)
     });
+    // Captured before the match below moves `committed` (WP-09 review round 2).
+    let record_home = committed.as_ref().ok().cloned();
     let in_effect = match committed {
         Ok(_) if concise => {
             println!("  Saved in your local history.");
@@ -1374,11 +1410,31 @@ fn after_decision(
             false
         }
     };
+    // WP-09 review: sync may have refreshed recorded block hashes in
+    // applied.toml, which lives inside the home. Read it before, and commit
+    // the refresh with the decision afterwards, so the home never sits dirty
+    // and the committed recovery record is never stale. A byte-compare
+    // avoids an empty commit when nothing changed.
+    let record_before = record_home
+        .as_ref()
+        .and_then(|home| std::fs::read(crate::apply::record_path(home)).ok());
     for said in instructions::sync(concise) {
         if concise {
             review_text("  ", &said);
         } else {
             println!("  {said}");
+        }
+    }
+    if let Some(home) = &record_home {
+        let path = crate::apply::record_path(home);
+        if std::fs::read(&path).ok() != record_before {
+            let message = format!("applied record: block hashes after {subject}");
+            if let Err(error) = home::commit(home, &message, lock, &[path]) {
+                eprintln!(
+                    "ohjaa: warning: the applied record was not committed ({error:#}); \
+                     the home may be dirty"
+                );
+            }
         }
     }
     in_effect
@@ -2271,5 +2327,136 @@ mod tests {
             repo
         ));
         assert!(!scope_reaches(&session("/nowhere", &["widget"]), repo));
+    }
+
+    /// Git in the fixture's ohjaa home, read-only, with the environment's
+    /// git config kept out (`gitconfig::isolate`), as `home_git` does.
+    #[cfg(test)]
+    fn git_in(home: &Path, args: &[&str]) -> String {
+        let mut command = std::process::Command::new("git");
+        command.arg("-C").arg(home).args(args);
+        crate::gitconfig::isolate(&mut command);
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    /// WP-09 review round 2: a decision commits what it changed, and then
+    /// `instructions::sync` rewrites the agents' knowledge blocks — which
+    /// refreshes the recorded block hashes in `applied.toml`, inside the
+    /// home. Before the fix that refresh was left uncommitted: the home sat
+    /// dirty and the committed recovery record was stale (RED). The scenario
+    /// runs in a child process with the environment pointed at a fixture,
+    /// because every piece of it reads the environment; the parent spawns
+    /// this same test with the fixture's variables, as `knowledge::tests`
+    /// does for the umask.
+    #[test]
+    fn a_decision_commits_the_record_refresh_its_sync_made() {
+        if std::env::var("OHJAA_AFTER_DECISION_CHILD").is_ok() {
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+            let config = PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap());
+            // The person's git identity, where git reads its global config.
+            let git_config = config.join("git");
+            std::fs::create_dir_all(&git_config).unwrap();
+            std::fs::write(
+                git_config.join("config"),
+                "[user]\n\tname = T\n\temail = t@example.invalid\n",
+            )
+            .unwrap();
+            let dirs = Dirs::resolve(None).unwrap();
+            std::fs::create_dir_all(&dirs.mine).unwrap();
+            let node = |id: &str, body: &str| {
+                format!(
+                    "+++\nid = \"{id}\"\nkind = \"decision\"\nstatus = \"current\"\n\
+                     as_of = 2026-10-27\norigin = [\"the origin, never in the block\"]\n+++\n{body}\n"
+                )
+            };
+            // A current node, committed as a person's accept leaves it.
+            let a = dirs.mine.join("a.md");
+            std::fs::write(&a, node("a", "Code is Rust.")).unwrap();
+            crate::home::commit(&dirs.home, "accept a", None, std::slice::from_ref(&a)).unwrap();
+            // The agent's own instruction file, hand-written.
+            let claude = home.join(".claude/CLAUDE.md");
+            std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+            std::fs::write(&claude, "# Global instructions\n\nKeep me.\n").unwrap();
+            // Apply writes the knowledge block and the record, and commits
+            // what it changed in the home.
+            assert_eq!(crate::apply::apply(false).unwrap(), 0);
+            let record = crate::apply::record_path(&dirs.home);
+            assert!(record.is_file(), "apply wrote the record");
+            // A second node arrives. The decision commits it, and sync then
+            // rewrites the block, refreshing the record's hash for it.
+            let b = dirs.mine.join("b.md");
+            std::fs::write(&b, node("b", "Tests first.")).unwrap();
+            let outcome = Outcome {
+                acceptance: None,
+                written: vec![b.clone()],
+                removed: Vec::new(),
+                committed: vec![b.clone()],
+                decided: None,
+                repo: None,
+            };
+            assert!(after_decision("accept", "b", &outcome, None, None, false));
+            // The block was rewritten, so the refresh really happened.
+            let now = std::fs::read_to_string(&claude).unwrap();
+            assert!(
+                now.contains("Tests first."),
+                "sync rewrote the block: {now}"
+            );
+            // And the refresh is committed: the history names it, the home
+            // is clean, and the committed record is the current one.
+            let log = git_in(&dirs.home, &["log", "--format=%s"]);
+            assert!(
+                log.contains("applied record: block hashes after accept b"),
+                "the refresh is committed: {log}"
+            );
+            let status = git_in(&dirs.home, &["status", "--porcelain"]);
+            assert!(status.is_empty(), "the home is clean: {status}");
+            let at_head = git_in(&dirs.home, &["show", "HEAD:applied.toml"]);
+            let on_disk = std::fs::read_to_string(&record).unwrap();
+            assert_eq!(at_head, on_disk, "the committed record is the current one");
+            return;
+        }
+        if std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return; // no git here, as the integration tests assume
+        }
+        let root =
+            std::env::temp_dir().join(format!("ohjaa-after-decision-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("tests::a_decision_commits_the_record_refresh_its_sync_made")
+            .arg("--exact")
+            .current_dir(&root)
+            .env("OHJAA_AFTER_DECISION_CHILD", "1")
+            .env("HOME", root.join("home"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_STATE_HOME", root.join("state"))
+            // WP-09 review round 3: whatever the parent's environment holds,
+            // every agent folder and the shell's startup file stay under the
+            // fixture's HOME — the real `apply` this scenario runs must
+            // never reach the person's own files.
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env_remove("PI_CODING_AGENT_DIR")
+            .env_remove("OPENCODE_CONFIG_DIR")
+            .env_remove("ZDOTDIR")
+            // `isolate` keeps these for ohjaa's own git on purpose (the
+            // person's identity is read from them), so the child clears
+            // them itself: the fixture's git config is the XDG one above.
+            .env_remove("GIT_CONFIG_GLOBAL")
+            .env_remove("GIT_CONFIG_SYSTEM")
+            .status()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(status.success(), "the child scenario failed: {status}");
     }
 }

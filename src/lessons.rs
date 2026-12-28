@@ -106,9 +106,38 @@ pub fn lines_in(text: &str) -> BTreeMap<String, Vec<Held>> {
 }
 
 /// Whether `line` opens an HTML comment it does not close.
-fn opens_comment(line: &str) -> bool {
+pub(crate) fn opens_comment(line: &str) -> bool {
     line.rfind("<!--")
         .is_some_and(|at| !line[at + 4..].contains("-->"))
+}
+
+/// For each line, whether the position just after it is outside any fenced
+/// block or HTML comment: the states the write loop and `lines_in` track. A
+/// line written where the state is inside one is invisible to readers and,
+/// because `lines_in` cannot see it, duplicated on every run (WP-09 review),
+/// so these states choose where a missing line may be written.
+fn after_states(lines: &[(String, &str)]) -> Vec<bool> {
+    let (mut fence, mut comment) = (false, false);
+    lines
+        .iter()
+        .map(|(text, _)| {
+            if comment {
+                comment =
+                    !text.contains("-->") || opens_comment(&text[text.rfind("-->").unwrap_or(0)..]);
+                return !comment;
+            }
+            let bare = text.trim_start();
+            if bare.starts_with("```") || bare.starts_with("~~~") {
+                fence = !fence;
+                return !fence;
+            }
+            if fence {
+                return false;
+            }
+            comment = opens_comment(text);
+            !comment
+        })
+        .collect()
 }
 
 /// What [`with_lessons`] changed, by id.
@@ -117,12 +146,19 @@ pub struct Changes {
     pub added: Vec<String>,
     pub changed: Vec<String>,
     pub removed: Vec<String>,
+    /// Accepted lines that could not be written: no visible place was left
+    /// (the file ends inside a fenced block or an HTML comment). Never
+    /// claimed as added; the caller says them and exits incomplete.
+    pub refused: Vec<String>,
 }
 
 impl Changes {
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+        self.added.is_empty()
+            && self.changed.is_empty()
+            && self.removed.is_empty()
+            && self.refused.is_empty()
     }
 }
 
@@ -130,9 +166,16 @@ impl Changes {
 /// of the first line after it (the next heading of level one or two, outside
 /// a fenced block, else the end).
 fn section(lines: &[(String, &str)]) -> Option<(usize, usize)> {
-    let mut fence = false;
+    let (mut fence, mut comment) = (false, false);
     let mut start = None;
     for (at, (text, _)) in lines.iter().enumerate() {
+        // A heading inside an HTML comment is commented out, not a heading
+        // (WP-09 review): it neither opens nor ends the section.
+        if comment {
+            comment =
+                !text.contains("-->") || opens_comment(&text[text.rfind("-->").unwrap_or(0)..]);
+            continue;
+        }
         let bare = text.trim_start();
         if bare.starts_with("```") || bare.starts_with("~~~") {
             fence = !fence;
@@ -148,6 +191,7 @@ fn section(lines: &[(String, &str)]) -> Option<(usize, usize)> {
             Some(start) if heading => return Some((start, at)),
             _ => {}
         }
+        comment = opens_comment(text);
     }
     start.map(|start| (start, lines.len()))
 }
@@ -178,6 +222,10 @@ pub fn with_lessons(
     let mut changes = Changes::default();
     let mut found: BTreeSet<&str> = BTreeSet::new();
     let mut out: Vec<(String, &str)> = Vec::new();
+    // Fenced blocks and HTML comments are read as code or not at all
+    // (lines_in): the write leaves their lines untouched too, so a marked
+    // line inside one is never rewritten or dropped (OHJ-004).
+    let (mut fence, mut comment) = (false, false);
     for raw in existing.split_inclusive('\n') {
         let (text, end) = match raw.strip_suffix("\r\n") {
             Some(text) => (text, "\r\n"),
@@ -186,7 +234,25 @@ pub fn with_lessons(
                 None => (raw, ""),
             },
         };
-        match marked(text) {
+        if comment {
+            comment =
+                !text.contains("-->") || opens_comment(&text[text.rfind("-->").unwrap_or(0)..]);
+            out.push((text.to_owned(), end));
+            continue;
+        }
+        let bare = text.trim_start();
+        if bare.starts_with("```") || bare.starts_with("~~~") {
+            fence = !fence;
+            out.push((text.to_owned(), end));
+            continue;
+        }
+        if fence {
+            out.push((text.to_owned(), end));
+            continue;
+        }
+        let r#match = marked(text);
+        comment = opens_comment(text);
+        match r#match {
             Some(id) => match wanted.get_key_value(id) {
                 Some((&id, &line)) if found.insert(id) => {
                     if line != text {
@@ -211,20 +277,36 @@ pub fn with_lessons(
         .filter(|(id, _)| !found.contains(id.as_str()))
         .collect();
     if !missing.is_empty() {
-        // A last line without its ending gets one: something follows it now.
-        if let Some(last) = out.last_mut() {
-            if last.1.is_empty() {
-                last.1 = eol;
-            }
-        }
         let new = |text: &str| (text.to_owned(), eol);
-        match section(&out) {
+        // WP-09 review round 2: a line is written only where it is visible.
+        // `after_states` marks each line by the state it leaves behind, so a
+        // position inside a fenced block or an HTML comment is never an
+        // insertion point: a lesson written there is invisible to readers
+        // and, because `lines_in` cannot see it, duplicated on every run.
+        // When no valid position exists, nothing is written and nothing is
+        // claimed — the lines stay missing, and `list` says they are not
+        // held. The section's own heading always stands outside a fence or
+        // comment and opens neither, so the search below always finds a
+        // valid anchor; what needs the guard is appending at the end.
+        let written = match section(&out) {
             Some((start, end)) => {
+                let after_ok = after_states(&out[..end]);
                 let after = (start + 1..end)
                     .rev()
-                    .find(|&at| marked(&out[at].0).is_some())
-                    .or_else(|| (start..end).rev().find(|&at| !out[at].0.trim().is_empty()))
+                    .find(|&at| after_ok[at] && marked(&out[at].0).is_some())
+                    .or_else(|| {
+                        (start..end)
+                            .rev()
+                            .find(|&at| after_ok[at] && !out[at].0.trim().is_empty())
+                    })
                     .unwrap_or(start);
+                // A last line without its ending gets one: something follows
+                // it now.
+                if let Some(last) = out.last_mut() {
+                    if last.1.is_empty() {
+                        last.1 = eol;
+                    }
+                }
                 let at = after + 1;
                 let mut insert = Vec::new();
                 if after == start {
@@ -235,19 +317,39 @@ pub fn with_lessons(
                     insert.push(new(""));
                 }
                 out.splice(at..at, insert);
+                true
             }
             None => {
-                if out.last().is_some_and(|(text, _)| !text.trim().is_empty()) {
+                if after_states(&out).last() == Some(&false) {
+                    // The file ends inside a fenced block or an HTML
+                    // comment: a section appended here would be written
+                    // inside it. Nothing is written and nothing is claimed.
+                    false
+                } else {
+                    // A last line without its ending gets one: something
+                    // follows it now.
+                    if let Some(last) = out.last_mut() {
+                        if last.1.is_empty() {
+                            last.1 = eol;
+                        }
+                    }
+                    if out.last().is_some_and(|(text, _)| !text.trim().is_empty()) {
+                        out.push(new(""));
+                    }
+                    out.push(new(HEADING));
                     out.push(new(""));
+                    out.push(new(INTRO));
+                    out.push(new(""));
+                    out.extend(missing.iter().map(|(_, line)| new(line)));
+                    true
                 }
-                out.push(new(HEADING));
-                out.push(new(""));
-                out.push(new(INTRO));
-                out.push(new(""));
-                out.extend(missing.iter().map(|(_, line)| new(line)));
             }
+        };
+        if written {
+            changes.added = missing.iter().map(|(id, _)| id.clone()).collect();
+        } else {
+            changes.refused = missing.iter().map(|(id, _)| id.clone()).collect();
         }
-        changes.added = missing.iter().map(|(id, _)| id.clone()).collect();
     }
     let text = out
         .iter()
@@ -269,14 +371,22 @@ pub struct Standing {
 }
 
 impl Standing {
-    /// `None` outside a repository.
-    pub fn read(dirs: &Dirs) -> Option<Standing> {
-        let root = dirs.repo_root.as_deref()?;
+    /// `Ok(None)` outside a repository. An AGENTS.md that exists but cannot
+    /// be read is an error, never an empty map: what it holds is unknown,
+    /// and the caller says so and stays partial (OHJ-005).
+    pub fn read(dirs: &Dirs) -> Result<Option<Standing>> {
+        let Some(root) = dirs.repo_root.as_deref() else {
+            return Ok(None);
+        };
         let agents_md = root.join("AGENTS.md");
-        let in_file = std::fs::read_to_string(&agents_md)
-            .map(|text| lines_in(&text))
-            .unwrap_or_default();
-        Some(Standing { agents_md, in_file })
+        let in_file = match std::fs::read_to_string(&agents_md) {
+            Ok(text) => lines_in(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot read {}", agents_md.display()))
+            }
+        };
+        Ok(Some(Standing { agents_md, in_file }))
     }
 
     /// Whether AGENTS.md holds `node`'s line as it is now: a line of its id
@@ -492,18 +602,28 @@ pub fn write(at: &Path, dry_run: bool) -> Result<i32> {
         }
     };
     let (text, changes) = with_lessons(&existing, &lines, &gone);
-    let code = if broken.is_empty() && unreviewed.is_empty() {
+    let code = if broken.is_empty() && unreviewed.is_empty() && changes.refused.is_empty() {
         0
     } else {
         crate::INCOMPLETE
     };
+    // WP-09 review round 3: a line no visible place was left for is said,
+    // never reported as held. The file ends inside a fenced block or an
+    // HTML comment, so writing there would be invisible to readers and
+    // duplicated on every run.
+    for id in &changes.refused {
+        eprintln!(
+            "ohjaa lessons: the line of `{id}` is not written: {} ends inside a fenced block or an HTML comment, so no visible place to write it is left; close the fence or comment and run `ohjaa lessons` again",
+            agents_md.display()
+        );
+    }
     if text == existing {
         if lines.is_empty() && changes.removed.is_empty() {
             println!(
                 "ohjaa lessons: no lesson is accepted for {}; nothing to write",
                 root.display()
             );
-        } else {
+        } else if changes.refused.is_empty() {
             println!(
                 "ohjaa lessons: nothing to change: {} holds this repository's lessons ({})",
                 agents_md.display(),
@@ -705,6 +825,89 @@ mod tests {
                 "{HEADING}\n\n- mine\n```\n## not a heading\n```\n{}\n\n## Next\n",
                 line(&rust)
             )
+        );
+    }
+
+    #[test]
+    fn a_marked_line_inside_a_fence_is_no_insertion_point() {
+        // WP-09 review: a missing lesson must never be written inside an
+        // example — invisible to readers, duplicated on every run. The old
+        // search took the fenced marked line as the insertion point (RED).
+        let rust = node("rust", Kind::Decision, "Rust only.");
+        let fenced = format!(
+            "{HEADING}\n\n- mine\n```\n- {MARK}example{MARK_END} not ohjaa's\n```\n\n## Next\n"
+        );
+        let (text, _) = with_lessons(&fenced, &lines(&[&rust]), &[]);
+        assert_eq!(
+            text,
+            format!(
+                "{HEADING}\n\n- mine\n```\n- {MARK}example{MARK_END} not ohjaa's\n```\n{}\n\n## Next\n",
+                line(&rust)
+            ),
+            "the new line goes after the closing fence, outside the example"
+        );
+    }
+
+    #[test]
+    fn a_commented_out_heading_is_no_section_and_no_insertion_point() {
+        // WP-09 review round 2: a `## Lessons` inside an HTML comment is
+        // commented out, not a section. The old scan took it, took the next
+        // hidden heading as the section's end, and wrote the missing lesson
+        // inside the comment (RED). Now no section is found and a fresh one
+        // is appended at the end, outside the comment.
+        let rust = node("rust", Kind::Decision, "Rust only.");
+        let commented = format!("# G\n\n<!--\n{HEADING}\n## Hidden\n-->\n\n## Next\n\nText.\n");
+        let (text, changes) = with_lessons(&commented, &lines(&[&rust]), &[]);
+        assert_eq!(
+            text,
+            format!(
+                "# G\n\n<!--\n{HEADING}\n## Hidden\n-->\n\n## Next\n\nText.\n\n{HEADING}\n\n{INTRO}\n\n{}\n",
+                line(&rust)
+            ),
+            "a fresh section is appended at the end, outside the comment"
+        );
+        assert_eq!(changes.added, vec!["rust"]);
+    }
+
+    #[test]
+    fn no_section_is_appended_where_the_file_ends_inside_a_fence_or_comment() {
+        // WP-09 review round 2: appending at the end is only valid when the
+        // end itself is outside a fenced block or an HTML comment. A file
+        // ending inside an unclosed one got a fresh section written into
+        // it — invisible to readers, and duplicated on every run because
+        // `lines_in` cannot see it (RED). Now nothing is written and nothing
+        // is claimed; the lines stay missing and `list` says so.
+        let rust = node("rust", Kind::Decision, "Rust only.");
+        for open in [
+            "# G\n\n<!--\n- a person's note\n",
+            "# G\n\n```\n- an example\n",
+        ] {
+            let (text, changes) = with_lessons(open, &lines(&[&rust]), &[]);
+            assert_eq!(text, open, "the file is left untouched: {open:?}");
+            assert!(
+                changes.added.is_empty(),
+                "nothing is claimed as added: {open:?}"
+            );
+            assert_eq!(
+                changes.refused,
+                vec!["rust"],
+                "the refusal is recorded, not silent: {open:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_inside_a_comment_is_no_insertion_anchor() {
+        // WP-09 review round 2: the insertion search must not anchor on a
+        // line inside an HTML comment — writing after it lands inside the
+        // comment (RED without the comment-aware after-states).
+        let rust = node("rust", Kind::Decision, "Rust only.");
+        let commented = format!("{HEADING}\n- mine\n<!--\nsome text\n");
+        let (text, _) = with_lessons(&commented, &lines(&[&rust]), &[]);
+        assert_eq!(
+            text,
+            format!("{HEADING}\n- mine\n{}\n\n<!--\nsome text\n", line(&rust)),
+            "the new line goes before the comment, outside it"
         );
     }
 

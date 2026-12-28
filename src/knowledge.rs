@@ -1251,31 +1251,67 @@ pub fn held(text: &str) -> Result<Held> {
 /// The generated block's lines in `text`: from the start of its begin line
 /// to the end of its end line (its newline too, when it has one). A marker
 /// without its partner, one inside a line, or a second block is refused:
-/// guessing where a block ends could delete what a person wrote.
+/// guessing where a block ends could delete what a person wrote. Markers
+/// inside a fenced block or an HTML comment are code or not read at all —
+/// `lessons::lines_in` reads them that way — so they neither open nor close
+/// a block nor count towards one (OHJ-004).
 fn find_block(text: &str) -> Result<Option<std::ops::Range<usize>>> {
-    let begins = text.matches(BLOCK_PREFIX).count();
-    let ends = text.matches(BLOCK_END).count();
-    if begins == 0 && ends == 0 {
-        return Ok(None);
-    }
-    let mut start = None;
+    let mut begins = 0usize;
+    let mut ends = 0usize;
+    let mut start: Option<usize> = None;
+    let mut finish: Option<usize> = None;
+    let (mut fence, mut comment) = (false, false);
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         let bare = line.trim();
-        match start {
-            None if bare.starts_with(BLOCK_PREFIX) => start = Some(at),
-            Some(start) if bare == BLOCK_END && begins == 1 && ends == 1 => {
-                return Ok(Some(start..at + line.len()))
+        if comment {
+            comment = !bare.contains("-->")
+                || crate::lessons::opens_comment(&bare[bare.rfind("-->").unwrap_or(0)..]);
+            at += line.len();
+            continue;
+        }
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = !fence;
+            at += line.len();
+            continue;
+        }
+        if !fence {
+            // Counted as the old substring count did, so a marker inside a
+            // line is still refused; only fenced or commented ones are not.
+            begins += line.matches(BLOCK_PREFIX).count();
+            ends += line.matches(BLOCK_END).count();
+            if start.is_none() && bare.starts_with(BLOCK_PREFIX) {
+                start = Some(at);
             }
-            _ => {}
+            if bare == BLOCK_END && finish.is_none() {
+                finish = Some(at + line.len());
+            }
+            comment = crate::lessons::opens_comment(line);
         }
         at += line.len();
+    }
+    if begins == 0 && ends == 0 {
+        return Ok(None);
+    }
+    if begins == 1 && ends == 1 {
+        if let (Some(start), Some(finish)) = (start, finish) {
+            if start < finish {
+                return Ok(Some(start..finish));
+            }
+        }
     }
     refuse(
         "the file has an ohjaa knowledge marker without its partner, or more than one block; \
          fix it by hand"
             .to_owned(),
     )
+}
+
+/// The generated block's byte range in `text`, for hashing it at apply and
+/// verifying it at undo (WP-09): the same range [`without_block`] strips.
+pub(crate) fn block_range(text: &str) -> Result<Option<std::ops::Range<usize>>> {
+    find_block(text)
 }
 
 /// What went in around a block that was not there before, so that taking it

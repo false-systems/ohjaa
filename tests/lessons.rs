@@ -616,6 +616,44 @@ fn lessons_writes_the_section_into_the_working_copy_and_nothing_else() {
     world.sent_nothing();
 }
 
+/// WP-09 review round 3: when AGENTS.md ends inside an unclosed fence or
+/// comment, no visible place to write is left. The accepted lines are not
+/// written, the command says so and exits incomplete — it never claims the
+/// file holds them (RED: it said "nothing to change … holds this
+/// repository's lessons" and exited 0).
+#[test]
+fn lessons_says_when_no_visible_place_is_left_and_exits_incomplete() {
+    let world = World::new("nowrite");
+    world.accepted_node("widget-uses-rust", "decision", RUST);
+    for (tag, ending) in [
+        ("comment", "<!--\n- a person's note\n"),
+        ("fence", "```\n- an example\n"),
+    ] {
+        let agents_md = format!("{AGENTS}{ending}");
+        world.put("AGENTS.md", &agents_md);
+        let (stdout, stderr, code) = world.lessons(&[]);
+        assert_eq!(code, Some(4), "{tag}: {stdout}{stderr}");
+        assert!(
+            stderr.contains("the line of `widget-uses-rust` is not written"),
+            "{tag}: {stderr}"
+        );
+        assert!(
+            stderr.contains("ends inside a fenced block or an HTML comment"),
+            "{tag}: {stderr}"
+        );
+        assert!(
+            !stdout.contains("holds this repository's lessons"),
+            "{tag}: never claimed as held: {stdout}"
+        );
+        assert_eq!(world.agents_md(), agents_md, "{tag}: the file is untouched");
+        // A dry run says the same and still writes nothing.
+        let (stdout, stderr, code) = world.lessons(&["--dry-run"]);
+        assert_eq!(code, Some(4), "{tag} dry run: {stdout}{stderr}");
+        assert_eq!(world.agents_md(), agents_md, "{tag} dry run: untouched");
+    }
+    world.sent_nothing();
+}
+
 /// Until `ohjaa lessons` writes it, a current repo node is carried in the
 /// briefing, marked, and `list` says how it gets there.
 #[test]
