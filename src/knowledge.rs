@@ -23,9 +23,8 @@
 //! person decides it.
 
 use std::fmt::Write as _;
-use std::io::{IsTerminal, Write as _};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -1786,11 +1785,11 @@ pub fn propose(dirs: &Dirs, loaded: &Loaded, proposal: Proposal, today: Date) ->
         .collect();
     check_fits(loaded, proposal.scope, &node, &[], &beside)?;
 
-    std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
     // A new proposal is published without replacing any destination. Besides
     // protecting links, the atomic hard-link makes two same-id writers have
-    // one winner rather than letting the last rename erase the first.
-    if !write_new_atomic(&path, text.as_bytes())? {
+    // one winner rather than letting the last rename erase the first. Missing
+    // directories are created in the no-follow walk itself.
+    if !write_new_atomic(dirs, &path, text.as_bytes())? {
         return refuse(format!("`{}` already exists; choose another id", node.id));
     }
     crate::occurrence::proposed(dirs, &node, proposal.scope, repo.as_deref(), &path);
@@ -1841,8 +1840,8 @@ fn check_fits(
     Ok(())
 }
 
-fn write_atomic(path: &Path, text: &str) -> Result<()> {
-    write_bytes_atomic(path, text.as_bytes())
+fn write_atomic(dirs: &Dirs, path: &Path, text: &str) -> Result<()> {
+    write_bytes_atomic(dirs, path, text.as_bytes())
 }
 
 /// The temporary name used by the old publisher. It is never opened for
@@ -1931,18 +1930,6 @@ fn refuse_write_links<'a>(dirs: &Dirs, paths: impl IntoIterator<Item = &'a Path>
     refuse_links_with_action(dirs, paths, "nothing is written")
 }
 
-static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-/// Best-effort cleanup by pathname, not by the opened file's identity. A
-/// replaced temporary path is therefore not inode-verified.
-struct TempCleanup(PathBuf);
-
-impl Drop for TempCleanup {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
 fn no_follow_open_error(error: &std::io::Error) -> bool {
     #[cfg(unix)]
     {
@@ -1955,189 +1942,112 @@ fn no_follow_open_error(error: &std::io::Error) -> bool {
     }
 }
 
-/// Create a new temporary file beside `path` with a no-follow open of its
-/// final component and without reusing another writer's name. The sequence
-/// and timestamp make names unique within and across processes; `create_new`
-/// remains the final guard if a name is nevertheless raced for. A stable
-/// parent directory is required; this is not component-wise no-follow resolution.
-fn create_temp(path: &Path, mode: Option<u32>) -> Result<(PathBuf, std::fs::File)> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .with_context(|| format!("{} has no directory", path.display()))?;
-    let name = path
-        .file_name()
-        .with_context(|| format!("{} has no file name", path.display()))?
-        .to_string_lossy();
-    for _ in 0..128 {
-        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let temp = parent.join(format!(
-            ".{name}.ohjaa-{}-{nanos}-{sequence}.tmp",
-            std::process::id()
-        ));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.custom_flags(libc::O_NOFOLLOW);
-            // Created with the destination's mode from the start, so no
-            // window exists in which another user could open the temporary
-            // file under a more permissive mode and keep the descriptor
-            // when private contents are written (review round 2, look).
-            // None keeps the system default for a new destination.
-            if let Some(mode) = mode {
-                options.mode(mode);
-            }
-        }
-        match options.open(&temp) {
-            Ok(file) => return Ok((temp, file)),
-            Err(error) if no_follow_open_error(&error) || is_link(&temp) => {
-                return Err(link_error(&temp, "nothing is written"));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                // A regular-file collision is safe to retry with a fresh
-                // name. A link was handled above, without opening it.
-                continue;
-            }
-            Err(error) => {
-                return Err(error).with_context(|| format!("cannot write {}", temp.display()));
-            }
+/// The anchor and relative path of a write under ohjaa's own homes: the
+/// config home or the state home, whichever holds `path`. A write under
+/// neither is refused: every knowledge write lives below one of them.
+fn anchor_and_relative<'a>(dirs: &'a Dirs, path: &Path) -> Result<(&'a Path, PathBuf)> {
+    for root in [&dirs.home, &dirs.state] {
+        if let Ok(relative) = path.strip_prefix(root) {
+            return Ok((root, relative.to_path_buf()));
         }
     }
     bail!(
-        "cannot create a unique temporary file for {}",
+        "{} is outside every home ohjaa writes in; nothing is written",
         path.display()
     )
 }
 
-/// Publish `bytes` beside their destination and atomically make them visible
-/// while the parent directory remains stable. New destinations use a hard
-/// link, which is an atomic no-clobber operation; an existing regular file is
-/// replaced by rename. Destination and temporary-file checks use
-/// `symlink_metadata`, and the temporary file's final component is opened
-/// with `O_NOFOLLOW` on Unix. These point-in-time checks do not prevent a
-/// parent or destination pathname swap before the final operation.
-///
-/// The boolean is false when another writer appeared at a previously absent
-/// destination. The caller must not overwrite that writer's file. Cleanup is
-/// path-based; after a successful hard link, a cleanup failure can be returned
-/// even though the destination is already visible.
-fn write_bytes_atomic_mode(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
-    refuse_file_links(path)?;
-    let existing = match std::fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(link_error(path, "nothing is written"));
-            }
-            if !meta.is_file() {
-                return Err(NotDone(format!(
-                    "nothing is written: {} is not a regular file",
-                    path.display()
-                ))
-                .into());
-            }
-            Some(meta)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(error).with_context(|| format!("cannot inspect {}", path.display()));
-        }
-    };
-    if !replace && existing.is_some() {
-        return Ok(false);
+/// Open the parent directory of `path` below its home anchor, walking every
+/// component without following a link (creating missing ones when `create`),
+/// and split off the file name.
+fn open_parent(
+    dirs: &Dirs,
+    path: &Path,
+    create: bool,
+) -> Result<(crate::nofollow::DirFd, std::ffi::OsString)> {
+    let (root, relative) = anchor_and_relative(dirs, path)?;
+    // Creating the anchor itself is pathname-based (its parent is the
+    // person's own config or state directory, the same-UID boundary); the
+    // no-follow open right after still refuses an anchor that is a link.
+    if create {
+        std::fs::create_dir_all(root)
+            .with_context(|| format!("cannot create {}", root.display()))?;
     }
-
-    // The mode the temporary file is created with: the destination's own,
-    // read without following a link above, so private contents are never
-    // held under a more permissive mode even for a moment. A new
-    // destination keeps the system default.
-    #[cfg(unix)]
-    let create_mode = existing.as_ref().map(|meta| {
-        use std::os::unix::fs::PermissionsExt as _;
-        meta.permissions().mode() & 0o7777
-    });
-    #[cfg(not(unix))]
-    let create_mode: Option<u32> = None;
-    let (temp, mut file) = create_temp(path, create_mode)?;
-    let _cleanup = TempCleanup(temp.clone());
-    // The destination's permissions are applied before any content is
-    // written, so the temporary file never holds the destination's bytes
-    // under a more permissive mode than the destination itself (review
-    // round 1, look). The mode is read without following a destination
-    // link, above.
-    #[cfg(unix)]
-    if let Some(meta) = &existing {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = meta.permissions().mode() & 0o7777;
-        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(mode))
-            .with_context(|| format!("cannot set the mode of {}", temp.display()))?;
-    }
-    file.write_all(bytes)
-        .with_context(|| format!("cannot write {}", temp.display()))?;
-    drop(file);
-
-    // The destination may have changed while the temporary file was written.
-    // Recheck for a detected link immediately before rename, and do not replace
-    // a new destination that another writer won while these bytes were prepared.
-    // A link installed after this check can still be replaced by rename.
-    refuse_file_links(path)?;
-    let replace_existing = replace && existing.is_some();
-    if replace_existing {
-        match std::fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {}
-            Ok(_) => return Ok(false),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => {
-                return Err(error).with_context(|| format!("cannot inspect {}", path.display()));
-            }
-        }
-        std::fs::rename(&temp, path).with_context(|| format!("cannot write {}", path.display()))?;
-        return Ok(true);
-    }
-
-    match std::fs::hard_link(&temp, path) {
-        Ok(()) => {
-            std::fs::remove_file(&temp)
-                .with_context(|| format!("cannot remove {}", temp.display()))?;
-            Ok(true)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            if is_link(path) {
-                Err(link_error(path, "nothing is written"))
-            } else {
-                Ok(false)
-            }
-        }
-        Err(error) => Err(error).with_context(|| format!("cannot write {}", path.display())),
-    }
+    let anchor = crate::nofollow::Anchor::unpinned(root.to_path_buf()).open()?;
+    anchor.walk_to_parent(&relative, create)
 }
 
-/// Replace a file atomically while its parent remains stable, or refuse if
-/// another writer appeared at a previously absent destination. Detected link
-/// refusals are `NotDone` (exit 4). A cleanup error after a successful hard
-/// link can be returned after publication; an error alone does not prove that
-/// the destination was not written.
-pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    if write_bytes_atomic_mode(path, bytes, true)? {
+/// Publish `bytes` at `name` in the held parent directory, replacing an
+/// existing regular file. `Ok(false)` from the publisher — another writer
+/// appeared, or the destination changed underfoot — is a refusal: the
+/// caller's file is left untouched.
+pub fn write_bytes_atomic_in(
+    parent: &crate::nofollow::DirFd,
+    name: &std::ffi::OsStr,
+    display: &Path,
+    bytes: &[u8],
+) -> Result<()> {
+    if crate::nofollow::publish_in(
+        parent,
+        name,
+        display,
+        bytes,
+        true,
+        crate::nofollow::PublishMode::FromDestination,
+    )? {
         Ok(())
     } else {
         Err(NotDone(format!(
             "nothing is written: {} changed while it was being written",
-            path.display()
+            display.display()
         ))
         .into())
     }
 }
 
+/// Replace a file atomically below its home anchor, or refuse if another
+/// writer appeared at a previously absent destination. Below the anchor no
+/// link is followed at any component, at open time; once the parent is held
+/// by descriptor, no pathname swap of any ancestor can redirect the publish.
+/// Detected link refusals are `NotDone` (exit 4). A cleanup error after a
+/// successful hard link can be returned after publication; an error alone
+/// does not prove that the destination was not written.
+pub fn write_bytes_atomic(dirs: &Dirs, path: &Path, bytes: &[u8]) -> Result<()> {
+    let (parent, name) = open_parent(dirs, path, true)?;
+    write_bytes_atomic_in(&parent, &name, path, bytes)
+}
+
 /// Publish a new file without replacing any existing destination. `Ok(false)`
 /// means the destination already exists (or won a concurrent race).
-fn write_new_atomic(path: &Path, bytes: &[u8]) -> Result<bool> {
-    write_bytes_atomic_mode(path, bytes, false)
+fn write_new_atomic(dirs: &Dirs, path: &Path, bytes: &[u8]) -> Result<bool> {
+    let (parent, name) = open_parent(dirs, path, true)?;
+    crate::nofollow::publish_in(
+        &parent,
+        &name,
+        path,
+        bytes,
+        false,
+        crate::nofollow::PublishMode::FromDestination,
+    )
+}
+
+/// Remove `path` below its home anchor, dirfd-relative, so no pathname swap
+/// can redirect the removal. `missing_ok` tolerates a file already gone.
+fn remove_file_at(dirs: &Dirs, path: &Path, missing_ok: bool) -> Result<()> {
+    let (parent, name) = open_parent(dirs, path, false)?;
+    match parent.remove_at(&name) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let not_found = error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+            if missing_ok && not_found {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 /// What a decision changed, for the person to see and commit.
@@ -2494,21 +2404,20 @@ pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
             .into_iter()
             .chain(replaced_files.iter().map(PathBuf::as_path)),
     )?;
-    std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let mut outcome = Outcome {
         acceptance: Some(crate::occurrence::Acceptance::prepare(dirs, &pending)),
         ..Outcome::default()
     };
-    write_atomic(&path, &fk::to_text(&node))?;
+    write_atomic(dirs, &path, &fk::to_text(&node))?;
     outcome.written.push(path.clone());
     for (old, old_path) in replaced.iter().zip(replaced_files) {
-        write_atomic(&old_path, &fk::to_text(&old.node))?;
+        write_atomic(dirs, &old_path, &fk::to_text(&old.node))?;
         outcome.written.push(old_path);
     }
     // A proposal waiting among the proposals, or a proposed node in a scope
     // directory that is not where the current one now is.
     if pending.path != path {
-        std::fs::remove_file(&pending.path)?;
+        remove_file_at(dirs, &pending.path, false)?;
         outcome.removed.push(pending.path.clone());
     }
     outcome.repo = (pending.scope == Scope::Repo)
@@ -2538,18 +2447,13 @@ pub fn reject(dirs: &Dirs, which: Which) -> Result<Outcome> {
     refuse_links(dirs, [pending.path.as_path()])?;
     match &pending.edit {
         Some((_, Some(head))) => {
-            write_bytes_atomic(&pending.path, head)?;
+            write_bytes_atomic(dirs, &pending.path, head)?;
             outcome.written.push(pending.path.clone());
         }
         edit => {
-            match std::fs::remove_file(&pending.path) {
-                // Gone already: a rejection whose commit failed, or a
-                // deletion by hand, which this decision now commits.
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                done => {
-                    done.with_context(|| format!("cannot remove {}", pending.path.display()))?
-                }
-            }
+            // Gone already is fine: a rejection whose commit failed, or a
+            // deletion by hand, which this decision now commits.
+            remove_file_at(dirs, &pending.path, true)?;
             outcome.removed.push(pending.path.clone());
             // A proposed node the home's history holds: its removal is the
             // decision's to commit.
@@ -2588,11 +2492,9 @@ fn amend(
         .then(|| dirs.repo_clone())
         .flatten();
     refuse_links(dirs, [path.as_path()])?;
-    // A file deleted by hand is written back, as decided.
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    }
-    write_atomic(&path, &fk::to_text(&node))?;
+    // A file deleted by hand is written back, as decided; missing
+    // directories are created in the no-follow walk itself.
+    write_atomic(dirs, &path, &fk::to_text(&node))?;
     Ok(Outcome {
         written: vec![path],
         repo,
@@ -2964,10 +2866,11 @@ mod tests {
         let mut writers = Vec::new();
         for bytes in [&b"first writer\n"[..], &b"second writer\n"[..]] {
             let path = path.clone();
+            let dirs = sandbox.dirs.clone();
             let barrier = barrier.clone();
             writers.push(std::thread::spawn(move || {
                 barrier.wait();
-                write_new_atomic(&path, bytes)
+                write_new_atomic(&dirs, &path, bytes)
             }));
         }
         barrier.wait();
@@ -4557,7 +4460,13 @@ mod tests {
             let destination = root.join("AGENTS.md");
             std::fs::write(&destination, b"private\n").unwrap();
             std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o600)).unwrap();
-            let (temp, _file) = create_temp(&destination, Some(0o600)).unwrap();
+            let anchor = crate::nofollow::Anchor::unpinned(root.clone())
+                .open()
+                .unwrap();
+            let (temp_name, _file) = anchor
+                .create_temp(std::ffi::OsStr::new("AGENTS.md"), Some(0o600))
+                .unwrap();
+            let temp = root.join(&temp_name);
             let mode = std::fs::metadata(&temp).unwrap().permissions().mode() & 0o7777;
             let _ = std::fs::remove_file(&temp);
             let _ = std::fs::remove_dir_all(&root);

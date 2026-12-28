@@ -208,12 +208,31 @@ pub fn lock_file(path: &std::path::Path, wait: Duration) -> Result<FileLock> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("cannot create {}", parent.display()))?;
+        // A lock folder that is a link is refused (point-in-time, like
+        // every pathname check above an anchor): two ohjaas must resolve
+        // the same folder, and a link could point them at different ones.
+        if std::fs::symlink_metadata(parent).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(crate::knowledge::NotDone(format!(
+                "nothing is written: {} is a link, and ohjaa writes nothing through it",
+                parent.display()
+            ))
+            .into());
+        }
     }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
+    // One pathname open, as before: every ohjaa must resolve the same path
+    // to share the lock, so the resolution is the agreement itself — a held
+    // directory descriptor would add a window where a recreated folder
+    // leaves the descriptor stale, and nothing else. The final component is
+    // opened no-follow on unix: a link planted at the lock's path is
+    // refused, never followed to a file two ohjaas would not share.
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options
         .open(path)
         .with_context(|| format!("cannot open {}", path.display()))?;
     #[cfg(unix)]

@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use knowledge_node::{self as fk, Node, Scope, Status};
 
+use crate::gitconfig;
 use crate::knowledge::{self, Dirs, Loaded};
-use crate::{gitconfig, home};
 
 /// The heading of the section ohjaa writes in AGENTS.md.
 pub const HEADING: &str = "## Lessons";
@@ -425,6 +425,12 @@ fn within(root: &Path, agents_md: &Path) -> Result<()> {
 /// keeps whatever line AGENTS.md holds of it, and is said (exit 4).
 pub fn write(at: &Path, dry_run: bool) -> Result<i32> {
     let (root, _) = gitconfig::repo_at(at)?;
+    // The anchor is discovered now, before anything is read or prepared: the
+    // canonical root and its identity are recorded here, so a root swapped
+    // at any later point — during the read, the preparation, or the write —
+    // is refused by the pin instead of being pinned as the new directory.
+    let anchor_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    let anchor_identity = crate::nofollow::identity_of(&anchor_root)?;
     let dirs = Dirs::resolve(Some(&root))?;
     let loaded = knowledge::load(&dirs)?;
     // Nothing read is not nothing accepted: AGENTS.md is left as it is.
@@ -516,7 +522,28 @@ pub fn write(at: &Path, dry_run: bool) -> Result<i32> {
         );
         return Ok(code);
     }
-    home::write_file(&agents_md, &text, None)?;
+    // The write is anchored at the working copy root discovered at the top
+    // of this command, pinned to the identity recorded then: a root swapped
+    // at any point since is refused. An allowed internal link (`within`,
+    // above) is written at its canonical in-root target; below the root no
+    // link is followed at any component, at open time, and no pathname swap
+    // can redirect the publish.
+    let write_path =
+        if std::fs::symlink_metadata(&agents_md).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            std::fs::canonicalize(&agents_md).unwrap_or_else(|_| anchor_root.join("AGENTS.md"))
+        } else {
+            anchor_root.join("AGENTS.md")
+        };
+    let anchor = crate::nofollow::Anchor {
+        path: anchor_root.clone(),
+        identity: anchor_identity,
+    }
+    .open()?;
+    let relative = write_path
+        .strip_prefix(&anchor_root)
+        .with_context(|| format!("cannot resolve {}", write_path.display()))?;
+    let (parent, name) = anchor.walk_to_parent(relative, true)?;
+    crate::knowledge::write_bytes_atomic_in(&parent, &name, &write_path, text.as_bytes())?;
     println!(
         "ohjaa lessons: wrote the lessons into {}: review it, then commit and push it like any \
          change",

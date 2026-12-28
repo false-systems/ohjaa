@@ -418,46 +418,108 @@ pub fn write_file(path: &Path, contents: &str, mode: Option<u32>) -> Result<()> 
 
 /// [`write_file`], with `check` run on the written temporary file before it
 /// replaces `path`; a failed check leaves `path` as it was.
+///
+/// The write is anchored at the target's parent directory, pinned to the
+/// identity read after the canonicalization: a directory swapped since is
+/// refused. The temporary file is uniquely named and opened no-follow, the
+/// mode is applied by `fchmod` on the held file before any content is
+/// written, and the publish is dirfd-relative, so no pathname swap can
+/// redirect it. A link that appears at the destination after the
+/// canonicalization is refused, not replaced; a destination another writer
+/// created meanwhile is never clobbered.
 pub fn write_checked(
     path: &Path,
     contents: &str,
     mode: Option<u32>,
     check: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // A symbolic link (a dotfiles checkout) is written through, never
+    // replaced: the target is canonicalized here, as policy, and the write
+    // then goes to that canonical path through the no-follow core. When the
+    // file does not exist yet, the canonicalization fails, so the directory
+    // is canonicalized instead and the name joined: a first write into a
+    // dotfiles directory that is itself a link still goes through the
+    // person's own link rather than being refused by the no-follow anchor.
+    let target = match std::fs::canonicalize(path) {
+        Ok(target) => target,
+        Err(_) => match path
+            .parent()
+            .and_then(|parent| std::fs::canonicalize(parent).ok())
+        {
+            Some(dir) => dir.join(path.file_name().unwrap_or_default()),
+            None => path.to_path_buf(),
+        },
+    };
     let dir = target
         .parent()
         .with_context(|| format!("{} has no directory", target.display()))?;
+    // Creating the anchor itself is pathname-based (its parent is the
+    // person's own directory, the same-UID boundary); the pinned no-follow
+    // open right after still refuses a directory swapped since.
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let anchor = crate::nofollow::Anchor {
+        path: dir.to_path_buf(),
+        identity: crate::nofollow::identity_of(dir)?,
+    }
+    .open()?;
     let name = target
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temp = dir.join(format!(".{name}.ohjaa-{}", std::process::id()));
-    std::fs::write(&temp, contents).with_context(|| format!("cannot write {}", temp.display()))?;
+        .with_context(|| format!("{} has no file name", target.display()))?;
+    // The mode: the parameter, else the destination's own, read without
+    // following a link; applied before any content is written.
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = mode.or_else(|| {
-            std::fs::metadata(&target)
-                .ok()
-                .map(|meta| meta.permissions().mode() & 0o7777)
-        });
-        if let Some(mode) = mode {
-            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(mode))
-                .with_context(|| format!("cannot set the mode of {}", temp.display()))?;
-        }
-    }
+    let mode = mode.or_else(|| {
+        anchor
+            .metadata_at(name)
+            .ok()
+            .flatten()
+            .map(|meta| meta.mode)
+    });
     #[cfg(not(unix))]
     let _ = mode;
-    if let Err(error) = check(&temp) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(error);
+    match crate::nofollow::publish_in_checked(
+        &anchor,
+        name,
+        &target,
+        contents.as_bytes(),
+        true,
+        crate::nofollow::PublishMode::Exact(mode),
+        check,
+    )? {
+        true => Ok(()),
+        false => Err(crate::knowledge::NotDone(format!(
+            "nothing is written: {} changed while it was being written",
+            target.display()
+        ))
+        .into()),
     }
-    std::fs::rename(&temp, &target).with_context(|| {
-        let _ = std::fs::remove_file(&temp);
-        format!("cannot replace {}", target.display())
-    })
+}
+
+/// Remove `path`, dirfd-relative below its parent anchor, so no pathname
+/// swap can redirect the removal. A file already gone is not an error; a
+/// parent that is a link is refused, never followed.
+pub fn remove_file(path: &Path) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .with_context(|| format!("{} has no directory", path.display()))?;
+    let anchor = crate::nofollow::Anchor::unpinned(parent.to_path_buf()).open()?;
+    let name = path
+        .file_name()
+        .with_context(|| format!("{} has no file name", path.display()))?;
+    match anchor.remove_at(name) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let gone = error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+            if gone {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 /// The first `name` on PATH, as the shell finds it: made absolute, never
@@ -478,6 +540,35 @@ pub fn quote_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A first write into a dotfiles directory that is itself a link (the
+    /// file does not exist yet, so the target cannot be canonicalized):
+    /// the write goes through the person's own link, as the dotfiles
+    /// policy promises, instead of being refused by the no-follow anchor.
+    #[cfg(unix)]
+    #[test]
+    fn a_first_write_into_a_linked_dotfiles_directory_goes_through_the_link() {
+        let dir = std::env::temp_dir().join(format!("ohjaa-linkdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let real = dir.join("real-dotfiles");
+        std::fs::create_dir_all(&real).unwrap();
+        let linked = dir.join(".claude");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        let file = linked.join("CLAUDE.md");
+        write_file(&file, "# Mine\n", None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(real.join("CLAUDE.md")).unwrap(),
+            "# Mine\n"
+        );
+        assert!(
+            std::fs::symlink_metadata(&linked)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link is written through, never replaced"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A home whose `.git` is a file (a linked worktree of another
     /// repository): the lock goes in the folder it names, and so does the
