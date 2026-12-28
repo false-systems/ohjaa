@@ -737,9 +737,14 @@ pub fn publish_in_checked(
     // an entry swapped for a link (or another file) while the bytes were
     // being written is refused, never published.
     #[cfg(unix)]
-    let temp_identity = {
+    let temp_identity: Option<(u64, u64)> = {
         use std::os::unix::fs::MetadataExt as _;
-        file.metadata().ok().map(|meta| (meta.dev(), meta.ino()))
+        // A failed read refuses: on unix the verification is always active,
+        // never silently disabled by a metadata error.
+        let meta = file
+            .metadata()
+            .with_context(|| format!("cannot read the temporary file for {}", display.display()))?;
+        Some((meta.dev(), meta.ino()))
     };
     #[cfg(not(unix))]
     let temp_identity: Option<(u64, u64)> = None;
@@ -1138,6 +1143,7 @@ mod tests {
         let (parent, name) = anchor.walk_to_parent(Path::new("dest.md"), false).unwrap();
         let display = anchor_path.join("dest.md");
 
+        let swapped = std::cell::RefCell::new(None);
         let error = publish_in_checked(
             &parent,
             &name,
@@ -1149,6 +1155,7 @@ mod tests {
                 // The attacker replaces the temporary entry with a link.
                 std::fs::remove_file(temp).unwrap();
                 std::os::unix::fs::symlink(&victim, temp).unwrap();
+                *swapped.borrow_mut() = Some(temp.to_path_buf());
                 Ok(())
             },
         )
@@ -1159,6 +1166,17 @@ mod tests {
             "nothing is published at the destination"
         );
         assert_eq!(std::fs::read(&victim).unwrap(), b"precious\n");
+        // The replacement link is left alone: the cleanup must not delete an
+        // entry that is no longer ohjaa's file (this assertion fails with the
+        // cleanup left armed).
+        let swapped = swapped.borrow().clone().expect("the hook ran");
+        assert!(
+            std::fs::symlink_metadata(&swapped)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the detected link survives the refusal: {swapped:?}"
+        );
     }
 
     /// A link planted at the destination before the publish is refused the

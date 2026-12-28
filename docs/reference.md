@@ -511,6 +511,12 @@ structurally for every write and remove:
 - The temporary file's identity is re-verified before the publish, so an
   entry swapped for a link while the bytes were being written is refused,
   never published.
+- The lock folder's link check is point-in-time, like every pathname check
+  above an anchor: a folder swapped for a link between the check and the
+  open can still redirect lock creation. The lock is the one operation
+  whose agreement IS pathname resolution — every ohjaa must resolve the
+  same path to share the lock — so it opens by pathname in one syscall
+  rather than through a held descriptor.
 - Two windows remain by construction, both between a check and the
   publish operation itself: a destination symlink installed between the
   final destination check and the `renameat` is replaced by the rename
