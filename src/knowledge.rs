@@ -6760,9 +6760,18 @@ mod tests {
         let sandbox = Sandbox::new("envelope-rollback");
         sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
         std::fs::create_dir_all(&sandbox.dirs.mine).unwrap();
-        // The node folder refuses the write; the envelope folder does not.
+        // The node folder refuses the write; the envelope folder does not
+        // (unless the tests run as root, which bypasses the mode — then
+        // the refusal this test pins cannot be produced here).
         std::fs::set_permissions(&sandbox.dirs.mine, std::fs::Permissions::from_mode(0o555))
             .unwrap();
+        let probe = sandbox.dirs.mine.join("probe");
+        if std::fs::write(&probe, b"").is_ok() {
+            std::fs::remove_file(&probe).unwrap();
+            std::fs::set_permissions(&sandbox.dirs.mine, std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            return;
+        }
         let result = accept(&sandbox.dirs, Which::Id("a"), date("2026-09-24"));
         assert!(result.is_err(), "the node write is refused: {:?}", result);
         // Nothing of the failed decision is left behind: no node file, and
