@@ -68,6 +68,53 @@ fn write_executable(path: &Path, text: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// Whether a committed path is a decision envelope named by its content
+/// identity (CL-02-O O-1): `decisions/…/sha256:<64 lowercase hex>.json`.
+fn is_decision_envelope(path: &str) -> bool {
+    let Some(below) = path.strip_prefix("decisions/") else {
+        return false;
+    };
+    let Some(file) = below.rsplit('/').next() else {
+        return false;
+    };
+    let Some(id) = file.strip_suffix(".json") else {
+        return false;
+    };
+    let Some(hex) = id.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex.len() == 64
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Every `sha256:<64 lowercase hex>` in `text` replaced by a placeholder: a
+/// decision envelope's id depends on its recording second, which sits inside
+/// the hashed bytes (OQ-3), so two otherwise identical decisions name
+/// different envelope files.
+fn without_envelope_ids(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("sha256:") {
+        out.push_str(&rest[..at]);
+        let hex = &rest[at + "sha256:".len()..];
+        let len = hex
+            .bytes()
+            .take_while(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+            .count();
+        if len == 64 {
+            out.push_str("sha256:<envelope>");
+            rest = &hex[64..];
+        } else {
+            out.push_str("sha256:");
+            rest = hex;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn git(dir: &Path, args: &[&str], home: &Path) {
     let status = Command::new("git")
         .args(args)
@@ -840,7 +887,14 @@ fn each_decision_is_one_commit_in_the_home_and_rewrites_the_agents_block() {
             "accept short-answers: Short answers." => "mine/short-answers.md",
             other => panic!("HEAD~{at} is `{other}`: {shown}"),
         };
-        assert_eq!(files, [own], "HEAD~{at}: {shown}");
+        // O-1: the decision's envelope is committed in the same commit as
+        // the node write — never silently excluded — and nothing else is.
+        assert_eq!(files.len(), 2, "HEAD~{at}: {shown}");
+        assert!(files.contains(&own), "HEAD~{at}: {shown}");
+        assert!(
+            files.iter().any(|file| is_decision_envelope(file)),
+            "HEAD~{at} holds no decision envelope named by its content identity: {shown}"
+        );
         subjects.push(subject);
     }
     subjects.sort();
@@ -910,10 +964,18 @@ fn eight_decisions_at_once_are_eight_commits_each_its_own() {
             .and_then(|rest| rest.split(':').next())
             .unwrap_or_else(|| panic!("{subject}"));
         assert!(subject.ends_with(&format!(": Parallel {n}.")), "{subject}");
-        assert_eq!(
-            files,
-            [format!("A\tmine/par-{n}.md")],
-            "{subject} holds its own node and nothing else: {log}"
+        // O-1: each commit holds its own node and its own decision envelope,
+        // and nothing else.
+        assert_eq!(files.len(), 2, "{subject}: {log}");
+        assert!(
+            files.contains(&format!("A\tmine/par-{n}.md").as_str()),
+            "{subject} holds its own node: {log}"
+        );
+        assert!(
+            files
+                .iter()
+                .any(|file| is_decision_envelope(file.trim_start_matches("A\t"))),
+            "{subject} holds its own decision envelope: {log}"
         );
         seen.push(n.to_owned());
     }
@@ -1066,7 +1128,10 @@ fn a_lesson_changed_by_hand_is_decided_from_any_folder_as_in_its_repository() {
     assert!(said.contains("Rejected: Undone rule"), "{said}");
     assert!(said.contains("0 still waiting"), "{said}");
 
-    // Each commit as `git show` gives it, its own id taken out.
+    // Each commit as `git show` gives it, its own id taken out, and the
+    // decision envelope's content identity with it (O-1: the envelope rides
+    // in the same commit as the node write; its id depends on the recording
+    // second, inside the hashed bytes per OQ-3).
     let shown = |at: usize, id: &str| {
         let output = Command::new("git")
             .args([
@@ -1080,7 +1145,7 @@ fn a_lesson_changed_by_hand_is_decided_from_any_folder_as_in_its_repository() {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .unwrap();
-        String::from_utf8_lossy(&output.stdout).replace(id, "<id>")
+        without_envelope_ids(&String::from_utf8_lossy(&output.stdout).replace(id, "<id>"))
     };
     assert_eq!(tty.history().len(), ids.len() * 2);
     let named = format!(

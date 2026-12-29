@@ -1005,6 +1005,9 @@ fn the_homes_history_never_takes_a_stray_file() {
         "notes.txt",
         "repos/acme/widget/repo.toml",
         "git/config",
+        // O-1: strays inside the decision envelopes' folder are left out too.
+        "decisions/mine/.DS_Store",
+        "decisions/mine/lima.json.tmp",
     ];
     let stray = |path: &str| {
         let path = config.join(path);
@@ -1036,6 +1039,23 @@ fn the_homes_history_never_takes_a_stray_file() {
     assert!(fs::read_to_string(config.join(".git/info/exclude"))
         .unwrap()
         .contains("!/mine/"));
+    // O-1: the allowlist lets the decision envelopes in, so a decision's
+    // commit can take them — git add refuses a path its excludes name, which
+    // would silently keep every envelope out of the home's history.
+    let envelope = format!("decisions/mine/sha256:{}.json", "0".repeat(64));
+    let path = config.join(&envelope);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "{}\n").unwrap();
+    sandbox.git(&config, &["add", "-A", "--", &envelope]);
+    sandbox.git(
+        &config,
+        &["commit", "-q", "-m", "accept lima", "--", &envelope],
+    );
+    let tracked = sandbox.git(&config, &["ls-files"]);
+    assert!(
+        tracked.lines().any(|line| line == envelope),
+        "the envelope is tracked: {tracked}"
+    );
 }
 
 /// #65's re-review: a home that is a linked worktree of another repository
@@ -1720,11 +1740,59 @@ fn every_command_stays_within_its_git_budget() {
         budget(what, starts.len(), at_most);
     }
 
+    // O-7/O-8: with decision envelopes in the home, reading the knowledge
+    // still costs the same one `cat-file` — the envelope folders ride in
+    // the same batch as the node folders, never a process of their own.
+    let envelope = format!("decisions/mine/sha256:{}.json", "0".repeat(64));
+    let path = sandbox.config().join(&envelope);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "{}\n").unwrap();
+    sandbox.git(&sandbox.config(), &["add", "-A", "--", &envelope]);
+    sandbox.git(
+        &sandbox.config(),
+        &["commit", "-q", "-m", "accept a-lesson", "--", &envelope],
+    );
+    let (starts, output) = sandbox.git_starts(sandbox.command("ohjaa", &widget).arg("brief"));
+    let (stdout, stderr) = text(&output);
+    assert!(
+        stdout.contains("a-lesson") || stdout.contains("No knowledge"),
+        "{stdout}{stderr}"
+    );
+    assert!(started(&starts, "cat-file"), "{starts:#?}");
+    budget("ohjaa brief (with decision envelopes)", starts.len(), 1);
+
     let over: Vec<_> = report
         .iter()
         .filter(|(_, starts, at_most)| starts > at_most)
         .collect();
     assert!(over.is_empty(), "over budget: {over:?}");
+}
+
+/// O-6: `applied.toml` stays recovery metadata with its `fnv1a64:`
+/// tripwire, unchanged by the CL-02-O slice — no migration, and no new
+/// identity beside it (X-1). The hash vectors themselves are pinned in
+/// apply.rs's own tests; this pins the record end to end.
+#[test]
+fn the_applied_record_keeps_its_fnv1a64_tripwire() {
+    let sandbox = Sandbox::new("fnv1a64");
+    sandbox.agent_file(".claude/CLAUDE.md");
+    sandbox.apply();
+    let record = sandbox.read("config/ohjaa/applied.toml");
+    assert!(
+        record.contains("schema = \"ohjaa-applied.v2\""),
+        "the record schema is unchanged: {record}"
+    );
+    assert!(
+        record.contains("fnv1a64:"),
+        "the tripwire hashes are fnv1a64: {record}"
+    );
+    assert!(
+        !record.contains("sha256:"),
+        "no new identity rides in the recovery record: {record}"
+    );
+    // Undo still reads the same record back.
+    let output = sandbox.ohjaa(&["apply", "--undo"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output).1);
 }
 
 /// The ignore block holds `.sykli/` and `.ohjaa/`, and nothing else. A block

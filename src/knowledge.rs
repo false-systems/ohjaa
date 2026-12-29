@@ -181,6 +181,21 @@ pub fn accepted_dir(lessons: &Path, repo: &Path) -> PathBuf {
     lessons.join(encode_repo(&clone_key(repo)))
 }
 
+/// Where the decision envelopes of `scope` live in the home (CL-02-O O-1,
+/// ratified 2026-12-28): `decisions/<scope>/`, and for repo knowledge
+/// `decisions/repo/<clone-key>/`, the clone key encoded as [`accepted_dir`]
+/// encodes it — mirroring where proposals wait ([`Dirs::proposal_dir`]).
+/// The clone key stays in the path, never in the envelope's contents (X-6).
+pub fn decision_dir(home: &Path, scope: Scope, repo: Option<&Path>) -> Result<PathBuf> {
+    let dir = home.join("decisions").join(scope.name());
+    Ok(match scope {
+        Scope::Repo => dir.join(encode_repo(&clone_key(
+            repo.context("a repo decision needs the repository it belongs to")?,
+        ))),
+        _ => dir,
+    })
+}
+
 /// A repository path as one directory name: `/a/b` → `a%2Fb` (and `%` → `%25`).
 fn encode_repo(repo: &Path) -> String {
     repo.to_string_lossy()
@@ -551,26 +566,348 @@ fn lesson_folders(lessons: &Path) -> std::result::Result<(Vec<PathBuf>, Vec<Brok
     Ok((folders, unknown))
 }
 
-fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
-    let mut loaded = Loaded {
-        own: dirs.repo_clone(),
-        ..Loaded::default()
+/// The D-03 state vocabulary (X-3): what the fact is — `state` describes the
+/// fact, never the read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// The source was asked and authoritatively has no such record: the home
+    /// has no history at all.
+    Absent,
+    /// An authoritative, readable answer of zero nodes.
+    Empty,
+    /// At least one node is delivered.
+    Readable,
+    /// No node is delivered, but files wait for a person's decision.
+    Pending,
+    /// The value cannot be asserted from what was read.
+    Unknown,
+}
+
+/// The D-03 coverage vocabulary (X-3): what the read was — `coverage`
+/// describes the read, never the fact. `Complete` is the projector's
+/// assertion, never a consumer's inference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coverage {
+    Complete,
+    Partial,
+    Failed,
+}
+
+/// The structured gap kinds of the contract's vocabulary (envelope.v1.md §4).
+/// Which kind maps to which ohjaa situation is this projector's choice — the
+/// per-consumer mapping is the contract's open OQ-6. All six kinds of the
+/// vocabulary are declared here; the node-file projector constructs three,
+/// and the envelope-reading projector (O-7/O-8) the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // variants the node-file projector does not construct yet
+pub enum GapKind {
+    Unreadable,
+    Unsupported,
+    Conflicting,
+    Unavailable,
+    Invalid,
+    Incomplete,
+}
+
+/// A structured gap (D-03): what could not be read or decided. Safe
+/// identifiers only (X-6) — a home-relative path, never an absolute path,
+/// and no raw text; the detailed local diagnostic stays in [`Broken`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gap {
+    pub kind: GapKind,
+    /// The home-relative path of the file or folder the gap is about; "."
+    /// for the home's history itself.
+    pub path: String,
+    /// The subject the gap is about, for envelope gaps (O-7/O-8): the
+    /// subject key, a safe identifier.
+    pub subject: Option<String>,
+    /// What happened, in the projector's own safe words.
+    pub reason: &'static str,
+    /// Whether the gap affects what is delivered now.
+    pub affects_current: bool,
+}
+
+/// One input file's content identity: what HEAD holds of it and what the
+/// folder holds now, each by SHA-256.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputFile {
+    /// The home-relative path.
+    pub path: String,
+    pub head: Option<String>,
+    pub now: Option<String>,
+}
+
+/// The exact inputs a projection read, by content identity (D-03's
+/// `input_snapshot`): two projections can be compared input for input —
+/// the folders read, what could not be listed, the links met, and each
+/// file's contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputIdentity {
+    /// Whether the home has a history at all.
+    pub history: bool,
+    /// The scope folders read, as `<scope>:<home-relative path>`.
+    pub folders: Vec<String>,
+    /// The other repositories' lesson folders read, home-relative.
+    pub others: Vec<String>,
+    /// The envelope leaf folders read, home-relative.
+    pub envelope_folders: Vec<String>,
+    /// The folders that could not be listed, home-relative.
+    pub unreadable: Vec<String>,
+    /// The links met, home-relative.
+    pub links: Vec<String>,
+    /// The `lessons/` listing's own failures, as `<kind>:<home-relative
+    /// path>:<reason>`: they ride in the delivered value, so they are
+    /// inputs too.
+    pub elsewhere_broken: Vec<String>,
+    /// The problems met enumerating the decision-envelope folders, as
+    /// `<kind>:<home-relative path>:<reason>`: each is said as a gap, so a
+    /// missing `decisions/` folder and one replaced by a link never produce
+    /// the same identity with different coverage.
+    pub envelope_problems: Vec<String>,
+    /// Whether the home's history could not be read at all.
+    pub unread: bool,
+    pub files: Vec<InputFile>,
+}
+
+/// The exact inputs a projection of the current knowledge read (O-3): what
+/// the home's HEAD holds of the knowledge folders, what the folders hold
+/// now, and what could not be read. Captured by the adapter ([`capture`]);
+/// [`project_current`] is pure over it, so a test can build one by hand.
+pub struct InputSnapshot {
+    /// The home the inputs were read from, for home-relative identities.
+    pub home: PathBuf,
+    /// Whether the home has a history at all (no `.git`, or none with HEAD).
+    pub born: bool,
+    /// The clone the command runs in, when it runs in one.
+    pub own: Option<PathBuf>,
+    /// The scope folders read, in briefing order.
+    pub folders: Vec<(Scope, PathBuf)>,
+    /// Every other repository's lessons folder read beside them.
+    pub others: Vec<PathBuf>,
+    /// What the `lessons/` listing itself could not tell, already said.
+    pub elsewhere_listing_broken: Vec<Broken>,
+    /// Each file read, as HEAD holds it and as the folder holds it now.
+    pub files: Vec<history::File>,
+    /// Each folder that could not be listed, and why.
+    pub unreadable: Vec<(PathBuf, String)>,
+    /// Each link met; nothing is read through one.
+    pub links: Vec<PathBuf>,
+    /// Why what the home's history holds could not be read at all.
+    pub unread: Option<String>,
+    /// The decision-envelope leaf folders read beside the node folders
+    /// (O-7/O-8), and the envelope files read from them.
+    pub envelope_folders: Vec<PathBuf>,
+    pub envelopes: Vec<history::File>,
+    /// What the envelope enumeration itself could not tell.
+    pub envelope_problems: Vec<EnvelopeProblem>,
+}
+
+/// One subject's projection from the decision envelopes (O-7/O-8): its
+/// head envelopes as HEAD holds them, and its state. More than one head is
+/// a conflict of hand-made siblings — the subject is unknown, never
+/// guessed between, and both are preserved (ARC-005). Subjects group per
+/// envelope folder, so two clones' identically named lessons never
+/// conflate: the folder carries the clone context (X-6 keeps it out of
+/// the envelope's contents).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubjectProjection {
+    /// The subject key (`type:scope:id` — safe identifiers only, X-6).
+    pub subject: String,
+    /// The envelope folder, home-relative (`decisions/mine`,
+    /// `decisions/repo/<clone-key>`).
+    pub folder: String,
+    /// The head envelope ids; more than one is a conflict.
+    pub heads: Vec<String>,
+    pub state: State,
+}
+
+/// A problem the adapter met while enumerating the decision envelopes
+/// (O-7/O-8): an unlistable folder, a link, an unknown scope folder. The
+/// projector says each as a gap — never silently, never as complete
+/// coverage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvelopeProblem {
+    pub path: PathBuf,
+    pub kind: GapKind,
+    pub reason: &'static str,
+}
+
+/// The D-03 result shape (X-3) of projecting the current knowledge: the
+/// readable value, the state of the fact, the coverage of the read, the
+/// structured gaps, the exact inputs used, and the projector's version.
+/// Today's surfaces consume only `value` — the compatibility projector
+/// ([`load`]) — so coverage and state ride on this new shape alone (X-2,
+/// X-3); no existing artifact changes (v1 documents frozen). The D-03
+/// fields are pinned by the projector's tests and read by the
+/// envelope-reading projector (O-7/O-8); no v1 surface consumes them yet.
+#[allow(dead_code)] // the D-03 fields ride on the new shape alone (X-3)
+pub struct Projected {
+    pub value: Loaded,
+    pub state: State,
+    pub coverage: Coverage,
+    pub gaps: Vec<Gap>,
+    /// Each enveloped subject's projection (O-7/O-8).
+    pub subjects: Vec<SubjectProjection>,
+    pub input_snapshot: InputIdentity,
+    pub producer_version: &'static str,
+}
+
+/// The projector's version, recorded beside every projection (D-03).
+pub const PROJECTOR_VERSION: &str =
+    concat!("ohjaa-knowledge-projector/", env!("CARGO_PKG_VERSION"));
+
+/// The decision-envelope leaf folders under the home's `decisions/`, from
+/// the disk (O-7/O-8): `decisions/<scope>/` for mine and machine, and
+/// `decisions/repo/<clone-key>/` for repo knowledge — the layout
+/// [`decision_dir`] writes — together with every problem met: a folder
+/// that cannot be listed, a link, an unknown scope folder. Nothing is
+/// silently skipped: each problem is said by the projector as a gap.
+/// Folders HEAD holds that the disk no longer does are discovered from
+/// the history itself ([`capture`]), not here.
+fn envelope_leaves(home: &Path) -> (Vec<PathBuf>, Vec<EnvelopeProblem>) {
+    let decisions = home.join("decisions");
+    let mut leaves = Vec::new();
+    let mut problems = Vec::new();
+    // `decisions/` itself a link: nothing past it is listed, as with
+    // `lessons/` — what a link leads to may lie outside the home.
+    if std::fs::symlink_metadata(&decisions).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        problems.push(EnvelopeProblem {
+            path: decisions,
+            kind: GapKind::Unavailable,
+            reason: "a link among the decision envelopes, not read",
+        });
+        return (leaves, problems);
+    }
+    let entries = match std::fs::read_dir(&decisions) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (leaves, problems),
+        Err(_) => {
+            problems.push(EnvelopeProblem {
+                path: decisions,
+                kind: GapKind::Unreadable,
+                reason: "the decision-envelope folder cannot be listed",
+            });
+            return (leaves, problems);
+        }
     };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => {
+                problems.push(EnvelopeProblem {
+                    path: decisions.clone(),
+                    kind: GapKind::Unreadable,
+                    reason: "a decision-envelope folder entry cannot be read",
+                });
+                continue;
+            }
+        };
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // What the entry itself is, never what a link leads to; a failure
+        // to say is never "not a folder".
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(_) => {
+                problems.push(EnvelopeProblem {
+                    path,
+                    kind: GapKind::Unreadable,
+                    reason: "a decision-envelope folder entry cannot be read",
+                });
+                continue;
+            }
+        };
+        if kind.is_symlink() {
+            problems.push(EnvelopeProblem {
+                path,
+                kind: GapKind::Unavailable,
+                reason: "a link among the decision envelopes, not read",
+            });
+            continue;
+        }
+        if !kind.is_dir() {
+            continue;
+        }
+        match name.as_str() {
+            "mine" | "machine" => leaves.push(path),
+            "repo" => match std::fs::read_dir(&path) {
+                Ok(inner) => {
+                    for entry in inner {
+                        let entry = match entry {
+                            Ok(entry) => entry,
+                            Err(_) => {
+                                problems.push(EnvelopeProblem {
+                                    path: path.clone(),
+                                    kind: GapKind::Unreadable,
+                                    reason: "a decision-envelope folder entry cannot be read",
+                                });
+                                continue;
+                            }
+                        };
+                        if entry.file_name().to_string_lossy().starts_with('.') {
+                            continue;
+                        }
+                        let path = entry.path();
+                        match entry.file_type() {
+                            Ok(kind) if kind.is_symlink() => {
+                                problems.push(EnvelopeProblem {
+                                    path,
+                                    kind: GapKind::Unavailable,
+                                    reason: "a link among the decision envelopes, not read",
+                                });
+                            }
+                            Ok(kind) if kind.is_dir() => leaves.push(path),
+                            Ok(_) => {}
+                            Err(_) => problems.push(EnvelopeProblem {
+                                path,
+                                kind: GapKind::Unreadable,
+                                reason: "a decision-envelope folder entry cannot be read",
+                            }),
+                        }
+                    }
+                }
+                Err(_) => problems.push(EnvelopeProblem {
+                    path,
+                    kind: GapKind::Unreadable,
+                    reason: "the repo decision-envelope folder cannot be listed",
+                }),
+            },
+            _ => problems.push(EnvelopeProblem {
+                path,
+                kind: GapKind::Unsupported,
+                reason: "an unknown decision-envelope scope folder",
+            }),
+        }
+    }
+    leaves.sort();
+    (leaves, problems)
+}
+
+/// Capture the inputs of a projection: the folders to read, what the
+/// `lessons/` listing tells, and what the home's history holds of them —
+/// the IO half of [`load_with`], which [`project_current`] then projects.
+/// A read that fails is captured as [`InputSnapshot::unread`], as today's
+/// loader says it, never as an empty result. The decision-envelope leaf
+/// folders are read in the same one `git cat-file --batch` as the node
+/// folders (O-7/O-8), so the envelopes cost no new git process.
+fn capture(dirs: &Dirs, everywhere: bool) -> InputSnapshot {
     let folders: Vec<(Scope, PathBuf)> = SCOPES
         .into_iter()
         .filter_map(|scope| dirs.scope_dir(scope).map(|dir| (scope, dir)))
         .collect();
     let mut others: Vec<PathBuf> = Vec::new();
+    let mut elsewhere_listing_broken: Vec<Broken> = Vec::new();
     if everywhere {
         match lesson_folders(&dirs.lessons) {
             Ok((found, unknown)) => {
                 let not_own = |dir: &PathBuf| !folders.iter().any(|(_, own)| own == dir);
                 others.extend(found.into_iter().filter(not_own));
-                loaded
-                    .elsewhere_broken
-                    .extend(unknown.into_iter().filter(|b| not_own(&b.path)));
+                elsewhere_listing_broken.extend(unknown.into_iter().filter(|b| not_own(&b.path)));
             }
-            Err(why) => loaded.elsewhere_broken.push(Broken {
+            Err(why) => elsewhere_listing_broken.push(Broken {
                 path: dirs.lessons.clone(),
                 reason: format!(
                     "cannot be listed ({why}): whether a repository's lessons wait for a \
@@ -580,10 +917,56 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             }),
         }
     }
-    let dirs_only: Vec<PathBuf> = folders
+    // Whether the home has a history at all: the same check
+    // `history::Repository` makes before it reads.
+    let dot_git = dirs.home.join(".git");
+    let born = dot_git.is_file() || dot_git.join("HEAD").exists();
+    let (envelope_folders, envelope_problems) = envelope_leaves(&dirs.home);
+    let mut snapshot = InputSnapshot {
+        home: dirs.home.clone(),
+        born,
+        own: dirs.repo_clone(),
+        folders,
+        others,
+        elsewhere_listing_broken,
+        files: Vec::new(),
+        unreadable: Vec::new(),
+        links: Vec::new(),
+        unread: None,
+        envelope_folders,
+        envelopes: Vec::new(),
+        envelope_problems,
+    };
+    let dirs_only: Vec<PathBuf> = snapshot
+        .folders
         .iter()
         .map(|(_, dir)| dir.clone())
-        .chain(others.iter().cloned())
+        .chain(snapshot.others.iter().cloned())
+        .collect();
+    // Node folders and envelope leaf folders in the same one batch. The
+    // extra trees are the envelope scopes — a closed vocabulary — asked in
+    // the same process, so what HEAD holds that the disk no longer does is
+    // discovered, never silently missed.
+    let mut read_folders: Vec<(PathBuf, history::Kind)> = dirs_only
+        .iter()
+        .map(|dir| (dir.clone(), history::Kind::Node))
+        .collect();
+    read_folders.extend(
+        snapshot
+            .envelope_folders
+            .iter()
+            .map(|dir| (dir.clone(), history::Kind::Envelope)),
+    );
+    let decisions = dirs.home.join("decisions");
+    let extra_trees: Vec<PathBuf> = ["", "mine", "machine", "repo"]
+        .iter()
+        .map(|scope| {
+            if scope.is_empty() {
+                decisions.clone()
+            } else {
+                decisions.join(scope)
+            }
+        })
         .collect();
     let home = Repository(&dirs.home);
     let parent = everywhere.then_some(dirs.lessons.as_path());
@@ -591,21 +974,98 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
         mut files,
         mut unreadable,
         held_folders,
+        held_trees,
         mut links,
-    } = match history::read_beside(home, &dirs_only, parent) {
+    } = match history::read_beside_pairs(home, &read_folders, parent, &extra_trees) {
         Ok(snapshot) => snapshot,
         Err(error) => {
-            loaded.unread = Some(format!("{error:#}"));
-            return Ok(loaded);
+            snapshot.unread = Some(format!("{error:#}"));
+            return snapshot;
         }
     };
+    // What HEAD holds of the envelope scopes that the disk no longer does:
+    // leaf folders read in one more read, as a removed lessons folder is.
+    // An unknown scope folder HEAD holds is said, never guessed at.
+    let mut head_only_leaves: Vec<PathBuf> = Vec::new();
+    for (tree, names) in &held_trees {
+        let scope = tree
+            .strip_prefix(&decisions)
+            .ok()
+            .and_then(|rest| rest.to_str())
+            .unwrap_or_default();
+        match scope {
+            "" => {
+                for name in names {
+                    if !matches!(name.as_str(), "mine" | "machine" | "repo") {
+                        snapshot.envelope_problems.push(EnvelopeProblem {
+                            path: decisions.join(name),
+                            kind: GapKind::Unsupported,
+                            reason: "an unknown decision-envelope scope folder",
+                        });
+                    }
+                }
+            }
+            "mine" | "machine" => {
+                // An entry exists only when HEAD holds the tree itself;
+                // its names are envelope files, not folders.
+                let leaf = decisions.join(scope);
+                if !snapshot.envelope_folders.contains(&leaf) {
+                    head_only_leaves.push(leaf);
+                }
+            }
+            "repo" => {
+                for name in names {
+                    let leaf = decisions.join("repo").join(name);
+                    if !snapshot.envelope_folders.contains(&leaf) {
+                        head_only_leaves.push(leaf);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if !head_only_leaves.is_empty() {
+        let pairs: Vec<(PathBuf, history::Kind)> = head_only_leaves
+            .iter()
+            .map(|dir| (dir.clone(), history::Kind::Envelope))
+            .collect();
+        match history::read_beside_pairs(home, &pairs, None, &[]) {
+            Ok(more) => {
+                files.extend(more.files);
+                for (dir, _) in &more.unreadable {
+                    snapshot.envelope_problems.push(EnvelopeProblem {
+                        path: dir.clone(),
+                        kind: GapKind::Unreadable,
+                        reason: "a decision-envelope folder cannot be listed",
+                    });
+                }
+                for link in &more.links {
+                    snapshot.envelope_problems.push(EnvelopeProblem {
+                        path: link.clone(),
+                        kind: GapKind::Unavailable,
+                        reason: "a link among the decision envelopes, not read",
+                    });
+                }
+                snapshot.envelope_folders.extend(head_only_leaves);
+            }
+            Err(error) => {
+                snapshot.unread = Some(format!("{error:#}"));
+                return snapshot;
+            }
+        }
+    }
     // A repository's folder the history holds and the home no longer does,
     // removed whole by hand: what waits there, and what was deleted, is read
     // from the history, in one more read.
     let removed: Vec<PathBuf> = held_folders
         .into_iter()
         .filter(|dir| !dirs_only.contains(dir))
-        .filter(|dir| !loaded.elsewhere_broken.iter().any(|b| b.path == *dir))
+        .filter(|dir| {
+            !snapshot
+                .elsewhere_listing_broken
+                .iter()
+                .any(|b| b.path == *dir)
+        })
         .collect();
     if !removed.is_empty() {
         match history::read(home, &removed) {
@@ -613,30 +1073,138 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
                 files.extend(more.files);
                 unreadable.extend(more.unreadable);
                 links.extend(more.links);
-                others.extend(removed);
+                snapshot.others.extend(removed);
             }
             Err(error) => {
-                loaded.unread = Some(format!("{error:#}"));
-                return Ok(loaded);
+                snapshot.unread = Some(format!("{error:#}"));
+                return snapshot;
             }
         }
     }
-    let unread_folders = unreadable.into_iter().map(|(dir, why)| Broken {
+    // Partition what the batch read: the envelope files under their leaf
+    // folders, and the node files everywhere else.
+    let (envelopes, node_files): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| {
+        snapshot
+            .envelope_folders
+            .iter()
+            .any(|leaf| file.path.starts_with(leaf))
+    });
+    snapshot.envelopes = envelopes;
+    snapshot.files = node_files;
+    snapshot.unreadable = unreadable;
+    snapshot.links = links;
+    snapshot
+}
+
+/// Project the current knowledge from an input snapshot (O-3): the pure
+/// half of [`load_with`]. What HEAD holds is what is read; a file not as
+/// HEAD holds it is [`Unreviewed`]; a history that cannot be read is said,
+/// and none of its files is read. The D-03 fields are computed alongside:
+/// `state` from what is delivered, `coverage` from the gaps, each gap with
+/// safe identifiers only (X-6).
+pub fn project_current(snapshot: &InputSnapshot) -> Projected {
+    let mut loaded = Loaded {
+        own: snapshot.own.clone(),
+        elsewhere_broken: snapshot.elsewhere_listing_broken.clone(),
+        ..Loaded::default()
+    };
+    let relative = |path: &Path| {
+        path.strip_prefix(&snapshot.home)
+            .map(|rel| rel.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            })
+    };
+    let mut gaps: Vec<Gap> = Vec::new();
+    if let Some(why) = &snapshot.unread {
+        loaded.unread = Some(why.clone());
+        gaps.push(Gap {
+            kind: GapKind::Unreadable,
+            path: ".".to_owned(),
+            subject: None,
+            reason: "the home's history cannot be read",
+            affects_current: true,
+        });
+        return Projected {
+            state: State::Unknown,
+            coverage: Coverage::Failed,
+            gaps,
+            subjects: Vec::new(),
+            input_snapshot: InputIdentity {
+                history: snapshot.born,
+                folders: Vec::new(),
+                others: Vec::new(),
+                envelope_folders: Vec::new(),
+                unreadable: Vec::new(),
+                links: Vec::new(),
+                // The listing's failures ride in the delivered value even
+                // on this path; the envelope problems are never read here,
+                // so they are not inputs of this projection.
+                elsewhere_broken: snapshot
+                    .elsewhere_listing_broken
+                    .iter()
+                    .map(|broken| {
+                        format!(
+                            "{:?}:{}:{}",
+                            broken.kind,
+                            relative(&broken.path),
+                            broken.reason
+                        )
+                    })
+                    .collect(),
+                envelope_problems: Vec::new(),
+                unread: true,
+                files: Vec::new(),
+            },
+            value: loaded,
+            producer_version: PROJECTOR_VERSION,
+        };
+    }
+    // What lies under an envelope leaf folder is the envelopes' read, not
+    // the node files': it is said as an envelope gap below, never as a
+    // broken node file — the compatibility projector's `Loaded` is
+    // unchanged by the envelopes (X-2).
+    let in_envelopes = |path: &Path| {
+        snapshot
+            .envelope_folders
+            .iter()
+            .any(|leaf| path.starts_with(leaf))
+    };
+    let unread_folders = snapshot.unreadable.iter().map(|(dir, why)| Broken {
         reason: format!(
             "cannot be read ({why}): what the home's history holds of it is read, and \
              whether a file there is an edit no decision made cannot be told"
         ),
-        path: dir,
+        path: dir.clone(),
         kind: Unread::Folder,
     });
-    let link_entries = links.into_iter().map(|link| Broken {
-        path: link,
+    let link_entries = snapshot.links.iter().map(|link| Broken {
+        path: link.clone(),
         reason: LINK_REASON.to_owned(),
         kind: Unread::Link,
     });
     for broken in unread_folders.chain(link_entries) {
-        // Another repository's, or of the knowledge read here.
-        if others.iter().any(|dir| broken.path.starts_with(dir)) {
+        if in_envelopes(&broken.path) {
+            gaps.push(Gap {
+                kind: match broken.kind {
+                    Unread::Link => GapKind::Unavailable,
+                    _ => GapKind::Unreadable,
+                },
+                path: relative(&broken.path),
+                subject: None,
+                reason: match broken.kind {
+                    Unread::Link => "a link among the decision envelopes, not read",
+                    _ => "a decision-envelope folder cannot be listed",
+                },
+                affects_current: false,
+            });
+        } else if snapshot
+            .others
+            .iter()
+            .any(|dir| broken.path.starts_with(dir))
+        {
             loaded.elsewhere_broken.push(broken);
         } else if !loaded.broken.iter().any(|b| b.path == broken.path) {
             loaded.broken.push(broken);
@@ -654,7 +1222,7 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             head: file.head.clone(),
         })
     };
-    for folder in &others {
+    for folder in &snapshot.others {
         let name = folder.file_name().unwrap_or_default().to_string_lossy();
         let mut there = Elsewhere {
             clone: decode_repo(&name),
@@ -663,7 +1231,8 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             proposed: Vec::new(),
             unreviewed: Vec::new(),
         };
-        for file in files
+        for file in snapshot
+            .files
             .iter()
             .filter(|file| file.path.parent() == Some(folder))
         {
@@ -696,8 +1265,12 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
         }
         loaded.elsewhere.push(there);
     }
-    for (scope, dir) in &folders {
-        for file in files.iter().filter(|file| file.path.parent() == Some(dir)) {
+    for (scope, dir) in &snapshot.folders {
+        for file in snapshot
+            .files
+            .iter()
+            .filter(|file| file.path.parent() == Some(dir))
+        {
             let path = file.path.clone();
             // What HEAD holds is what is read: the file, when it is as HEAD
             // holds it, or HEAD's own text.
@@ -723,7 +1296,414 @@ fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
             loaded.unreviewed.extend(unreviewed(*scope, file));
         }
     }
-    Ok(loaded)
+    // The D-03 fields: the gaps of the read, with safe identifiers only.
+    for broken in &loaded.broken {
+        gaps.push(Gap {
+            kind: match broken.kind {
+                Unread::Link => GapKind::Unavailable,
+                _ => GapKind::Unreadable,
+            },
+            path: relative(&broken.path),
+            subject: None,
+            reason: match broken.kind {
+                Unread::File => "cannot be read as a node",
+                Unread::Folder => "cannot be listed",
+                Unread::Link => "a link, which is not read",
+            },
+            affects_current: true,
+        });
+    }
+    for broken in &loaded.elsewhere_broken {
+        gaps.push(Gap {
+            kind: match broken.kind {
+                Unread::Link => GapKind::Unavailable,
+                _ => GapKind::Unreadable,
+            },
+            path: relative(&broken.path),
+            subject: None,
+            reason: match broken.kind {
+                Unread::File => "cannot be read as a node",
+                Unread::Folder => "cannot be listed",
+                Unread::Link => "a link, which is not read",
+            },
+            affects_current: false,
+        });
+    }
+    for edit in &loaded.unreviewed {
+        gaps.push(Gap {
+            kind: GapKind::Conflicting,
+            path: relative(&edit.path),
+            subject: None,
+            reason: match edit.change {
+                Change::New => "a file no decision committed",
+                Change::Changed => "an edit no decision made",
+                Change::Deleted => "a file deleted by hand",
+            },
+            affects_current: true,
+        });
+    }
+    for there in &loaded.elsewhere {
+        for edit in &there.unreviewed {
+            gaps.push(Gap {
+                kind: GapKind::Conflicting,
+                path: relative(&edit.path),
+                subject: None,
+                reason: match edit.change {
+                    Change::New => "a file no decision committed",
+                    Change::Changed => "an edit no decision made",
+                    Change::Deleted => "a file deleted by hand",
+                },
+                affects_current: false,
+            });
+        }
+    }
+    // ---- the decision envelopes (O-7/O-8) ----
+    // What HEAD holds of the envelopes is verified, grouped by folder and
+    // subject, and projected per subject. A corrupt envelope, one with no
+    // readable subject, or one with a malformed previous link is
+    // quarantined — never promoted, never dropped, never silently filtered
+    // (ARC-009/D-13). A node file with no verified envelope in its own
+    // folder imports as legacy: delivered as HEAD holds it, with an
+    // explicit gap (O-8). Sibling heads are a conflict: the subject is
+    // unknown, both preserved, never guessed between (ARC-005, O-7).
+    // Grouping is per folder, so two clones' identically named lessons
+    // never conflate and one clone's envelope cannot conceal another's
+    // missing provenance. None of this changes the delivered `Loaded` —
+    // the compatibility projector delivers exactly what it did before
+    // (X-2); the findings ride on the gaps, the subjects and the coverage
+    // (X-3).
+    for problem in &snapshot.envelope_problems {
+        gaps.push(Gap {
+            kind: problem.kind,
+            path: relative(&problem.path),
+            subject: None,
+            reason: problem.reason,
+            affects_current: false,
+        });
+    }
+    let mut subjects: Vec<SubjectProjection> = Vec::new();
+    let mut seen: Vec<(String, crate::envelope::Seen)> = Vec::new();
+    for file in &snapshot.envelopes {
+        let Some(head) = &file.head else {
+            // Not in HEAD: not delivered, so not projected either.
+            continue;
+        };
+        let folder = file.path.parent().map(relative).unwrap_or_default();
+        match crate::envelope::verify(head, crate::envelope::DECISION_SCHEMA) {
+            Ok(value) => match crate::envelope::seen(&value) {
+                Ok(envelope) => seen.push((folder, envelope)),
+                Err(_) => gaps.push(Gap {
+                    kind: GapKind::Invalid,
+                    path: relative(&file.path),
+                    subject: None,
+                    reason: "an envelope with no readable subject or previous, quarantined",
+                    affects_current: false,
+                }),
+            },
+            Err(_) => gaps.push(Gap {
+                kind: GapKind::Invalid,
+                path: relative(&file.path),
+                subject: None,
+                reason: "a corrupt decision envelope, quarantined",
+                affects_current: false,
+            }),
+        }
+    }
+    let mut keys: Vec<(String, String)> = seen
+        .iter()
+        .map(|(folder, envelope)| (folder.clone(), envelope.subject.clone()))
+        .collect();
+    keys.sort();
+    keys.dedup();
+    for (folder, subject) in keys {
+        let group: Vec<crate::envelope::Seen> = seen
+            .iter()
+            .filter(|(f, envelope)| *f == folder && envelope.subject == subject)
+            .map(|(_, envelope)| envelope.clone())
+            .collect();
+        let heads = crate::envelope::heads_for(&group, &subject);
+        let state = if heads.len() == 1 {
+            State::Readable
+        } else {
+            State::Unknown
+        };
+        if heads.len() > 1 {
+            gaps.push(Gap {
+                kind: GapKind::Conflicting,
+                path: folder.clone(),
+                subject: Some(subject.clone()),
+                reason: "hand-made sibling heads; the subject is unknown, both preserved",
+                affects_current: false,
+            });
+        } else if heads.is_empty() {
+            gaps.push(Gap {
+                kind: GapKind::Conflicting,
+                path: folder.clone(),
+                subject: Some(subject.clone()),
+                reason: "a cycle of hand-made envelopes; the subject is unknown",
+                affects_current: false,
+            });
+        }
+        subjects.push(SubjectProjection {
+            subject,
+            folder,
+            heads,
+            state,
+        });
+    }
+    // Legacy import (O-8): a delivered node file with no verified envelope
+    // of its subject in its own folder is delivered as HEAD holds it, said
+    // as legacy. The folder carries the clone context: a repo node's
+    // envelope lives in the decisions folder of its own clone key.
+    for (located, file) in loaded.nodes.iter().zip(&loaded.files) {
+        let subject = format!(
+            "knowledge-node:{}:{}",
+            located.scope.name(),
+            located.node.id
+        );
+        let folder = match located.scope {
+            Scope::Repo => file
+                .parent()
+                .and_then(|parent| parent.file_name())
+                .map(|name| format!("decisions/repo/{}", name.to_string_lossy()))
+                .unwrap_or_default(),
+            scope => format!("decisions/{}", scope.name()),
+        };
+        if !seen
+            .iter()
+            .any(|(f, envelope)| *f == folder && envelope.subject == subject)
+        {
+            gaps.push(Gap {
+                kind: GapKind::Incomplete,
+                path: relative(file),
+                subject: Some(subject),
+                reason: "legacy: no decision envelope",
+                affects_current: false,
+            });
+        }
+    }
+    let state = if !loaded.nodes.is_empty() {
+        State::Readable
+    } else if !loaded.unreviewed.is_empty() {
+        State::Pending
+    } else if !snapshot.born {
+        State::Absent
+    } else {
+        State::Empty
+    };
+    let coverage = if gaps.is_empty() {
+        Coverage::Complete
+    } else {
+        Coverage::Partial
+    };
+    let input_snapshot = InputIdentity {
+        history: snapshot.born,
+        folders: snapshot
+            .folders
+            .iter()
+            .map(|(scope, dir)| format!("{}:{}", scope.name(), relative(dir)))
+            .collect(),
+        others: snapshot.others.iter().map(|dir| relative(dir)).collect(),
+        envelope_folders: snapshot
+            .envelope_folders
+            .iter()
+            .map(|dir| relative(dir))
+            .collect(),
+        unreadable: snapshot
+            .unreadable
+            .iter()
+            .map(|(dir, _)| relative(dir))
+            .collect(),
+        links: snapshot.links.iter().map(|link| relative(link)).collect(),
+        elsewhere_broken: snapshot
+            .elsewhere_listing_broken
+            .iter()
+            .map(|broken| {
+                format!(
+                    "{:?}:{}:{}",
+                    broken.kind,
+                    relative(&broken.path),
+                    broken.reason
+                )
+            })
+            .collect(),
+        envelope_problems: snapshot
+            .envelope_problems
+            .iter()
+            .map(|problem| {
+                format!(
+                    "{:?}:{}:{}",
+                    problem.kind,
+                    relative(&problem.path),
+                    problem.reason
+                )
+            })
+            .collect(),
+        unread: snapshot.unread.is_some(),
+        files: snapshot
+            .files
+            .iter()
+            .chain(&snapshot.envelopes)
+            .map(|file| InputFile {
+                path: relative(&file.path),
+                head: file
+                    .head
+                    .as_ref()
+                    .map(|bytes| crate::envelope::content_digest(bytes)),
+                now: file
+                    .now
+                    .as_ref()
+                    .and_then(|now| now.as_ref().ok())
+                    .map(|bytes| crate::envelope::content_digest(bytes)),
+            })
+            .collect(),
+    };
+    Projected {
+        value: loaded,
+        state,
+        coverage,
+        gaps,
+        subjects,
+        input_snapshot,
+        producer_version: PROJECTOR_VERSION,
+    }
+}
+
+fn load_with(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
+    // The compatibility projector (O-3): capture the inputs, project them
+    // purely, and deliver today's `Loaded` exactly as before — the D-03
+    // state, coverage and gaps ride on the new [`Projected`] shape alone
+    // (X-2, X-3), so no existing surface changes.
+    Ok(project_current(&capture(dirs, everywhere)).value)
+}
+
+// ---- the delivery evaluator (O-4) ------------------------------------------
+
+/// The inputs a delivery evaluation reads (O-4): the target as resolved
+/// against its repository, and the briefing projected for that repository
+/// with its coverage. Captured by the no-follow adapter;
+/// [`evaluate_delivery`] is pure over it.
+pub struct DeliverySnapshot {
+    /// The target's path relative to its repository root — the safe
+    /// identifier the gaps name (X-6), never an absolute path.
+    pub target: PathBuf,
+    /// The knowledge text projected for the target's repository.
+    pub knowledge: String,
+    /// The briefing's coverage: `unread` (the home's history cannot be
+    /// read), `partial` (some knowledge could not be delivered as its file
+    /// is), `cut` (the briefing budget cut it).
+    pub unread: bool,
+    pub partial: bool,
+    pub cut: bool,
+}
+
+/// The exact inputs a delivery evaluation read, by content identity (D-03's
+/// `input_snapshot`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeliveryInput {
+    /// The target's path relative to its repository root.
+    pub target: String,
+    /// The SHA-256 of the projected knowledge text.
+    pub knowledge: String,
+    pub unread: bool,
+    pub partial: bool,
+    pub cut: bool,
+}
+
+/// The D-03 result of evaluating a delivery (O-4, X-3): the text to publish
+/// (`value`), the state of the fact, the coverage of the read, the
+/// structured gaps, the exact inputs used, and the evaluator's version.
+/// Today's surface consumes only `value` — publish or skip — so the rest
+/// rides on this new shape alone (X-2, X-3).
+#[allow(dead_code)] // the D-03 fields ride on the new shape alone (X-3)
+pub struct DeliveryEvaluation {
+    /// The text to publish into the target's marked block; `None` when the
+    /// delivery is skipped and the file left unchanged.
+    pub value: Option<String>,
+    pub state: State,
+    pub coverage: Coverage,
+    pub gaps: Vec<Gap>,
+    pub input_snapshot: DeliveryInput,
+    pub producer_version: &'static str,
+}
+
+/// The delivery evaluator's version, recorded beside every evaluation (D-03).
+pub const DELIVERY_EVALUATOR_VERSION: &str =
+    concat!("ohjaa-delivery-evaluator/", env!("CARGO_PKG_VERSION"));
+
+/// Evaluate a delivery purely (O-4): publish the projected knowledge into
+/// the target's marked block when the briefing's coverage is complete, and
+/// skip — the file left unchanged — when it is not. A partial, cut or
+/// unreadable target briefing is not safe to publish: the old file,
+/// including every handwritten byte, stays untouched. The publish itself
+/// stays in the no-follow adapter; a target that cannot be resolved at all
+/// is the adapter's error, which OHJ-001 skips and says.
+pub fn evaluate_delivery(snapshot: &DeliverySnapshot) -> DeliveryEvaluation {
+    let target = snapshot.target.to_string_lossy().into_owned();
+    let mut gaps: Vec<Gap> = Vec::new();
+    if snapshot.unread {
+        gaps.push(Gap {
+            kind: GapKind::Unreadable,
+            path: target.clone(),
+            subject: None,
+            reason: "the target repository's knowledge cannot be read",
+            affects_current: true,
+        });
+    }
+    if snapshot.partial {
+        gaps.push(Gap {
+            kind: GapKind::Incomplete,
+            path: target.clone(),
+            subject: None,
+            reason:
+                "some of the target repository's knowledge could not be delivered as its file is",
+            affects_current: true,
+        });
+    }
+    if snapshot.cut {
+        gaps.push(Gap {
+            kind: GapKind::Incomplete,
+            path: target.clone(),
+            subject: None,
+            reason: "the briefing budget cut the target repository's knowledge",
+            affects_current: true,
+        });
+    }
+    let coverage = if snapshot.unread {
+        Coverage::Failed
+    } else if gaps.is_empty() {
+        Coverage::Complete
+    } else {
+        Coverage::Partial
+    };
+    let state = if snapshot.unread {
+        State::Unknown
+    } else if snapshot.knowledge.is_empty() {
+        State::Empty
+    } else {
+        State::Readable
+    };
+    let value = (coverage == Coverage::Complete).then(|| {
+        if snapshot.knowledge.is_empty() {
+            "No knowledge recorded yet.".to_owned()
+        } else {
+            snapshot.knowledge.clone()
+        }
+    });
+    DeliveryEvaluation {
+        value,
+        state,
+        coverage,
+        gaps,
+        input_snapshot: DeliveryInput {
+            target,
+            knowledge: crate::envelope::content_digest(snapshot.knowledge.as_bytes()),
+            unread: snapshot.unread,
+            partial: snapshot.partial,
+            cut: snapshot.cut,
+        },
+        producer_version: DELIVERY_EVALUATOR_VERSION,
+    }
 }
 
 // ---- time -------------------------------------------------------------------
@@ -2341,6 +3321,179 @@ fn decidable(dirs: &Dirs, everywhere: bool) -> Result<Loaded> {
     Ok(loaded)
 }
 
+/// The head envelope ids of the subject `node_id` of `scope` in `folder`, as
+/// the home's HEAD holds them: the ids no other envelope of the same subject
+/// names in its `previous` ([`crate::envelope::heads_for`]). What HEAD holds
+/// is what is delivered, so an uncommitted hand-made file is not linked
+/// forward; a corrupt envelope is not linked either — the projector
+/// quarantines it (O-8) — and sibling heads are all returned, so a new
+/// decision merges them rather than picking a winner (ARC-005). One
+/// `git cat-file --batch` process; a home with no history yet holds none.
+fn head_heads(home: &Path, folder: &Path, node_id: &str, scope: Scope) -> Result<Vec<String>> {
+    let snapshot = history::read_kind(
+        Repository(home),
+        &[folder.to_path_buf()],
+        history::Kind::Envelope,
+    )?;
+    let subject = format!("knowledge-node:{}:{}", scope.name(), node_id);
+    let mut seen = Vec::new();
+    for file in &snapshot.files {
+        let Some(head) = &file.head else {
+            continue;
+        };
+        if let Ok(value) = crate::envelope::verify(head, crate::envelope::DECISION_SCHEMA) {
+            if let Ok(envelope) = crate::envelope::seen(&value) {
+                seen.push(envelope);
+            }
+        }
+    }
+    Ok(crate::envelope::heads_for(&seen, &subject))
+}
+
+/// Publish the envelope's bytes at its content-addressed name, in the
+/// already-open parent, without replacing an existing destination: the
+/// store is content-addressed (the file name is the content identity), so
+/// an existing file of the same name must hold the same bytes — a
+/// different one is refused, never clobbered, and quarantine never
+/// rewrites history. Returns whether this run wrote the file: `false`
+/// when the destination already held the identical bytes (a retry within
+/// the same second, or the history's own file), which is never overwritten
+/// and never removed.
+fn publish_envelope(
+    parent: &crate::nofollow::DirFd,
+    name: &std::ffi::OsStr,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<bool> {
+    use std::io::Read as _;
+    if crate::nofollow::publish_in(
+        parent,
+        name,
+        path,
+        bytes,
+        false,
+        crate::nofollow::PublishMode::FromDestination,
+    )? {
+        return Ok(true);
+    }
+    let existing = match parent.read_at(name) {
+        Ok(Some(mut handle)) => {
+            let mut existing = Vec::new();
+            handle
+                .read_to_end(&mut existing)
+                .with_context(|| format!("cannot read {}", path.display()))?;
+            existing
+        }
+        _ => {
+            return Err(NotDone(format!(
+                "nothing is decided: {} changed while it was being written",
+                path.display()
+            ))
+            .into())
+        }
+    };
+    if existing == bytes {
+        Ok(false)
+    } else {
+        Err(NotDone(format!(
+            "nothing is decided: {} holds bytes that are not its name's content identity",
+            path.display()
+        ))
+        .into())
+    }
+}
+
+/// A decision envelope this run published and no commit has taken yet:
+/// removed on drop unless kept once the decision's writes all succeeded —
+/// so a failed write leaves nothing behind that a retry would duplicate.
+/// Dirfd-relative, so the cleanup cannot be redirected either, and best
+/// effort, as the no-follow publisher's own temporary cleanup: a removal
+/// that fails leaves the file, which stays inert — the projector and the
+/// writers read the history's HEAD only, and a file no commit has taken
+/// can never be delivered, linked forward, or committed by ohjaa. A file
+/// that already held the identical bytes was not written by this run and
+/// is never removed: it may be the history's own.
+struct PublishedEnvelope {
+    parent: crate::nofollow::DirFd,
+    name: std::ffi::OsString,
+    path: PathBuf,
+    written: bool,
+}
+
+impl PublishedEnvelope {
+    /// The decision's writes all succeeded: the envelope stays for the
+    /// caller's commit, and its path goes into the outcome's `committed`.
+    fn keep(mut self) -> PathBuf {
+        self.written = false;
+        self.path.clone()
+    }
+}
+
+impl Drop for PublishedEnvelope {
+    fn drop(&mut self) {
+        if self.written {
+            let _ = self.parent.remove_at(&self.name);
+        }
+    }
+}
+
+/// Write the decision's envelope (CL-02-O O-1) and return a guard over it,
+/// whose `keep` yields the path for the outcome's `committed` once the
+/// decision's writes all succeeded: the envelope is committed in
+/// the same `home::commit --only` list as the node write — omitting it would
+/// silently exclude it from the home's history. (It goes into `committed`
+/// directly, as a removal of a home-held file does, so the decision's said
+/// output is unchanged.) `None` when the decision changes nothing in the
+/// home: a rejected proposal that never lived there leaves no knowledge to
+/// record (O-2). The envelope carries safe identifiers only (X-6) — no
+/// absolute paths, no raw text, no machine names — and links the current
+/// heads of its subject forward, inside the hashed bytes (OQ-3).
+///
+/// The caller writes the envelope **before** any node file changes or
+/// proposal removal: a failure here leaves the proposal waiting and the
+/// nodes untouched, so the decision can be retried — never a half-decided
+/// state with no proposal left to retry. Symmetrically, the returned
+/// guard removes the envelope again if a later write of the same decision
+/// fails (see [`PublishedEnvelope`]), so neither order leaves a stray.
+fn record_decision(
+    dirs: &Dirs,
+    action: &str,
+    decided: &Located,
+    repo: Option<&Path>,
+    touches_home: bool,
+) -> Result<Option<PublishedEnvelope>> {
+    if !touches_home {
+        return Ok(None);
+    }
+    let dir = decision_dir(&dirs.home, decided.scope, repo)?;
+    let previous = head_heads(&dirs.home, &dir, &decided.node.id, decided.scope)?;
+    let now = crate::envelope::now_rfc3339();
+    let (value, bytes) = crate::envelope::decision_envelope(&crate::envelope::Decision {
+        action,
+        node: &decided.node,
+        scope: decided.scope,
+        previous,
+        observed_at: &now,
+        recorded_at: &now,
+    })
+    .map_err(|why| anyhow::anyhow!("the decision envelope could not be built: {why}"))?;
+    let id = value
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .context("the decision envelope has no id")?
+        .to_owned();
+    let path = dir.join(crate::envelope::file_name(&id));
+    refuse_links(dirs, [path.as_path()])?;
+    let (parent, name) = open_parent(dirs, &path, true)?;
+    let written = publish_envelope(&parent, &name, &path, &bytes)?;
+    Ok(Some(PublishedEnvelope {
+        parent,
+        name,
+        path,
+        written,
+    }))
+}
+
 /// Make a pending node current, as of `today`. Nodes it supersedes become
 /// `superseded` in the same step; if the result would not hold, nothing changes.
 pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
@@ -2440,11 +3593,22 @@ pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
             .into_iter()
             .chain(replaced_files.iter().map(PathBuf::as_path)),
     )?;
+    // The envelope is written before anything else changes: a failure here
+    // leaves the proposal waiting and the nodes untouched, so the decision
+    // can be retried — never a half-decided state with no proposal left.
+    let repo = (pending.scope == Scope::Repo)
+        .then(|| pending.repo.clone().or_else(|| dirs.repo_clone()))
+        .flatten();
+    let decided = Located {
+        scope: pending.scope,
+        node,
+    };
+    let envelope = record_decision(dirs, "accept", &decided, repo.as_deref(), true)?;
     let mut outcome = Outcome {
         acceptance: Some(crate::occurrence::Acceptance::prepare(dirs, &pending)),
         ..Outcome::default()
     };
-    write_atomic(dirs, &path, &fk::to_text(&node))?;
+    write_atomic(dirs, &path, &fk::to_text(&decided.node))?;
     outcome.written.push(path.clone());
     for (old, old_path) in replaced.iter().zip(replaced_files) {
         write_atomic(dirs, &old_path, &fk::to_text(&old.node))?;
@@ -2456,13 +3620,11 @@ pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
         remove_file_at(dirs, &pending.path, false)?;
         outcome.removed.push(pending.path.clone());
     }
-    outcome.repo = (pending.scope == Scope::Repo)
-        .then(|| pending.repo.clone().or_else(|| dirs.repo_clone()))
-        .flatten();
-    outcome.decided = Some(Located {
-        scope: pending.scope,
-        node,
-    });
+    outcome.repo = repo;
+    outcome.decided = Some(decided);
+    if let Some(envelope) = envelope {
+        outcome.committed.push(envelope.keep());
+    }
     Ok(outcome.record(dirs))
 }
 
@@ -2472,11 +3634,22 @@ pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
 pub fn reject(dirs: &Dirs, which: Which) -> Result<Outcome> {
     let loaded = decidable(dirs, true)?;
     let pending = one_pending(dirs, &loaded, which)?;
+    let decided = Located {
+        scope: pending.scope,
+        node: pending.node.clone(),
+    };
+    // The envelope is written before the proposal file changes: a failure
+    // here leaves it waiting, retryable.
+    let touches_home = pending.path.starts_with(&dirs.home);
+    let envelope = record_decision(
+        dirs,
+        "reject",
+        &decided,
+        pending.repo.as_deref(),
+        touches_home,
+    )?;
     let mut outcome = Outcome {
-        decided: Some(Located {
-            scope: pending.scope,
-            node: pending.node.clone(),
-        }),
+        decided: Some(decided),
         repo: pending.repo.clone(),
         ..Outcome::default()
     };
@@ -2498,16 +3671,21 @@ pub fn reject(dirs: &Dirs, which: Which) -> Result<Outcome> {
             }
         }
     }
+    if let Some(envelope) = envelope {
+        outcome.committed.push(envelope.keep());
+    }
     Ok(outcome.record(dirs))
 }
 
 /// Change one current node in place: retire it, or re-confirm it as of
 /// today. `retiring` may also retire a superseded node that nothing replaces
-/// now, its every successor retired ([`ends_in_nothing`]).
+/// now, its every successor retired ([`ends_in_nothing`]). `action` names the
+/// decision for its envelope (`retire` or `confirm`).
 fn amend(
     dirs: &Dirs,
     id: &str,
     retiring: bool,
+    action: &str,
     change: impl FnOnce(&mut Node) -> Result<()>,
 ) -> Result<Outcome> {
     let loaded = decidable(dirs, false)?;
@@ -2528,19 +3706,26 @@ fn amend(
         .then(|| dirs.repo_clone())
         .flatten();
     refuse_links(dirs, [path.as_path()])?;
+    let decided = Located {
+        scope: located.scope,
+        node,
+    };
+    // The envelope is written before the node file changes: a failure here
+    // leaves the node as it was, retryable.
+    let envelope = record_decision(dirs, action, &decided, repo.as_deref(), true)?;
     // A file deleted by hand is written back, as decided; missing
     // directories are created in the no-follow walk itself.
-    write_atomic(dirs, &path, &fk::to_text(&node))?;
-    Ok(Outcome {
+    write_atomic(dirs, &path, &fk::to_text(&decided.node))?;
+    let mut outcome = Outcome {
         written: vec![path],
         repo,
-        decided: Some(Located {
-            scope: located.scope,
-            node,
-        }),
+        decided: Some(decided),
         ..Outcome::default()
+    };
+    if let Some(envelope) = envelope {
+        outcome.committed.push(envelope.keep());
     }
-    .record(dirs))
+    Ok(outcome.record(dirs))
 }
 
 /// Knowledge that no longer applies and has no successor. Kept, never deleted.
@@ -2548,7 +3733,7 @@ pub fn retire(dirs: &Dirs, id: &str, why: &str, today: Date) -> Result<Outcome> 
     if why.trim().is_empty() {
         bail!("say why it no longer applies: retired knowledge keeps its why");
     }
-    amend(dirs, id, true, |node| {
+    amend(dirs, id, true, "retire", |node| {
         node.status = Status::Retired;
         node.origin
             .push(format!("{today}: retired: {}", why.trim()));
@@ -2558,7 +3743,7 @@ pub fn retire(dirs: &Dirs, id: &str, why: &str, today: Date) -> Result<Outcome> 
 
 /// A person re-confirms that a node still holds.
 pub fn confirm(dirs: &Dirs, id: &str, today: Date) -> Result<Outcome> {
-    amend(dirs, id, false, |node| {
+    amend(dirs, id, false, "confirm", |node| {
         node.as_of = today;
         Ok(())
     })
@@ -2645,6 +3830,49 @@ mod tests {
 
         fn confirm(&self, id: &str, today: Date) -> Result<Outcome> {
             confirm(&self.dirs, id, today).map(|outcome| self.commit(outcome))
+        }
+
+        /// The outcome's committed paths apart from its decision envelope:
+        /// the node files the decision changed. The envelope rides in the
+        /// same commit (O-1) and is asserted by [`Sandbox::envelope`].
+        fn node_committed(&self, outcome: &Outcome) -> Vec<PathBuf> {
+            let decisions = self.dirs.home.join("decisions");
+            outcome
+                .committed
+                .iter()
+                .filter(|path| !path.starts_with(&decisions))
+                .cloned()
+                .collect()
+        }
+
+        /// The outcome's decision envelope: exactly one path under
+        /// `decisions/` when the decision changed the home, none otherwise
+        /// (O-2), with its verified value. The file's bytes verify against
+        /// its name's content identity, and the path is that identity
+        /// (content-addressed).
+        fn envelope(&self, outcome: &Outcome) -> Option<(PathBuf, serde_json::Value)> {
+            let decisions = self.dirs.home.join("decisions");
+            let envelopes: Vec<PathBuf> = outcome
+                .committed
+                .iter()
+                .filter(|path| path.starts_with(&decisions))
+                .cloned()
+                .collect();
+            assert!(
+                envelopes.len() <= 1,
+                "one decision writes one envelope: {envelopes:?}"
+            );
+            let path = envelopes.into_iter().next()?;
+            let bytes = std::fs::read(&path).unwrap();
+            let value = crate::envelope::verify(&bytes, crate::envelope::DECISION_SCHEMA)
+                .unwrap_or_else(|why| panic!("{} does not verify: {why}", path.display()));
+            let id = value["id"].as_str().unwrap();
+            assert_eq!(
+                path.file_name().unwrap().to_string_lossy(),
+                crate::envelope::file_name(id),
+                "the file is named by its content identity"
+            );
+            Some((path, value))
         }
 
         fn proposal(&self, scope: Scope, id: &str) -> Proposal {
@@ -3156,12 +4384,18 @@ mod tests {
         // then put back to the hand's text, both outcomes the same.
         let edited = std::fs::read_to_string(lesson(&other, "own-there")).unwrap();
         let mut decisions = Vec::new();
+        let mut envelopes = Vec::new();
         for dirs in [&in_other, &outside] {
             let outcome = accept(dirs, Which::Id("own-there"), today).unwrap();
+            envelopes.push(
+                sandbox
+                    .envelope(&outcome)
+                    .expect("the accept wrote its decision envelope (O-1)"),
+            );
             decisions.push((
                 outcome.written.clone(),
                 outcome.removed.clone(),
-                outcome.committed.clone(),
+                sandbox.node_committed(&outcome),
                 outcome.repo.clone(),
                 outcome.decided.clone(),
                 decision_message("accept", "own-there", &outcome, None),
@@ -3171,6 +4405,11 @@ mod tests {
         }
         assert_eq!(decisions[0], decisions[1]);
         assert_eq!(decisions[1].2, [lesson(&other, "own-there")]);
+        // Both wrote the same envelope for the same subject; their ids may
+        // differ by the recording second, which sits inside the hashed bytes
+        // (OQ-3), so the content apart from the timestamps is compared.
+        assert_eq!(envelopes[0].1["subject"], envelopes[1].1["subject"]);
+        assert_eq!(envelopes[0].1["payload"], envelopes[1].1["payload"]);
         let checkout = |repo: &Path| clone_checkout(&clone_key(repo)).display().to_string();
         assert!(
             decisions[1]
@@ -3188,7 +4427,11 @@ mod tests {
             assert!(format!("{error:#}").contains(&checkout(repo)), "{error:#}");
         }
         let taken = sandbox.commit(accept(&in_other, Which::Id("same"), today).unwrap());
-        assert_eq!(taken.committed, [lesson(&other, "same")]);
+        assert_eq!(sandbox.node_committed(&taken), [lesson(&other, "same")]);
+        assert!(
+            sandbox.envelope(&taken).is_some(),
+            "the accept wrote its decision envelope (O-1)"
+        );
         // Review decides the very file it shows.
         let (waiting, _) = pending(&outside, &load_everywhere(&outside).unwrap()).unwrap();
         let shown = waiting
@@ -3196,7 +4439,11 @@ mod tests {
             .find(|p| p.path == lesson(&here, "same"))
             .unwrap();
         let undone = sandbox.commit(reject(&outside, Which::Shown(shown)).unwrap());
-        assert_eq!(undone.committed, [lesson(&here, "same")]);
+        assert_eq!(sandbox.node_committed(&undone), [lesson(&here, "same")]);
+        assert!(
+            sandbox.envelope(&undone).is_some(),
+            "the reject wrote its decision envelope (O-1)"
+        );
         // Both were accepted alike: what the history holds of the one here
         // is the other's text as it was decided.
         assert_eq!(
@@ -3458,9 +4705,11 @@ mod tests {
             .all(|p| matches!(p.edit, Some((Change::Changed, Some(_))))));
 
         let taken = sandbox.accept("to-take", date("2026-10-01")).unwrap();
-        assert_eq!(taken.committed, [file("to-take")]);
+        assert_eq!(sandbox.node_committed(&taken), [file("to-take")]);
+        assert!(sandbox.envelope(&taken).is_some());
         let undone = sandbox.reject("to-undo").unwrap();
-        assert_eq!(undone.committed, [file("to-undo")]);
+        assert_eq!(sandbox.node_committed(&undone), [file("to-undo")]);
+        assert!(sandbox.envelope(&undone).is_some());
         assert_eq!(std::fs::read_to_string(file("to-undo")).unwrap(), decided);
         let loaded = load(&sandbox.dirs).unwrap();
         assert!(loaded.unreviewed.is_empty(), "{:?}", loaded.unreviewed);
@@ -3490,7 +4739,14 @@ mod tests {
         let outcome = sandbox
             .retire("gone", "no longer", date("2026-09-25"))
             .unwrap();
-        assert_eq!(outcome.committed, std::slice::from_ref(&file));
+        assert_eq!(
+            sandbox.node_committed(&outcome),
+            std::slice::from_ref(&file)
+        );
+        assert!(
+            sandbox.envelope(&outcome).is_some(),
+            "the retire wrote its decision envelope (O-1)"
+        );
         let loaded = load(&sandbox.dirs).unwrap();
         assert_eq!(loaded.get("gone").unwrap().node.status, Status::Retired);
         assert!(loaded.unreviewed.is_empty());
@@ -3603,7 +4859,16 @@ mod tests {
         assert_eq!(loaded.get("old-way").unwrap().node.status, Status::Current);
 
         let outcome = sandbox.accept("new-way", date("2026-09-25")).unwrap();
-        assert_eq!(outcome.committed.len(), 2, "{:?}", outcome.committed);
+        assert_eq!(
+            sandbox.node_committed(&outcome).len(),
+            2,
+            "{:?}",
+            outcome.committed
+        );
+        assert!(
+            sandbox.envelope(&outcome).is_some(),
+            "the accept wrote its decision envelope (O-1)"
+        );
         let loaded = load(&sandbox.dirs).unwrap();
         assert!(loaded.unreviewed.is_empty(), "{:?}", loaded.unreviewed);
         assert_eq!(
@@ -3711,7 +4976,14 @@ mod tests {
         let (waiting, _) = pending(&sandbox.dirs, &loaded).unwrap();
         assert_eq!(waiting.len(), 1, "it still waits");
         let outcome = sandbox.reject("waiting").unwrap();
-        assert_eq!(outcome.committed, std::slice::from_ref(&file));
+        assert_eq!(
+            sandbox.node_committed(&outcome),
+            std::slice::from_ref(&file)
+        );
+        assert!(
+            sandbox.envelope(&outcome).is_some(),
+            "the reject wrote its decision envelope (O-1)"
+        );
         let loaded = load(&sandbox.dirs).unwrap();
         assert!(loaded.nodes.is_empty() && loaded.unreviewed.is_empty());
     }
@@ -4326,8 +5598,18 @@ mod tests {
         sandbox.propose(proposal).unwrap();
         let accepted = sandbox.accept("code-is-rust", date("2026-10-27")).unwrap();
         assert_eq!(
-            accepted.committed,
+            sandbox.node_committed(&accepted),
             [sandbox.dirs.mine.join("code-is-rust.md")]
+        );
+        let (_, accept_value) = sandbox
+            .envelope(&accepted)
+            .expect("the accept wrote its decision envelope (O-1)");
+        assert_eq!(accept_value["payload"]["action"], "accept");
+        assert_eq!(accept_value["subject"]["id"], "code-is-rust");
+        assert_eq!(accept_value["subject"]["scope"], "mine");
+        assert!(
+            accept_value.get("previous").is_none(),
+            "the first decision of a subject has no previous"
         );
         assert_eq!(
             decision_message("accept", "code-is-rust", &accepted, None),
@@ -4342,6 +5624,16 @@ mod tests {
                 date("2026-10-28"),
             )
             .unwrap();
+        // The retire's envelope links the accept's envelope forward: previous
+        // sits inside the hashed bytes (OQ-3), and the chain is one head.
+        let (_, retire_value) = sandbox
+            .envelope(&retired)
+            .expect("the retire wrote its decision envelope (O-1)");
+        assert_eq!(retire_value["payload"]["action"], "retire");
+        assert_eq!(
+            retire_value["previous"],
+            serde_json::json!([accept_value["id"].as_str().unwrap()])
+        );
         assert_eq!(
             decision_message(
                 "retire",
@@ -4368,9 +5660,18 @@ mod tests {
         let shared = sandbox.accept("team", date("2026-10-27")).unwrap();
         let root = sandbox.dirs.repo_root.clone().unwrap();
         assert_eq!(
-            shared.committed,
+            sandbox.node_committed(&shared),
             [accepted_dir(&sandbox.dirs.lessons, &root).join("team.md")],
             "a repository's knowledge is kept in the home, and committed there"
+        );
+        let (repo_envelope, repo_value) = sandbox
+            .envelope(&shared)
+            .expect("the repo accept wrote its decision envelope (O-1)");
+        assert_eq!(repo_value["subject"]["scope"], "repo");
+        assert!(
+            repo_envelope.starts_with(sandbox.dirs.home.join("decisions/repo")),
+            "a repo decision's envelope lives under decisions/repo/<clone-key>/: {}",
+            repo_envelope.display()
         );
         assert_eq!(
             decision_message("accept", "team", &shared, None),
@@ -4432,8 +5733,13 @@ mod tests {
         let outcome = sandbox.reject("shared-x").unwrap();
         assert_eq!(outcome.removed, vec![repo_dir.join("shared-x.md")]);
         assert_eq!(
-            outcome.committed, outcome.removed,
+            sandbox.node_committed(&outcome),
+            outcome.removed,
             "the history held it: its removal is committed"
+        );
+        assert!(
+            sandbox.envelope(&outcome).is_some(),
+            "the reject wrote its decision envelope (O-1)"
         );
         assert!(mine_file.is_file(), "the current knowledge is untouched");
         assert!(load(&sandbox.dirs).unwrap().unreviewed.is_empty());
@@ -4525,6 +5831,1051 @@ mod tests {
         assert!(
             status.success(),
             "the child assertion under umask 022 failed: {status}"
+        );
+    }
+
+    // ---- the pure projector (O-3) ----------------------------------------
+
+    /// A node file's text, as a decision leaves it.
+    fn node_text(id: &str) -> Vec<u8> {
+        format!(
+            "+++\nid = \"{id}\"\nkind = \"decision\"\nstatus = \"current\"\n\
+             as_of = 2026-09-20\norigin = [\"a test\"]\n+++\nKnowledge {id}.\n"
+        )
+        .into_bytes()
+    }
+
+    /// A hand-built input snapshot over `home`, with the given files.
+    fn snapshot(home: &Path, born: bool, files: Vec<history::File>) -> InputSnapshot {
+        InputSnapshot {
+            home: home.to_path_buf(),
+            born,
+            own: None,
+            folders: vec![(Scope::Mine, home.join("mine"))],
+            others: Vec::new(),
+            elsewhere_listing_broken: Vec::new(),
+            files,
+            unreadable: Vec::new(),
+            links: Vec::new(),
+            unread: None,
+            envelope_folders: Vec::new(),
+            envelopes: Vec::new(),
+            envelope_problems: Vec::new(),
+        }
+    }
+
+    fn file(home: &Path, name: &str, head: Option<&[u8]>, now: Option<&[u8]>) -> history::File {
+        history::File {
+            path: home.join("mine").join(name),
+            head: head.map(<[u8]>::to_vec),
+            now: now.map(|bytes| Ok(bytes.to_vec())),
+        }
+    }
+
+    /// A verified decision-envelope file for a node, as a decision leaves
+    /// it (O-1), read from HEAD and from the disk alike.
+    fn envelope_file(
+        home: &Path,
+        id: &str,
+        scope: Scope,
+        previous: Vec<String>,
+        recorded_at: &str,
+    ) -> history::File {
+        envelope_file_in(
+            &home.join("decisions").join(scope.name()),
+            id,
+            scope,
+            previous,
+            recorded_at,
+        )
+    }
+
+    /// As [`envelope_file`], in an explicit envelope folder (a repo
+    /// clone-key folder, say).
+    fn envelope_file_in(
+        dir: &Path,
+        id: &str,
+        scope: Scope,
+        previous: Vec<String>,
+        recorded_at: &str,
+    ) -> history::File {
+        let node = Node {
+            id: id.to_owned(),
+            kind: Kind::Decision,
+            status: Status::Current,
+            as_of: Date::new(2026, 9, 20).unwrap(),
+            origin: vec!["a test".to_owned()],
+            supersedes: Vec::new(),
+            refines: None,
+            holds_while: Vec::new(),
+            body: format!("Knowledge {id}."),
+        };
+        let (value, bytes) = crate::envelope::decision_envelope(&crate::envelope::Decision {
+            action: "accept",
+            node: &node,
+            scope,
+            previous,
+            observed_at: "2026-09-24T12:00:00Z",
+            recorded_at,
+        })
+        .unwrap();
+        let envelope_id = value["id"].as_str().unwrap().to_owned();
+        history::File {
+            path: dir.join(crate::envelope::file_name(&envelope_id)),
+            head: Some(bytes.clone()),
+            now: Some(Ok(bytes)),
+        }
+    }
+
+    #[test]
+    fn the_projector_is_pure_and_states_the_fact_and_the_read_apart() {
+        let home = Path::new("/h");
+        // No history at all, no files: the record is absent, the read complete.
+        let projected = project_current(&snapshot(home, false, Vec::new()));
+        assert_eq!(projected.state, State::Absent);
+        assert_eq!(projected.coverage, Coverage::Complete);
+        assert!(projected.gaps.is_empty());
+        assert!(projected.value.nodes.is_empty());
+        // A history holding zero nodes: an answered zero, not an absence.
+        let projected = project_current(&snapshot(home, true, Vec::new()));
+        assert_eq!(projected.state, State::Empty);
+        assert_eq!(projected.coverage, Coverage::Complete);
+        // One committed node with no decision envelope: delivered as HEAD
+        // holds it, and said as a legacy import with an explicit gap (O-8).
+        let text = node_text("a");
+        let projected = project_current(&snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&text))],
+        ));
+        assert_eq!(projected.state, State::Readable);
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.value.nodes.len(), 1);
+        assert_eq!(
+            projected.gaps,
+            vec![Gap {
+                kind: GapKind::Incomplete,
+                path: "mine/a.md".to_owned(),
+                subject: Some("knowledge-node:mine:a".to_owned()),
+                reason: "legacy: no decision envelope",
+                affects_current: false,
+            }]
+        );
+        assert!(projected.subjects.is_empty());
+        // The same node with its verified decision envelope: complete, and
+        // the subject projected readable with its one head (O-7/O-8).
+        let envelope = envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:00Z");
+        let mut with_envelope = snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&text))],
+        );
+        with_envelope.envelope_folders = vec![home.join("decisions/mine")];
+        with_envelope.envelopes = vec![envelope];
+        let projected = project_current(&with_envelope);
+        assert_eq!(projected.state, State::Readable);
+        assert_eq!(projected.coverage, Coverage::Complete);
+        assert!(projected.gaps.is_empty(), "{:?}", projected.gaps);
+        assert_eq!(projected.value.nodes.len(), 1);
+        assert_eq!(projected.subjects.len(), 1);
+        assert_eq!(projected.subjects[0].subject, "knowledge-node:mine:a");
+        assert_eq!(projected.subjects[0].heads.len(), 1);
+        assert_eq!(projected.subjects[0].state, State::Readable);
+        assert_eq!(projected.producer_version, PROJECTOR_VERSION);
+    }
+
+    #[test]
+    fn the_projector_says_each_gap_with_safe_identifiers() {
+        let home = Path::new("/h");
+        let text = node_text("a");
+        // An edit no decision made: delivered as HEAD holds it, said as a
+        // conflict, and the coverage partial — never read as it is now.
+        // (The node has its verified envelope, so no legacy gap fires.)
+        let edited = node_text("a-edited");
+        let mut with_envelope = snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&edited))],
+        );
+        with_envelope.envelope_folders = vec![home.join("decisions/mine")];
+        with_envelope.envelopes = vec![envelope_file(
+            home,
+            "a",
+            Scope::Mine,
+            Vec::new(),
+            "2026-09-24T12:00:00Z",
+        )];
+        let projected = project_current(&with_envelope);
+        assert_eq!(projected.state, State::Readable);
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.value.nodes.len(), 1);
+        assert_eq!(projected.value.nodes[0].node.id, "a");
+        assert_eq!(projected.value.unreviewed.len(), 1);
+        assert_eq!(
+            projected.gaps,
+            vec![Gap {
+                kind: GapKind::Conflicting,
+                path: "mine/a.md".to_owned(),
+                subject: None,
+                reason: "an edit no decision made",
+                affects_current: true,
+            }]
+        );
+        // A file no decision committed, with no history yet: pending.
+        let projected = project_current(&snapshot(
+            home,
+            false,
+            vec![file(home, "b.md", None, Some(&text))],
+        ));
+        assert_eq!(projected.state, State::Pending);
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.gaps[0].kind, GapKind::Conflicting);
+        assert_eq!(projected.gaps[0].reason, "a file no decision committed");
+        // A committed file that cannot be read as a node: unreadable, said.
+        let projected = project_current(&snapshot(
+            home,
+            true,
+            vec![file(home, "odd.md", Some(b"\xff\xfe"), Some(b"\xff\xfe"))],
+        ));
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.value.nodes.len(), 0);
+        assert_eq!(projected.gaps[0].kind, GapKind::Unreadable);
+        assert_eq!(projected.gaps[0].path, "mine/odd.md");
+        // A link: unavailable, never read through.
+        let mut with_link = snapshot(home, true, Vec::new());
+        with_link.links = vec![home.join("mine/link.md")];
+        let projected = project_current(&with_link);
+        assert_eq!(projected.gaps[0].kind, GapKind::Unavailable);
+        assert_eq!(projected.gaps[0].path, "mine/link.md");
+        // A folder that cannot be listed: unreadable.
+        let mut with_folder = snapshot(home, true, Vec::new());
+        with_unreadable_folder(&mut with_folder, home);
+        let projected = project_current(&with_folder);
+        assert_eq!(projected.gaps[0].kind, GapKind::Unreadable);
+        assert_eq!(projected.gaps[0].path, "mine");
+        // A history that cannot be read at all: unknown and failed, never
+        // an empty result.
+        let mut unread = snapshot(home, true, Vec::new());
+        unread.unread = Some("its HEAD does not resolve to a commit".to_owned());
+        let projected = project_current(&unread);
+        assert_eq!(projected.state, State::Unknown);
+        assert_eq!(projected.coverage, Coverage::Failed);
+        assert_eq!(projected.gaps.len(), 1);
+        assert_eq!(projected.gaps[0].path, ".");
+        assert!(projected.value.nodes.is_empty());
+        assert!(projected.value.unread.is_some());
+        // No gap names an absolute path (X-6).
+        for gap in &projected.gaps {
+            assert!(!gap.path.starts_with('/'), "{:?}", gap);
+        }
+    }
+
+    fn with_unreadable_folder(snapshot: &mut InputSnapshot, home: &Path) {
+        snapshot.unreadable = vec![(home.join("mine"), "cannot be listed".to_owned())];
+    }
+
+    #[test]
+    fn the_input_snapshot_identifies_the_exact_inputs_by_content() {
+        let home = Path::new("/h");
+        let text = node_text("a");
+        let files = vec![file(home, "a.md", Some(&text), Some(&text))];
+        let one = project_current(&snapshot(home, true, files.clone()));
+        let two = project_current(&snapshot(home, true, files));
+        assert_eq!(
+            one.input_snapshot, two.input_snapshot,
+            "same inputs, same identity"
+        );
+        assert!(one.input_snapshot.history);
+        assert_eq!(one.input_snapshot.files.len(), 1);
+        assert_eq!(one.input_snapshot.files[0].path, "mine/a.md");
+        assert_eq!(
+            one.input_snapshot.files[0].head,
+            Some(crate::envelope::content_digest(&text))
+        );
+        // A changed input changes the identity.
+        let edited = node_text("a-edited");
+        let three = project_current(&snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&edited))],
+        ));
+        assert_ne!(one.input_snapshot, three.input_snapshot);
+        assert_ne!(
+            one.input_snapshot.files[0].now,
+            three.input_snapshot.files[0].now
+        );
+        // The folders read, the links met and the folders that could not be
+        // listed are part of the identity too, never a silent filter.
+        assert_eq!(one.input_snapshot.folders, vec!["mine:mine".to_owned()]);
+        assert!(one.input_snapshot.envelope_folders.is_empty());
+        let mut linked = snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&text))],
+        );
+        linked.links = vec![home.join("mine/link.md")];
+        let four = project_current(&linked);
+        assert_ne!(one.input_snapshot, four.input_snapshot);
+        assert_eq!(four.input_snapshot.links, vec!["mine/link.md".to_owned()]);
+        let mut unlistable = snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&text))],
+        );
+        with_unreadable_folder(&mut unlistable, home);
+        let five = project_current(&unlistable);
+        assert_ne!(one.input_snapshot, five.input_snapshot);
+        assert_eq!(five.input_snapshot.unreadable, vec!["mine".to_owned()]);
+        // The problems met are inputs too: a missing `decisions/` folder
+        // and one replaced by a link never produce the same identity with
+        // different coverage.
+        let base = |problems: Vec<EnvelopeProblem>| {
+            let mut snap = snapshot(
+                home,
+                true,
+                vec![file(home, "a.md", Some(&text), Some(&text))],
+            );
+            snap.envelope_folders = vec![home.join("decisions/mine")];
+            snap.envelopes = vec![envelope_file(
+                home,
+                "a",
+                Scope::Mine,
+                vec![],
+                "2026-09-24T12:00:00Z",
+            )];
+            snap.envelope_problems = problems;
+            snap
+        };
+        let complete = project_current(&base(vec![]));
+        assert_eq!(complete.coverage, Coverage::Complete, "{:?}", complete.gaps);
+        let linked = project_current(&base(vec![EnvelopeProblem {
+            path: home.join("decisions"),
+            kind: GapKind::Unavailable,
+            reason: "a link among the decision envelopes, not read",
+        }]));
+        assert_ne!(complete.input_snapshot, linked.input_snapshot);
+        assert_eq!(linked.input_snapshot.envelope_problems.len(), 1);
+        assert_ne!(complete.coverage, linked.coverage, "{:?}", linked.gaps);
+        let mut with_broken = snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&text))],
+        );
+        with_broken.elsewhere_listing_broken = vec![Broken {
+            path: home.join("lessons"),
+            reason: "cannot be listed".to_owned(),
+            kind: Unread::Folder,
+        }];
+        let seven = project_current(&with_broken);
+        assert_ne!(one.input_snapshot, seven.input_snapshot);
+        assert_eq!(seven.input_snapshot.elsewhere_broken.len(), 1);
+    }
+
+    #[test]
+    fn the_compatibility_projector_delivers_what_the_pure_one_projects() {
+        // O-3: `load` is the compatibility projector calling
+        // `project_current`; on a real home the two agree exactly, and the
+        // D-03 fields say what the read was.
+        let sandbox = Sandbox::new("projector");
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        sandbox.accept("a", date("2026-09-24")).unwrap();
+        let captured = capture(&sandbox.dirs, false);
+        let projected = project_current(&captured);
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(projected.value.nodes, loaded.nodes);
+        assert_eq!(projected.value.files, loaded.files);
+        assert_eq!(projected.value.broken.len(), loaded.broken.len());
+        assert_eq!(projected.value.unreviewed.len(), loaded.unreviewed.len());
+        assert_eq!(projected.state, State::Readable);
+        assert_eq!(projected.coverage, Coverage::Complete);
+        assert!(projected.gaps.is_empty(), "{:?}", projected.gaps);
+        // An edit by hand: the compatibility projector still delivers HEAD's
+        // node, and the pure one says the conflict.
+        let file = sandbox.dirs.mine.join("a.md");
+        std::fs::write(&file, node_text("a-edited")).unwrap();
+        let projected = project_current(&capture(&sandbox.dirs, false));
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert_eq!(projected.value.nodes, loaded.nodes);
+        assert_eq!(projected.value.nodes[0].node.id, "a");
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.gaps[0].kind, GapKind::Conflicting);
+    }
+
+    // ---- the delivery evaluator (O-4) --------------------------------------
+
+    fn delivery(knowledge: &str, unread: bool, partial: bool, cut: bool) -> DeliveryEvaluation {
+        evaluate_delivery(&DeliverySnapshot {
+            target: PathBuf::from("AGENTS.md"),
+            knowledge: knowledge.to_owned(),
+            unread,
+            partial,
+            cut,
+        })
+    }
+
+    #[test]
+    fn the_delivery_evaluator_publishes_only_complete_coverage() {
+        // Complete coverage: publish the projected knowledge.
+        let evaluation = delivery("Knowledge a.\n", false, false, false);
+        assert_eq!(evaluation.value.as_deref(), Some("Knowledge a.\n"));
+        assert_eq!(evaluation.state, State::Readable);
+        assert_eq!(evaluation.coverage, Coverage::Complete);
+        assert!(evaluation.gaps.is_empty());
+        assert_eq!(evaluation.producer_version, DELIVERY_EVALUATOR_VERSION);
+        // Empty knowledge still publishes — the honest empty text.
+        let evaluation = delivery("", false, false, false);
+        assert_eq!(
+            evaluation.value.as_deref(),
+            Some("No knowledge recorded yet.")
+        );
+        assert_eq!(evaluation.state, State::Empty);
+        assert_eq!(evaluation.coverage, Coverage::Complete);
+    }
+
+    #[test]
+    fn the_delivery_evaluator_skips_incomplete_coverage_and_says_why() {
+        // Partial: skip, the file left unchanged, the gap said.
+        let evaluation = delivery("Knowledge a.\n", false, true, false);
+        assert_eq!(evaluation.value, None);
+        assert_eq!(evaluation.coverage, Coverage::Partial);
+        assert_eq!(evaluation.gaps.len(), 1);
+        assert_eq!(evaluation.gaps[0].kind, GapKind::Incomplete);
+        assert_eq!(evaluation.gaps[0].path, "AGENTS.md");
+        assert!(evaluation.gaps[0].affects_current);
+        // Cut by the budget: skip, said.
+        let evaluation = delivery("Knowledge a.\n", false, false, true);
+        assert_eq!(evaluation.value, None);
+        assert_eq!(
+            evaluation.gaps[0].reason,
+            "the briefing budget cut the target repository's knowledge"
+        );
+        // Unreadable: skip, failed coverage, unknown state — never an empty
+        // publish.
+        let evaluation = delivery("", true, false, false);
+        assert_eq!(evaluation.value, None);
+        assert_eq!(evaluation.state, State::Unknown);
+        assert_eq!(evaluation.coverage, Coverage::Failed);
+        assert_eq!(evaluation.gaps[0].kind, GapKind::Unreadable);
+        // No gap names an absolute path (X-6).
+        for gap in &evaluation.gaps {
+            assert!(!gap.path.starts_with('/'), "{:?}", gap);
+        }
+    }
+
+    #[test]
+    fn the_delivery_input_snapshot_identifies_the_exact_inputs() {
+        let one = delivery("Knowledge a.\n", false, false, false);
+        let two = delivery("Knowledge a.\n", false, false, false);
+        assert_eq!(one.input_snapshot, two.input_snapshot);
+        assert_eq!(one.input_snapshot.target, "AGENTS.md");
+        assert_eq!(
+            one.input_snapshot.knowledge,
+            crate::envelope::content_digest(b"Knowledge a.\n")
+        );
+        let three = delivery("Knowledge b.\n", false, false, false);
+        assert_ne!(one.input_snapshot, three.input_snapshot);
+        let four = delivery("Knowledge a.\n", false, true, false);
+        assert_ne!(one.input_snapshot, four.input_snapshot);
+    }
+
+    // ---- the envelope-reading projector (O-7/O-8) --------------------------
+
+    /// A snapshot with one committed node and the given envelopes.
+    fn with_envelopes(home: &Path, envelopes: Vec<history::File>) -> InputSnapshot {
+        let text = node_text("a");
+        let mut snapshot = snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&text))],
+        );
+        snapshot.envelope_folders = vec![home.join("decisions/mine")];
+        snapshot.envelopes = envelopes;
+        snapshot
+    }
+
+    #[test]
+    fn a_chain_of_envelopes_projects_one_head() {
+        let home = Path::new("/h");
+        let first = envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:00Z");
+        let first_id = first
+            .head
+            .as_ref()
+            .and_then(|bytes| crate::envelope::verify(bytes, crate::envelope::DECISION_SCHEMA).ok())
+            .and_then(|value| value["id"].as_str().map(str::to_owned))
+            .unwrap();
+        // A second decision links the first forward (OQ-3): one head.
+        let second = envelope_file(
+            home,
+            "a",
+            Scope::Mine,
+            vec![first_id.clone()],
+            "2026-09-25T12:00:00Z",
+        );
+        let projected = project_current(&with_envelopes(home, vec![first, second]));
+        assert_eq!(projected.coverage, Coverage::Complete);
+        assert!(projected.gaps.is_empty(), "{:?}", projected.gaps);
+        assert_eq!(projected.subjects.len(), 1);
+        assert_eq!(projected.subjects[0].heads.len(), 1);
+        assert_ne!(projected.subjects[0].heads[0], first_id);
+        assert_eq!(projected.subjects[0].state, State::Readable);
+    }
+
+    #[test]
+    fn hand_made_sibling_heads_are_a_conflict_and_the_subject_is_unknown() {
+        let home = Path::new("/h");
+        // Two envelopes of one subject, neither naming the other — made by
+        // hand, since the lock serializes ohjaa's own writers.
+        let one = envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:00Z");
+        let two = envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:01Z");
+        let projected = project_current(&with_envelopes(home, vec![one, two]));
+        assert_eq!(projected.coverage, Coverage::Partial);
+        assert_eq!(projected.subjects.len(), 1);
+        assert_eq!(projected.subjects[0].state, State::Unknown);
+        assert_eq!(
+            projected.subjects[0].heads.len(),
+            2,
+            "both siblings are preserved as heads"
+        );
+        let conflict = projected
+            .gaps
+            .iter()
+            .find(|gap| gap.kind == GapKind::Conflicting)
+            .expect("a conflict gap");
+        assert_eq!(conflict.subject.as_deref(), Some("knowledge-node:mine:a"));
+        assert!(!conflict.affects_current);
+        // The node is still delivered as HEAD holds it (X-2).
+        assert_eq!(projected.value.nodes.len(), 1);
+    }
+
+    #[test]
+    fn a_corrupt_envelope_is_quarantined_not_promoted_not_dropped() {
+        let home = Path::new("/h");
+        let mut corrupt = envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:00Z");
+        // Tamper with the bytes: the id no longer matches the contents.
+        let mut bytes = corrupt.head.clone().unwrap();
+        let at = bytes
+            .windows(b"\"current\"".len())
+            .position(|window| window == b"\"current\"")
+            .unwrap();
+        bytes[at..at + b"\"current\"".len()].copy_from_slice(b"\"retired\"");
+        corrupt.head = Some(bytes.clone());
+        corrupt.now = Some(Ok(bytes));
+        let projected = project_current(&with_envelopes(home, vec![corrupt]));
+        // Quarantined with a structured gap; never promoted to a head.
+        let quarantine = projected
+            .gaps
+            .iter()
+            .find(|gap| gap.kind == GapKind::Invalid)
+            .expect("a quarantine gap");
+        assert!(quarantine.path.starts_with("decisions/mine/sha256:"));
+        assert!(
+            projected.subjects.is_empty(),
+            "no verified envelope, no subject"
+        );
+        // The node is still delivered as HEAD holds it, said as legacy.
+        assert_eq!(projected.value.nodes.len(), 1);
+        assert!(projected
+            .gaps
+            .iter()
+            .any(|gap| gap.reason == "legacy: no decision envelope"));
+        assert_eq!(projected.coverage, Coverage::Partial);
+    }
+
+    #[test]
+    fn an_envelope_not_in_head_is_not_projected() {
+        let home = Path::new("/h");
+        // A hand-made envelope file on disk, never committed: what HEAD
+        // holds is what is delivered, so it is not projected.
+        let mut uncommitted =
+            envelope_file(home, "a", Scope::Mine, Vec::new(), "2026-09-24T12:00:00Z");
+        uncommitted.head = None;
+        let projected = project_current(&with_envelopes(home, vec![uncommitted]));
+        assert!(projected.subjects.is_empty());
+        assert!(projected
+            .gaps
+            .iter()
+            .any(|gap| gap.reason == "legacy: no decision envelope"));
+    }
+
+    // ---- the standing invariants (O-2, O-9) --------------------------------
+
+    /// Every file under `root`, relative, sorted.
+    fn files_under(root: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        stack.push(path);
+                    } else {
+                        out.push(
+                            path.strip_prefix(root)
+                                .unwrap()
+                                .to_string_lossy()
+                                .into_owned(),
+                        );
+                    }
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn the_projector_writes_no_index_and_rederives_from_head_every_run() {
+        // O-9: no persistent index. Projecting writes no file anywhere —
+        // no cache, no index, no daemon state.
+        let sandbox = Sandbox::new("no-index");
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        sandbox.accept("a", date("2026-09-24")).unwrap();
+        let home_before = files_under(&sandbox.dirs.home);
+        let state_before = files_under(&sandbox.dirs.state);
+        for _ in 0..2 {
+            let loaded = load(&sandbox.dirs).unwrap();
+            assert_eq!(loaded.nodes.len(), 1);
+            let projected = project_current(&capture(&sandbox.dirs, false));
+            assert_eq!(projected.value.nodes.len(), 1);
+        }
+        assert_eq!(
+            files_under(&sandbox.dirs.home),
+            home_before,
+            "projecting writes no index or cache"
+        );
+        assert_eq!(files_under(&sandbox.dirs.state), state_before);
+        // The projector re-derives from HEAD every run: a new commit is
+        // reflected immediately, with nothing to invalidate.
+        sandbox.propose(sandbox.proposal(Scope::Mine, "b")).unwrap();
+        sandbox.accept("b", date("2026-09-25")).unwrap();
+        assert_eq!(load(&sandbox.dirs).unwrap().nodes.len(), 2);
+        // And a working-tree edit without a commit changes nothing
+        // delivered: what HEAD holds is what is read.
+        let before = load(&sandbox.dirs).unwrap();
+        let a_before = before.get("a").unwrap().node.clone();
+        std::fs::write(sandbox.dirs.mine.join("a.md"), node_text("a-edited")).unwrap();
+        let after = load(&sandbox.dirs).unwrap();
+        assert_eq!(after.get("a").unwrap().node, a_before);
+        assert_eq!(after.unreviewed.len(), 1);
+    }
+
+    #[test]
+    fn a_decision_writes_only_within_the_allowed_set() {
+        // O-9: no new files outside {home git objects, decisions/,
+        // applied.toml, occurrences/, state proposals}.
+        let sandbox = Sandbox::new("allowed-set");
+        let home_before = files_under(&sandbox.dirs.home);
+        let state_before = files_under(&sandbox.dirs.state);
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        // The proposal itself lives in the state dir (O-2), nothing in the
+        // home yet.
+        let state_after_proposal = files_under(&sandbox.dirs.state);
+        assert_eq!(state_after_proposal.len(), state_before.len() + 1);
+        assert!(state_after_proposal
+            .iter()
+            .any(|path| path.starts_with("proposals/mine/")));
+        // The home gains only the proposal's occurrence (in the allowed
+        // set), never a node file or an envelope (O-2).
+        for path in files_under(&sandbox.dirs.home) {
+            assert!(
+                home_before.contains(&path) || path.starts_with("occurrences/"),
+                "unexpected file in the home after a proposal: {path}"
+            );
+        }
+        assert!(!sandbox.dirs.home.join("decisions").exists());
+        sandbox.accept("a", date("2026-09-24")).unwrap();
+        let home_after = files_under(&sandbox.dirs.home);
+        let state_after = files_under(&sandbox.dirs.state);
+        for path in &home_after {
+            // The knowledge scopes are pre-existing categories; the
+            // ratified set (O-9) bounds what else may appear.
+            let allowed = path.starts_with(".git/")
+                || path.starts_with("mine/")
+                || path.starts_with("machine/")
+                || path.starts_with("lessons/")
+                || path.starts_with("decisions/")
+                || path.starts_with("occurrences/")
+                || path == "applied.toml"
+                || home_before.contains(path);
+            assert!(allowed, "unexpected new file in the home: {path}");
+        }
+        assert!(
+            home_after
+                .iter()
+                .any(|path| path.starts_with("decisions/mine/sha256:")),
+            "the decision envelope is in the home: {home_after:?}"
+        );
+        assert!(
+            home_after.iter().any(|path| path == "mine/a.md"),
+            "the node file is in the home: {home_after:?}"
+        );
+        // The state dir holds only proposals (O-2): the decided proposal
+        // left it, and nothing else appeared.
+        for path in &state_after {
+            assert!(
+                path.starts_with("proposals/"),
+                "unexpected file in the state dir: {path}"
+            );
+        }
+        assert!(state_after.len() <= state_after_proposal.len());
+    }
+
+    #[test]
+    fn proposals_stay_in_the_state_dir_with_no_envelopes() {
+        // O-2: proposals wait in the state dir, non-authoritative, and no
+        // envelope is written for them in this slice.
+        let sandbox = Sandbox::new("proposals-state");
+        let path = sandbox
+            .propose(sandbox.proposal(Scope::Mine, "wait"))
+            .unwrap();
+        assert!(
+            path.starts_with(&sandbox.dirs.proposals),
+            "a proposal waits in the state dir: {}",
+            path.display()
+        );
+        assert!(!path.starts_with(&sandbox.dirs.home));
+        // No envelope anywhere for a proposal: the home holds no
+        // decisions folder at all.
+        assert!(!sandbox.dirs.home.join("decisions").exists());
+        // Non-authoritative: the proposal is not delivered.
+        let loaded = load(&sandbox.dirs).unwrap();
+        assert!(loaded.nodes.is_empty(), "{:?}", loaded.nodes);
+        let projected = project_current(&capture(&sandbox.dirs, false));
+        assert!(projected.value.nodes.is_empty());
+        assert!(projected.subjects.is_empty());
+    }
+
+    #[test]
+    fn envelopes_head_holds_but_the_disk_lost_are_still_projected() {
+        // A folder present in HEAD but gone from the disk (deleted by hand,
+        // never committed) must not silently drop its envelopes: the head-only
+        // discovery reads HEAD's tree for it.
+        let sandbox = Sandbox::new("head-only-envelopes");
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        sandbox.accept("a", date("2026-09-24")).unwrap();
+        std::fs::remove_dir_all(sandbox.dirs.home.join("decisions")).unwrap();
+        let projected = project_current(&capture(&sandbox.dirs, false));
+        assert_eq!(
+            projected.subjects.len(),
+            1,
+            "HEAD's envelope is still projected: {:?}",
+            projected.subjects
+        );
+        assert_eq!(projected.subjects[0].state, State::Readable);
+        assert_eq!(
+            projected.coverage,
+            Coverage::Complete,
+            "{:?}",
+            projected.gaps
+        );
+        assert_eq!(
+            projected.value.nodes.len(),
+            1,
+            "the node is still delivered"
+        );
+    }
+
+    #[test]
+    fn subjects_group_per_folder_so_clones_never_conflate() {
+        // Two repo clones, each with a node "x" and its own envelope folder:
+        // the same subject key in two folders is two subjects, not a conflict.
+        let home = Path::new("/h");
+        let text = node_text("x");
+        let build = |envelopes: Vec<history::File>| InputSnapshot {
+            home: home.to_path_buf(),
+            born: true,
+            own: None,
+            folders: vec![
+                (Scope::Repo, home.join("lessons/cloneA")),
+                (Scope::Repo, home.join("lessons/cloneB")),
+            ],
+            others: vec![],
+            elsewhere_listing_broken: vec![],
+            files: vec![
+                history::File {
+                    path: home.join("lessons/cloneA/x.md"),
+                    head: Some(text.clone()),
+                    now: Some(Ok(text.clone())),
+                },
+                history::File {
+                    path: home.join("lessons/cloneB/x.md"),
+                    head: Some(text.clone()),
+                    now: Some(Ok(text.clone())),
+                },
+            ],
+            unreadable: vec![],
+            links: vec![],
+            unread: None,
+            envelope_folders: vec![
+                home.join("decisions/repo/cloneA"),
+                home.join("decisions/repo/cloneB"),
+            ],
+            envelopes,
+            envelope_problems: vec![],
+        };
+        let both = project_current(&build(vec![
+            envelope_file_in(
+                &home.join("decisions/repo/cloneA"),
+                "x",
+                Scope::Repo,
+                vec![],
+                "2026-09-24T12:00:00Z",
+            ),
+            envelope_file_in(
+                &home.join("decisions/repo/cloneB"),
+                "x",
+                Scope::Repo,
+                vec![],
+                "2026-09-24T12:00:01Z",
+            ),
+        ]));
+        assert_eq!(
+            both.subjects.len(),
+            2,
+            "one subject per folder: {:?}",
+            both.subjects
+        );
+        assert!(
+            both.subjects
+                .iter()
+                .all(|s| s.state == State::Readable && s.heads.len() == 1),
+            "{:?}",
+            both.subjects
+        );
+        assert!(
+            !both.gaps.iter().any(|g| g.kind == GapKind::Conflicting),
+            "no conflict across folders: {:?}",
+            both.gaps
+        );
+        assert_eq!(both.coverage, Coverage::Complete, "{:?}", both.gaps);
+        // And one clone's envelope cannot conceal the other's missing
+        // provenance: with only clone B's envelope, clone A's node is legacy.
+        let only_b = project_current(&build(vec![envelope_file_in(
+            &home.join("decisions/repo/cloneB"),
+            "x",
+            Scope::Repo,
+            vec![],
+            "2026-09-24T12:00:01Z",
+        )]));
+        let legacy: Vec<_> = only_b
+            .gaps
+            .iter()
+            .filter(|g| g.reason == "legacy: no decision envelope")
+            .collect();
+        assert_eq!(legacy.len(), 1, "{:?}", only_b.gaps);
+        assert_eq!(legacy[0].path, "lessons/cloneA/x.md");
+    }
+
+    #[test]
+    fn an_envelope_without_a_readable_subject_is_quarantined() {
+        // A digest-valid envelope whose subject was removed (id recomputed by
+        // the writer) verifies, but carries no readable subject: quarantine,
+        // never a silent filter.
+        let home = Path::new("/h");
+        let text = node_text("x");
+        let node = Node {
+            id: "x".to_owned(),
+            kind: Kind::Decision,
+            status: Status::Current,
+            as_of: Date::new(2026, 9, 20).unwrap(),
+            origin: vec!["a test".to_owned()],
+            supersedes: Vec::new(),
+            refines: None,
+            holds_while: Vec::new(),
+            body: "Knowledge x.".to_owned(),
+        };
+        let tamper = |mutate: &dyn Fn(&mut serde_json::Value)| {
+            let (mut value, _) = crate::envelope::decision_envelope(&crate::envelope::Decision {
+                action: "accept",
+                node: &node,
+                scope: Scope::Mine,
+                previous: vec![],
+                observed_at: "2026-09-24T12:00:00Z",
+                recorded_at: "2026-09-24T12:00:00Z",
+            })
+            .unwrap();
+            mutate(&mut value);
+            value.as_object_mut().unwrap().remove("id");
+            let id = crate::envelope::identity(crate::envelope::DECISION_SCHEMA, &value).unwrap();
+            value["id"] = serde_json::Value::String(id.clone());
+            let bytes = crate::envelope::canonical(&value).unwrap();
+            history::File {
+                path: home
+                    .join("decisions/mine")
+                    .join(crate::envelope::file_name(&id)),
+                head: Some(bytes.clone()),
+                now: Some(Ok(bytes)),
+            }
+        };
+        for envelope in [
+            tamper(&|v| {
+                v.as_object_mut().unwrap().remove("subject");
+            }),
+            tamper(&|v| {
+                v["previous"] = serde_json::json!(["not-an-envelope-id"]);
+            }),
+        ] {
+            let projected = project_current(&InputSnapshot {
+                home: home.to_path_buf(),
+                born: true,
+                own: None,
+                folders: vec![(Scope::Mine, home.join("mine"))],
+                others: vec![],
+                elsewhere_listing_broken: vec![],
+                files: vec![history::File {
+                    path: home.join("mine/x.md"),
+                    head: Some(text.clone()),
+                    now: Some(Ok(text.clone())),
+                }],
+                unreadable: vec![],
+                links: vec![],
+                unread: None,
+                envelope_folders: vec![home.join("decisions/mine")],
+                envelopes: vec![envelope],
+                envelope_problems: vec![],
+            });
+            assert!(
+                projected.gaps.iter().any(|g| g.kind == GapKind::Invalid
+                    && g.reason == "an envelope with no readable subject or previous, quarantined"),
+                "{:?}",
+                projected.gaps
+            );
+            assert!(
+                projected.subjects.is_empty(),
+                "no subject is projected from it: {:?}",
+                projected.subjects
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_node_write_rolls_the_envelope_back_so_the_retry_leaves_one() {
+        // The envelope is published before the node write; when the node
+        // write fails, the guard removes the envelope again, so the retry
+        // publishes exactly one envelope for the decision — never a stray
+        // a retry would duplicate.
+        use std::os::unix::fs::PermissionsExt as _;
+        let sandbox = Sandbox::new("envelope-rollback");
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        std::fs::create_dir_all(&sandbox.dirs.mine).unwrap();
+        // The node folder refuses the write; the envelope folder does not
+        // (unless the tests run as root, which bypasses the mode — then
+        // the refusal this test pins cannot be produced here).
+        std::fs::set_permissions(&sandbox.dirs.mine, std::fs::Permissions::from_mode(0o555))
+            .unwrap();
+        let probe = sandbox.dirs.mine.join("probe");
+        if std::fs::write(&probe, b"").is_ok() {
+            std::fs::remove_file(&probe).unwrap();
+            std::fs::set_permissions(&sandbox.dirs.mine, std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            return;
+        }
+        let result = accept(&sandbox.dirs, Which::Id("a"), date("2026-09-24"));
+        assert!(result.is_err(), "the node write is refused: {:?}", result);
+        // Nothing of the failed decision is left behind: no node file, and
+        // no envelope file anywhere under decisions/.
+        assert!(!sandbox.dirs.mine.join("a.md").exists());
+        let decisions = sandbox.dirs.home.join("decisions");
+        assert!(
+            files_under(&decisions).is_empty(),
+            "no envelope is left behind: {:?}",
+            files_under(&decisions)
+        );
+        // The proposal still waits, and the retry decides it with exactly
+        // one envelope, committed in the same commit as the node write.
+        std::fs::set_permissions(&sandbox.dirs.mine, std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        let outcome = sandbox.accept("a", date("2026-09-24")).unwrap();
+        let (path, _) = sandbox
+            .envelope(&outcome)
+            .expect("the retry writes one envelope");
+        assert!(path.starts_with(&decisions));
+        assert_eq!(
+            files_under(&decisions).len(),
+            1,
+            "exactly one envelope: {:?}",
+            files_under(&decisions)
+        );
+        // And it is the history's, not a stray: the projector verifies it
+        // from HEAD and the coverage is complete.
+        let projected = project_current(&capture(&sandbox.dirs, false));
+        assert_eq!(projected.subjects.len(), 1, "{:?}", projected.subjects);
+        assert_eq!(
+            projected.coverage,
+            Coverage::Complete,
+            "{:?}",
+            projected.gaps
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_decisions_folder_is_said_and_not_read_through() {
+        // `decisions/` itself a link: nothing past it is listed from the
+        // disk, the link is said as a gap, and what HEAD holds of the
+        // envelopes is still discovered and projected.
+        let sandbox = Sandbox::new("decisions-link");
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        sandbox.accept("a", date("2026-09-24")).unwrap();
+        let real = sandbox.dirs.home.join("decisions");
+        let moved = sandbox.dirs.home.join("moved-decisions");
+        std::fs::rename(&real, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &real).unwrap();
+        let projected = project_current(&capture(&sandbox.dirs, false));
+        assert!(
+            projected.gaps.iter().any(|g| {
+                g.kind == GapKind::Unavailable
+                    && g.reason == "a link among the decision envelopes, not read"
+            }),
+            "{:?}",
+            projected.gaps
+        );
+        assert_eq!(
+            projected.subjects.len(),
+            1,
+            "HEAD's envelope is still projected: {:?}",
+            projected.subjects
+        );
+        assert_eq!(
+            projected.value.nodes.len(),
+            1,
+            "the node is still delivered"
+        );
+        // No gap names an absolute path (X-6).
+        for gap in &projected.gaps {
+            assert!(!gap.path.starts_with('/'), "{:?}", gap);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_envelope_write_failure_leaves_the_proposal_retryable() {
+        // The envelope is written before any node write or proposal removal:
+        // when it fails, the decision is not half-done.
+        let sandbox = Sandbox::new("envelope-fails");
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        std::fs::create_dir_all(&sandbox.dirs.home).unwrap();
+        std::os::unix::fs::symlink("/nonexistent-target", sandbox.dirs.home.join("decisions"))
+            .unwrap();
+        let result = accept(&sandbox.dirs, Which::Id("a"), date("2026-09-24"));
+        let error = result.expect_err("the accept is refused");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("is a link"),
+            "the refusal is the envelope write through the link, not an earlier gate: {message}"
+        );
+        assert!(
+            message.contains("decisions"),
+            "the refused write is the envelope's: {message}"
+        );
+        let loaded = load(&sandbox.dirs).unwrap();
+        let (waiting, _) = pending(&sandbox.dirs, &loaded).unwrap();
+        assert_eq!(waiting.len(), 1, "the proposal still waits: {:?}", waiting);
+        assert!(
+            !sandbox.dirs.mine.join("a.md").exists(),
+            "no node file was written"
         );
     }
 }

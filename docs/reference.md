@@ -295,6 +295,42 @@ never pushes it.
   stands, and that its commit failed is said.
 - `git -C ~/.config/ohjaa log` is the history of what you decided.
 
+Each decision that changes the home also writes a **decision envelope**:
+`ohjaa-knowledge-decision.v1`, a content-addressed JSON document named by
+its identity — `decisions/<scope>/sha256:<64 hex>.json`, and for repo
+knowledge `decisions/repo/<clone-key>/sha256:<64 hex>.json` — committed in
+the same commit as the node write, so it can never be silently left out of
+the history. The envelope is written before the node file changes and
+before the proposal is removed: when its write fails, nothing has changed
+and the decision can be retried; and when a later write of the same
+decision fails, the envelope is removed again, best effort through the
+same no-follow walk the publish used — a removal that fails leaves the
+file, which stays inert, since the projector and the writers read the
+history's HEAD only. The envelope follows the shared CL-01
+canonical form (compact
+sorted-key JSON, no floats, no duplicate keys; the identity is SHA-256 over
+the schema ID, a zero byte and the canonical bytes, with the `id` field
+excluded from its own hash). It carries safe identifiers only — the node's
+id, kind, status, date and supersedes, the action and the scope — never the
+node's text, never an absolute path, never a machine name; the clone key
+stays in the file's path. Each envelope links the previous heads of its
+subject forward, so the envelopes of one subject form a chain ohjaa never
+branches (the home's lock serializes its writers); hand-made siblings are
+preserved and reported as a conflict, never guessed between. Envelopes are
+append-only by ohjaa — a new decision is a new file, never an edit — and a
+corrupt one is quarantined with a said gap, never rewritten. Envelopes are
+read from the home's HEAD and from the disk alike — a folder HEAD still
+holds but the disk has lost is read from HEAD — and each folder's envelopes
+answer only for that folder's nodes: the same subject in two clones'
+folders is two subjects, never a conflict, and one clone's envelope cannot
+conceal another's missing provenance. The
+reconciliation with the home's history stays as it was: the home remains
+your local git repository, which you can rewrite by hand; ohjaa never does,
+and `occurrences/` stays outside the commit allowlist. A node file with no
+envelope is delivered exactly as before, said as a legacy import. None of
+this changes what any command prints or exits today; the coverage and state
+the projector derives ride on its new result shape alone.
+
 One change happens at a time. Each decision, with its write, its commit and
 the rewrite of the agents' blocks, holds the home's lock (`.git/ohjaa.lock`),
 and so does apply. Decisions made at once become one commit each, in turn.
@@ -308,8 +344,8 @@ and so does apply. Decisions made at once become one commit each, in turn.
   2.54, which has no switch for all of them. Git gives it `/dev/null` for
   stdin, so it cannot hold the lock either.
 - An allowlist in the repository's own `.git/info/exclude` lets in only
-  what ohjaa keeps there: `mine/`, `machine/`, `lessons/` and
-  `applied.toml`. The home holds no `.gitignore`. A `.DS_Store`, an editor's
+  what ohjaa keeps there: `mine/`, `machine/`, `lessons/`, `decisions/`
+  and `applied.toml`. The home holds no `.gitignore`. A `.DS_Store`, an editor's
   swap file or a file of your own beside them is never committed. A file
   whose name begins with a dot is never read as a node.
 
@@ -345,7 +381,9 @@ Apply installs nothing on a repository and writes nothing into a checkout.
 ~/.config/ohjaa/                    the home ($XDG_CONFIG_HOME/ohjaa)
   mine/ machine/                    knowledge
   lessons/<clone>/                  each repository's accepted knowledge
+  decisions/<scope>/…               each decision's envelope (see below)
   applied.toml                      what apply changed outside the home, for --undo
+  occurrences/                      raw knowledge events, outside the history
   .git/                             the home's history; never pushed
 ~/.config/git/ignore                git's global excludes (or core.excludesFile):
                                     a block marked "ohjaa apply" holding .sykli/ and .ohjaa/
