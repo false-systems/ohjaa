@@ -302,7 +302,9 @@ knowledge `decisions/repo/<clone-key>/sha256:<64 hex>.json` — committed in
 the same commit as the node write, so it can never be silently left out of
 the history. The envelope is written before the node file changes and
 before the proposal is removed: when its write fails, nothing has changed
-and the decision can be retried. The envelope follows the shared CL-01
+and the decision can be retried; and when a later write of the same
+decision fails, the envelope is removed again, so a retry never finds a
+stray it would duplicate. The envelope follows the shared CL-01
 canonical form (compact
 sorted-key JSON, no floats, no duplicate keys; the identity is SHA-256 over
 the schema ID, a zero byte and the canonical bytes, with the `id` field

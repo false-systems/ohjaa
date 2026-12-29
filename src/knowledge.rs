@@ -655,6 +655,15 @@ pub struct InputIdentity {
     pub unreadable: Vec<String>,
     /// The links met, home-relative.
     pub links: Vec<String>,
+    /// The `lessons/` listing's own failures, as `<kind>:<home-relative
+    /// path>:<reason>`: they ride in the delivered value, so they are
+    /// inputs too.
+    pub elsewhere_broken: Vec<String>,
+    /// The problems met enumerating the decision-envelope folders, as
+    /// `<kind>:<home-relative path>:<reason>`: each is said as a gap, so a
+    /// missing `decisions/` folder and one replaced by a link never produce
+    /// the same identity with different coverage.
+    pub envelope_problems: Vec<String>,
     /// Whether the home's history could not be read at all.
     pub unread: bool,
     pub files: Vec<InputFile>,
@@ -1130,6 +1139,22 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
                 envelope_folders: Vec::new(),
                 unreadable: Vec::new(),
                 links: Vec::new(),
+                // The listing's failures ride in the delivered value even
+                // on this path; the envelope problems are never read here,
+                // so they are not inputs of this projection.
+                elsewhere_broken: snapshot
+                    .elsewhere_listing_broken
+                    .iter()
+                    .map(|broken| {
+                        format!(
+                            "{:?}:{}:{}",
+                            broken.kind,
+                            relative(&broken.path),
+                            broken.reason
+                        )
+                    })
+                    .collect(),
+                envelope_problems: Vec::new(),
                 unread: true,
                 files: Vec::new(),
             },
@@ -1490,6 +1515,30 @@ pub fn project_current(snapshot: &InputSnapshot) -> Projected {
             .map(|(dir, _)| relative(dir))
             .collect(),
         links: snapshot.links.iter().map(|link| relative(link)).collect(),
+        elsewhere_broken: snapshot
+            .elsewhere_listing_broken
+            .iter()
+            .map(|broken| {
+                format!(
+                    "{:?}:{}:{}",
+                    broken.kind,
+                    relative(&broken.path),
+                    broken.reason
+                )
+            })
+            .collect(),
+        envelope_problems: snapshot
+            .envelope_problems
+            .iter()
+            .map(|problem| {
+                format!(
+                    "{:?}:{}:{}",
+                    problem.kind,
+                    relative(&problem.path),
+                    problem.reason
+                )
+            })
+            .collect(),
         unread: snapshot.unread.is_some(),
         files: snapshot
             .files
@@ -3301,24 +3350,33 @@ fn head_heads(home: &Path, folder: &Path, node_id: &str, scope: Scope) -> Result
     Ok(crate::envelope::heads_for(&seen, &subject))
 }
 
-/// Publish an envelope without replacing an existing destination: the store
-/// is content-addressed (the file name is the content identity), so an
-/// existing file of the same name must hold the same bytes — a different one
-/// is refused, never clobbered, and quarantine never rewrites history.
-fn publish_envelope(dirs: &Dirs, path: &Path, bytes: &[u8]) -> Result<()> {
+/// Publish the envelope's bytes at its content-addressed name, in the
+/// already-open parent, without replacing an existing destination: the
+/// store is content-addressed (the file name is the content identity), so
+/// an existing file of the same name must hold the same bytes — a
+/// different one is refused, never clobbered, and quarantine never
+/// rewrites history. Returns whether this run wrote the file: `false`
+/// when the destination already held the identical bytes (a retry within
+/// the same second, or the history's own file), which is never overwritten
+/// and never removed.
+fn publish_envelope(
+    parent: &crate::nofollow::DirFd,
+    name: &std::ffi::OsStr,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<bool> {
     use std::io::Read as _;
-    let (parent, name) = open_parent(dirs, path, true)?;
     if crate::nofollow::publish_in(
-        &parent,
-        &name,
+        parent,
+        name,
         path,
         bytes,
         false,
         crate::nofollow::PublishMode::FromDestination,
     )? {
-        return Ok(());
+        return Ok(true);
     }
-    let existing = match parent.read_at(&name) {
+    let existing = match parent.read_at(name) {
         Ok(Some(mut handle)) => {
             let mut existing = Vec::new();
             handle
@@ -3335,7 +3393,7 @@ fn publish_envelope(dirs: &Dirs, path: &Path, bytes: &[u8]) -> Result<()> {
         }
     };
     if existing == bytes {
-        Ok(())
+        Ok(false)
     } else {
         Err(NotDone(format!(
             "nothing is decided: {} holds bytes that are not its name's content identity",
@@ -3345,8 +3403,43 @@ fn publish_envelope(dirs: &Dirs, path: &Path, bytes: &[u8]) -> Result<()> {
     }
 }
 
-/// Write the decision's envelope (CL-02-O O-1) and return its path, for the
-/// caller to add to the outcome's `committed`: the envelope is committed in
+/// A decision envelope this run published and no commit has taken yet:
+/// removed on drop unless kept once the decision's writes all succeeded —
+/// so a failed write leaves nothing behind that a retry would duplicate.
+/// Dirfd-relative, so the cleanup cannot be redirected either, and best
+/// effort, as the no-follow publisher's own temporary cleanup: a removal
+/// that fails leaves the file, which stays inert — the projector and the
+/// writers read the history's HEAD only, and a file no commit has taken
+/// can never be delivered, linked forward, or committed by ohjaa. A file
+/// that already held the identical bytes was not written by this run and
+/// is never removed: it may be the history's own.
+struct PublishedEnvelope {
+    parent: crate::nofollow::DirFd,
+    name: std::ffi::OsString,
+    path: PathBuf,
+    written: bool,
+}
+
+impl PublishedEnvelope {
+    /// The decision's writes all succeeded: the envelope stays for the
+    /// caller's commit, and its path goes into the outcome's `committed`.
+    fn keep(mut self) -> PathBuf {
+        self.written = false;
+        self.path.clone()
+    }
+}
+
+impl Drop for PublishedEnvelope {
+    fn drop(&mut self) {
+        if self.written {
+            let _ = self.parent.remove_at(&self.name);
+        }
+    }
+}
+
+/// Write the decision's envelope (CL-02-O O-1) and return a guard over it,
+/// whose `keep` yields the path for the outcome's `committed` once the
+/// decision's writes all succeeded: the envelope is committed in
 /// the same `home::commit --only` list as the node write — omitting it would
 /// silently exclude it from the home's history. (It goes into `committed`
 /// directly, as a removal of a home-held file does, so the decision's said
@@ -3359,14 +3452,16 @@ fn publish_envelope(dirs: &Dirs, path: &Path, bytes: &[u8]) -> Result<()> {
 /// The caller writes the envelope **before** any node file changes or
 /// proposal removal: a failure here leaves the proposal waiting and the
 /// nodes untouched, so the decision can be retried — never a half-decided
-/// state with no proposal left to retry.
+/// state with no proposal left to retry. Symmetrically, the returned
+/// guard removes the envelope again if a later write of the same decision
+/// fails (see [`PublishedEnvelope`]), so neither order leaves a stray.
 fn record_decision(
     dirs: &Dirs,
     action: &str,
     decided: &Located,
     repo: Option<&Path>,
     touches_home: bool,
-) -> Result<Option<PathBuf>> {
+) -> Result<Option<PublishedEnvelope>> {
     if !touches_home {
         return Ok(None);
     }
@@ -3389,8 +3484,14 @@ fn record_decision(
         .to_owned();
     let path = dir.join(crate::envelope::file_name(&id));
     refuse_links(dirs, [path.as_path()])?;
-    publish_envelope(dirs, &path, &bytes)?;
-    Ok(Some(path))
+    let (parent, name) = open_parent(dirs, &path, true)?;
+    let written = publish_envelope(&parent, &name, &path, &bytes)?;
+    Ok(Some(PublishedEnvelope {
+        parent,
+        name,
+        path,
+        written,
+    }))
 }
 
 /// Make a pending node current, as of `today`. Nodes it supersedes become
@@ -3522,7 +3623,7 @@ pub fn accept(dirs: &Dirs, which: Which, today: Date) -> Result<Outcome> {
     outcome.repo = repo;
     outcome.decided = Some(decided);
     if let Some(envelope) = envelope {
-        outcome.committed.push(envelope);
+        outcome.committed.push(envelope.keep());
     }
     Ok(outcome.record(dirs))
 }
@@ -3571,7 +3672,7 @@ pub fn reject(dirs: &Dirs, which: Which) -> Result<Outcome> {
         }
     }
     if let Some(envelope) = envelope {
-        outcome.committed.push(envelope);
+        outcome.committed.push(envelope.keep());
     }
     Ok(outcome.record(dirs))
 }
@@ -3622,7 +3723,7 @@ fn amend(
         ..Outcome::default()
     };
     if let Some(envelope) = envelope {
-        outcome.committed.push(envelope);
+        outcome.committed.push(envelope.keep());
     }
     Ok(outcome.record(dirs))
 }
@@ -6025,6 +6126,49 @@ mod tests {
         let five = project_current(&unlistable);
         assert_ne!(one.input_snapshot, five.input_snapshot);
         assert_eq!(five.input_snapshot.unreadable, vec!["mine".to_owned()]);
+        // The problems met are inputs too: a missing `decisions/` folder
+        // and one replaced by a link never produce the same identity with
+        // different coverage.
+        let base = |problems: Vec<EnvelopeProblem>| {
+            let mut snap = snapshot(
+                home,
+                true,
+                vec![file(home, "a.md", Some(&text), Some(&text))],
+            );
+            snap.envelope_folders = vec![home.join("decisions/mine")];
+            snap.envelopes = vec![envelope_file(
+                home,
+                "a",
+                Scope::Mine,
+                vec![],
+                "2026-09-24T12:00:00Z",
+            )];
+            snap.envelope_problems = problems;
+            snap
+        };
+        let complete = project_current(&base(vec![]));
+        assert_eq!(complete.coverage, Coverage::Complete, "{:?}", complete.gaps);
+        let linked = project_current(&base(vec![EnvelopeProblem {
+            path: home.join("decisions"),
+            kind: GapKind::Unavailable,
+            reason: "a link among the decision envelopes, not read",
+        }]));
+        assert_ne!(complete.input_snapshot, linked.input_snapshot);
+        assert_eq!(linked.input_snapshot.envelope_problems.len(), 1);
+        assert_ne!(complete.coverage, linked.coverage, "{:?}", linked.gaps);
+        let mut with_broken = snapshot(
+            home,
+            true,
+            vec![file(home, "a.md", Some(&text), Some(&text))],
+        );
+        with_broken.elsewhere_listing_broken = vec![Broken {
+            path: home.join("lessons"),
+            reason: "cannot be listed".to_owned(),
+            kind: Unread::Folder,
+        }];
+        let seven = project_current(&with_broken);
+        assert_ne!(one.input_snapshot, seven.input_snapshot);
+        assert_eq!(seven.input_snapshot.elsewhere_broken.len(), 1);
     }
 
     #[test]
@@ -6603,6 +6747,58 @@ mod tests {
                 projected.subjects
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_node_write_rolls_the_envelope_back_so_the_retry_leaves_one() {
+        // The envelope is published before the node write; when the node
+        // write fails, the guard removes the envelope again, so the retry
+        // publishes exactly one envelope for the decision — never a stray
+        // a retry would duplicate.
+        use std::os::unix::fs::PermissionsExt as _;
+        let sandbox = Sandbox::new("envelope-rollback");
+        sandbox.propose(sandbox.proposal(Scope::Mine, "a")).unwrap();
+        std::fs::create_dir_all(&sandbox.dirs.mine).unwrap();
+        // The node folder refuses the write; the envelope folder does not.
+        std::fs::set_permissions(&sandbox.dirs.mine, std::fs::Permissions::from_mode(0o555))
+            .unwrap();
+        let result = accept(&sandbox.dirs, Which::Id("a"), date("2026-09-24"));
+        assert!(result.is_err(), "the node write is refused: {:?}", result);
+        // Nothing of the failed decision is left behind: no node file, and
+        // no envelope file anywhere under decisions/.
+        assert!(!sandbox.dirs.mine.join("a.md").exists());
+        let decisions = sandbox.dirs.home.join("decisions");
+        assert!(
+            files_under(&decisions).is_empty(),
+            "no envelope is left behind: {:?}",
+            files_under(&decisions)
+        );
+        // The proposal still waits, and the retry decides it with exactly
+        // one envelope, committed in the same commit as the node write.
+        std::fs::set_permissions(&sandbox.dirs.mine, std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        let outcome = sandbox.accept("a", date("2026-09-24")).unwrap();
+        let (path, _) = sandbox
+            .envelope(&outcome)
+            .expect("the retry writes one envelope");
+        assert!(path.starts_with(&decisions));
+        assert_eq!(
+            files_under(&decisions).len(),
+            1,
+            "exactly one envelope: {:?}",
+            files_under(&decisions)
+        );
+        // And it is the history's, not a stray: the projector verifies it
+        // from HEAD and the coverage is complete.
+        let projected = project_current(&capture(&sandbox.dirs, false));
+        assert_eq!(projected.subjects.len(), 1, "{:?}", projected.subjects);
+        assert_eq!(
+            projected.coverage,
+            Coverage::Complete,
+            "{:?}",
+            projected.gaps
+        );
     }
 
     #[cfg(unix)]
